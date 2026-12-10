@@ -75,6 +75,7 @@ internal static class SelfTests
                 && tooltip.Contains(now.AddHours(1).ToLocalTime().ToString("MM/dd HH:mm")) && tooltip.Length <= 63,
                 "The system-tray tooltip did not include both quotas and reset times.");
             TestTrayBars(both, single);
+            TestAppDataMigration();
             await TestClaudeQuotaAsync().ConfigureAwait(false);
 
             using (CancellationTokenSource timeout = new(TimeSpan.FromMilliseconds(20)))
@@ -114,6 +115,39 @@ internal static class SelfTests
         {
             Console.Error.WriteLine($"Self-test failed: {exception.Message}");
             return 1;
+        }
+    }
+
+    private static void TestAppDataMigration()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"AiMonitor-Migration-{Guid.NewGuid():N}");
+        string legacy = Path.Combine(root, "CodexMonitor");
+        string current = Path.Combine(root, "AiMonitor");
+        try
+        {
+            Directory.CreateDirectory(legacy);
+            Directory.CreateDirectory(current);
+            File.WriteAllText(Path.Combine(legacy, AppData.Appearance), "old appearance");
+            File.WriteAllText(Path.Combine(legacy, AppData.CodexHistory), "codex history");
+            File.WriteAllText(Path.Combine(legacy, AppData.ClaudeHistory), "claude history");
+            File.WriteAllText(Path.Combine(legacy, AppData.Alerts), "old alerts");
+            File.WriteAllText(Path.Combine(legacy, "unrelated.txt"), "unrelated");
+            File.WriteAllText(Path.Combine(current, AppData.Appearance), "new appearance");
+
+            AppData.MigrateLegacyFiles(root);
+            AppData.MigrateLegacyFiles(root);
+
+            Check(File.ReadAllText(Path.Combine(current, AppData.Appearance)) == "new appearance"
+                && File.ReadAllText(Path.Combine(current, AppData.CodexHistory)) == "codex history"
+                && File.ReadAllText(Path.Combine(current, AppData.ClaudeHistory)) == "claude history"
+                && File.ReadAllText(Path.Combine(current, AppData.Alerts)) == "old alerts"
+                && File.Exists(Path.Combine(legacy, AppData.ClaudeHistory))
+                && !File.Exists(Path.Combine(current, "unrelated.txt")),
+                "The data-folder migration did not preserve the existing preferences and histories.");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
 

@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <AssemblyName>CodexMonitor</AssemblyName>
+    <AssemblyName>AIMonitor</AssemblyName>
     <Product>AI Monitor</Product>
     <AssemblyTitle>AI Monitor</AssemblyTitle>
     <Description>Windows usage monitor for Codex and Claude Code</Description>

@@ -8,9 +8,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ClaudeTaskReader _claudeTaskReader = new();
     private readonly AlertStateStore _alertStateStore = new();
     private readonly UsageHistoryStore _usageHistoryStore = new();
-    private readonly UsageHistoryStore _claudeHistoryStore = new(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CodexMonitor", "claude-usage-history.json"));
+    private readonly UsageHistoryStore _claudeHistoryStore = new(AppData.FilePath(AppData.ClaudeHistory));
     private readonly StartupRegistration _startupRegistration = new();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly NotifyIcon _trayIcon = new();
@@ -96,7 +94,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _startupItem.Checked = ReadStartupEnabled();
             MessageBox.Show(
                 $"Could not update Windows startup: {exception.Message}",
-                "CodexMonitor",
+                "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

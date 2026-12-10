@@ -12,9 +12,7 @@ internal sealed record PanelAppearance(bool Light, int Opacity)
 
 internal sealed class PanelAppearanceStore(string? file = null)
 {
-    private readonly string _file = file ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "CodexMonitor", "panel-appearance.json");
+    private readonly string _file = file ?? AppData.FilePath(AppData.Appearance);
 
     internal PanelAppearance Load()
     {

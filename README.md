@@ -53,7 +53,7 @@ Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate 
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
 | Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Separate subagent transcripts are outside these totals. |
 
-The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under %LOCALAPPDATA%\CodexMonitor.
+The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitor`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
 
 ## Build and test
 
@@ -61,7 +61,7 @@ Use the .NET 10 SDK or newer to build from source.
 
 ~~~powershell
 dotnet build -c Release
-dotnet .\bin\Release\net10.0-windows\win-x64\CodexMonitor.dll --self-test
+dotnet .\bin\Release\net10.0-windows\win-x64\AIMonitor.dll --self-test
 ~~~
 
 Publish a standalone Windows x64 executable from source:

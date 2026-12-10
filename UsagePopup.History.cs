@@ -151,7 +151,7 @@ internal sealed partial class UsagePopup
         {
             MessageBox.Show(
                 $"Could not copy the graph: {exception.Message}",
-                "CodexMonitor",
+                "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }
@@ -189,7 +189,7 @@ internal sealed partial class UsagePopup
         {
             MessageBox.Show(
                 $"Could not save the history: {exception.Message}",
-                "CodexMonitor",
+                "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

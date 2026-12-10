@@ -25,6 +25,7 @@ internal static class Program
             return 0;
         }
 
+        AppData.MigrateLegacyFiles();
         Application.Run(new TrayApplicationContext());
         GC.KeepAlive(mutex);
         return 0;

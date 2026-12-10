@@ -13,10 +13,7 @@ internal sealed class AlertStateStore
     /// <param name="filePath">An optional file path used by self-tests.</param>
     internal AlertStateStore(string? filePath = null)
     {
-        this.filePath = filePath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CodexMonitor",
-            "alerts.json");
+        this.filePath = filePath ?? AppData.FilePath(AppData.Alerts);
         alertedResets = Load(this.filePath);
     }
 

@@ -18,10 +18,7 @@ internal sealed class UsageHistoryStore
     /// <param name="filePath">An optional file path used by self-tests.</param>
     internal UsageHistoryStore(string? filePath = null)
     {
-        this.filePath = filePath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "CodexMonitor",
-            "usage-history.json");
+        this.filePath = filePath ?? AppData.FilePath(AppData.CodexHistory);
         points = Load(this.filePath);
         Prune(DateTimeOffset.Now);
     }

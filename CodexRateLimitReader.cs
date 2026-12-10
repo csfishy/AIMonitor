@@ -122,7 +122,7 @@ internal sealed class CodexRateLimitReader
             await WriteLineAsync(
                 process.StandardInput,
                 """
-                {"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-monitor","version":"1.0.0"},"capabilities":{"experimentalApi":true}}}
+                {"id":1,"method":"initialize","params":{"clientInfo":{"name":"ai-monitor","version":"1.0.0"},"capabilities":{"experimentalApi":true}}}
                 """,
                 cancellationToken).ConfigureAwait(false);
 
@@ -287,7 +287,7 @@ internal sealed class CodexRateLimitReader
             or OverflowException)
         {
             throw new CodexUsageException(
-                "Codex returned an unsupported usage response. Update Codex Usage Tray or the Codex CLI.",
+                "Codex returned an unsupported usage response. Update AI Monitor or the Codex CLI.",
                 exception);
         }
     }
