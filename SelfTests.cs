@@ -149,6 +149,18 @@ internal static class SelfTests
     private static void TestTrayBars(UsageSnapshot codex, UsageSnapshot claude)
     {
         using Bitmap bitmap = TrayIconRenderer.DrawBars(codex.Weekly, claude.FiveHour);
+        string? previews = Environment.GetEnvironmentVariable("CODEXMONITOR_TEST_PREVIEWS");
+        if (!string.IsNullOrEmpty(previews))
+        {
+            Directory.CreateDirectory(previews);
+            using Bitmap sample = new(112, 112);
+            using Graphics graphics = Graphics.FromImage(sample);
+            graphics.Clear(Color.FromArgb(27, 29, 34));
+            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            graphics.DrawImage(bitmap, new Rectangle(8, 8, 96, 96));
+            sample.Save(Path.Combine(previews, "tray-icon.png"));
+        }
         Color upper = bitmap.GetPixel(5, 8);
         Color lower = bitmap.GetPixel(5, 22);
         Check(upper.G > upper.R && lower.R > lower.G && bitmap.GetPixel(5, 16).A == 0,
