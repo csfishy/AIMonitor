@@ -6,7 +6,9 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**New in v0.2.0** · [Desktop companions](#desktop-companions) bring local Codex and Claude tasks to life on your desktop.
+**Latest release: v0.2.1.** Improved Claude Desktop chat detection so a Code task is less likely to show a second companion. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.1)
+
+See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
 
 The release is a portable, self-contained Windows x64 executable. It includes the .NET Desktop Runtime and requires no installer. Windows 11 x64 is recommended. See Microsoft's [.NET 10 Windows requirements](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) for supported Windows editions.
 
@@ -65,6 +67,8 @@ At the end of a task, a card stays on top with an excerpt of the final response,
 The feature follows local JSONL updates while enabled. Timing, steering, waiting states and subagent links depend on the events written by the client. The result card uses local text and requires no extra model requests. Elapsed time falls back to the observed interval if the log omits timing information.
 
 For regular chats in the Windows ChatGPT and Claude desktop apps, AI Monitor watches the visible chat composer's send and stop buttons through Windows accessibility. The companion appears during generation. The card shows when the reply ended and the observed duration. Keep the chat visible while sending a message. Very short replies may finish between checks.
+
+Claude Desktop's Chat and Code tabs can both show a button named **Stop**. AI Monitor treats that short label as a chat signal only when it appears near the visible chat attachment button. Claude Code tasks are tracked separately through local transcripts.
 
 If the Claude quota card reports expired access, open Claude Code in PowerShell and select **Retry**. Claude Code can renew a saved sign-in on startup. If prompted, sign in again. The setup guide uses the native Windows executable path when available.
 
