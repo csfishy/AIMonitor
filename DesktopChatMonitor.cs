@@ -18,6 +18,9 @@ internal sealed class DesktopChatMonitor(bool isClaude, Action<AgentActivity> no
     private static readonly Condition Send = Buttons(SendNames);
     private static readonly Condition Stop = Buttons(StopNames);
     private static readonly Condition ShortStop = Buttons(["Stop", "停止"]);
+    private static readonly Condition Enabled = new PropertyCondition(AutomationElement.IsEnabledProperty, true);
+    private static readonly Condition ActiveStop = new AndCondition(Stop, Enabled);
+    private static readonly Condition ActiveShortStop = new AndCondition(ShortStop, Enabled);
     private static readonly Condition Attachment = Buttons(
         ["Add files, connectors, and more", "新增檔案、連接器等", "新增檔案、連接器和其他項目"]);
     private static readonly Condition ChatGptSend = Buttons(
@@ -108,7 +111,7 @@ internal sealed class DesktopChatMonitor(bool isClaude, Action<AgentActivity> no
                 _nextDiscovery = now + 1200;
                 var root = AutomationElement.FromHandle(window);
                 if (!isClaude) return FindChatGptComposer(root);
-                var button = root.FindFirst(TreeScope.Descendants, new OrCondition(Send, Stop));
+                var button = FindVisible(root, new OrCondition(Send, ActiveStop));
                 if (button != null)
                 {
                     _scope = TreeWalker.ControlViewWalker.GetParent(button);
@@ -117,7 +120,7 @@ internal sealed class DesktopChatMonitor(bool isClaude, Action<AgentActivity> no
                 {
                     // In some builds the active stop button is labelled only "Stop".
                     // Such a label is meaningful only beside the chat attachment controls.
-                    var attachment = root.FindFirst(TreeScope.Descendants, Attachment);
+                    var attachment = FindVisible(root, Attachment);
                     if (attachment != null)
                     {
                         var toolbar = TreeWalker.ControlViewWalker.GetParent(attachment);
@@ -156,11 +159,11 @@ internal sealed class DesktopChatMonitor(bool isClaude, Action<AgentActivity> no
 
         private DesktopChatState ReadControls(AutomationElement scope, bool locating = false)
         {
-            var stop = FindVisible(scope, isClaude ? new OrCondition(Stop, ShortStop) : ChatGptStop);
+            var stop = isClaude ? FindClaudeStop(scope) : FindVisible(scope, ChatGptStop);
             bool responding = stop?.Current.IsEnabled == true;
             if (isClaude)
                 return responding ? DesktopChatState.Responding
-                    : scope.FindFirst(TreeScope.Descendants, Send) != null ? DesktopChatState.Idle : DesktopChatState.Unknown;
+                    : FindVisible(scope, Send) != null ? DesktopChatState.Idle : DesktopChatState.Unknown;
 
             if (FindVisible(scope, ChatGptEditor) == null &&
                 (!responding || FindVisible(scope, ChatGptWorkingEditor) == null))
@@ -168,6 +171,30 @@ internal sealed class DesktopChatMonitor(bool isClaude, Action<AgentActivity> no
             if (responding) return DesktopChatState.Responding;
             // An empty editor can replace Send with a voice button or hide the primary action.
             return !locating || FindVisible(scope, ChatGptSend) != null ? DesktopChatState.Idle : DesktopChatState.Unknown;
+        }
+
+        private static AutomationElement? FindClaudeStop(AutomationElement scope)
+        {
+            var stop = FindVisible(scope, ActiveStop);
+            if (stop != null) return stop;
+            // The Code tab composer in the same window also has a bare "Stop" button, and its
+            // sessions are already followed through transcripts. Trust a bare "Stop" only
+            // beside the attachment control that exists in Chat.
+            var shortStop = FindVisible(scope, ActiveShortStop);
+            return shortStop != null && NearChatAttachment(scope) ? shortStop : null;
+        }
+
+        private static bool NearChatAttachment(AutomationElement scope)
+        {
+            var element = scope;
+            for (int depth = 0; element != null && depth < 3; depth++)
+            {
+                if (FindVisible(element, Attachment) != null) return true;
+                element = TreeWalker.ControlViewWalker.GetParent(element);
+                if (element == null || element.Current.ControlType == ControlType.Document ||
+                    element.Current.ControlType == ControlType.Window) break;
+            }
+            return false;
         }
 
         private static AutomationElement? FindVisible(AutomationElement scope, Condition condition) =>
