@@ -3,11 +3,15 @@ using System.Text.Json;
 
 namespace CodexUsageTray;
 
-internal sealed record PanelAppearance(bool Light, int Opacity)
+internal sealed record PanelAppearance(bool Light, int Opacity, UiLanguage Language = UiLanguage.System,
+    bool DesktopCompanions = false, int IdleCompanionLimit = PanelAppearance.DefaultIdleCompanions)
 {
     internal const int Minimum = 20;
     internal const int Maximum = 100;
     internal const int Default = 75;
+    internal const int MinIdleCompanions = 1;
+    internal const int MaxIdleCompanions = 30;
+    internal const int DefaultIdleCompanions = 10;
 }
 
 internal sealed class PanelAppearanceStore(string? file = null)
@@ -21,9 +25,11 @@ internal sealed class PanelAppearanceStore(string? file = null)
             if (File.Exists(_file))
             {
                 PanelAppearance? saved = JsonSerializer.Deserialize<PanelAppearance>(File.ReadAllText(_file));
-                if (saved is not null && saved.Opacity is >= PanelAppearance.Minimum and <= PanelAppearance.Maximum)
+                if (saved is not null && saved.Opacity is >= PanelAppearance.Minimum and <= PanelAppearance.Maximum
+                    && Enum.IsDefined(saved.Language))
                 {
-                    return saved;
+                    return saved with { IdleCompanionLimit = Math.Clamp(saved.IdleCompanionLimit,
+                        PanelAppearance.MinIdleCompanions, PanelAppearance.MaxIdleCompanions) };
                 }
             }
         }

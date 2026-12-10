@@ -1,0 +1,397 @@
+using System.Windows.Media;
+
+namespace CodexUsageTray;
+
+/// <summary>One main turn, its helpers, and the result that stays until acknowledged.</summary>
+internal sealed class CompanionFamily : IDisposable
+{
+    internal const int Width = 244, Height = 252;
+    private const int Travel = 780, Arrival = 530, Goodbye = 590;
+    private const double Center = Width / 2d, Ground = 248;
+    private readonly CompanionArt _art;
+    private readonly bool _greeting;
+    private readonly Func<UiLanguage> _language;
+    private readonly Func<Point> _tray;
+    private readonly Dictionary<string, Helper> _helpers = [];
+    private readonly Dictionary<string, long> _childTokens = [];
+    private readonly long _started = Environment.TickCount64;
+    private readonly int _offset = Random.Shared.Next(3200);
+    private readonly CompanionWork _work;
+    private MeetingPose? _meeting;
+    private long? _idleSince;
+    private CompanionOverlay? _window;
+    private CompanionFlight? _flight;
+    private AgentActivity _main;
+    private bool _hasMain;
+    private Rectangle _from;
+    private long _arrival, _finished, _steer, _wave, _goodbye, _walking, _nextMove, _frame;
+    private bool _wasObstructed;
+    private bool _atRest;
+    private bool _facesLeft;
+    private UiLanguage _drawnLanguage;
+
+    internal Rectangle Bounds { get; private set; }
+    internal Rectangle CurrentBounds { get; private set; }
+    internal bool Moving => _walking != 0 || _flight != null || _goodbye != 0;
+    internal bool Held => _window?.Held == true;
+    internal long? IdleSince => _goodbye == 0 ? _idleSince : null;
+    internal bool CanMeet(long now) => !_greeting && _hasMain
+        && (_finished == 0 || now - _finished >= 1600 && _helpers.Count == 0)
+        && _main.Phase != AgentPhase.Waiting && _steer == 0 && (_wave == 0 || now - _wave >= 670)
+        && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held;
+    internal Action<Point>? Dragged { get; set; }
+
+    internal CompanionFamily(CompanionArt art, bool claude, bool greeting, Func<UiLanguage> language, Func<Point> tray)
+    {
+        _art = art;
+        _greeting = greeting;
+        _language = language;
+        _tray = tray;
+        _work = new CompanionWork(_started);
+        _main = new AgentActivity("", claude, AgentPhase.Started);
+    }
+
+    private static bool Terminal(AgentActivity activity) =>
+        activity.Phase is AgentPhase.Completed or AgentPhase.Interrupted or AgentPhase.Failed or AgentPhase.ReplyEnded;
+
+    internal void Accept(AgentActivity change)
+    {
+        long now = Environment.TickCount64;
+        if (change.ParentId != null)
+        {
+            if (!change.IsClaude && change.Tokens is long tokens)
+                _childTokens[change.Id] = tokens;
+            if (!_helpers.TryGetValue(change.Id, out var helper))
+            {
+                if (change.Phase != AgentPhase.Started) return;
+                _helpers.Add(change.Id, helper = new Helper(now));
+            }
+            helper.Accept(change, now);
+        }
+        else
+        {
+            _hasMain = true;
+            _main = change;
+            if (Terminal(change))
+            {
+                _idleSince ??= System.Diagnostics.Stopwatch.GetTimestamp();
+                _finished = now;
+                foreach (var assistant in _helpers.Values) assistant.Return(now);
+            }
+            if (change.Phase == AgentPhase.Steered && _finished == 0)
+                _steer = Math.Max(now, _arrival + Arrival);
+        }
+        _atRest = false;
+    }
+
+    internal void Place(Rectangle next, bool walk)
+    {
+        long now = Environment.TickCount64;
+        _nextMove = now + 3200;
+        _wasObstructed = false;
+        _atRest = false;
+        bool first = Bounds.IsEmpty;
+        Bounds = next;
+        if (first)
+        {
+            SetCurrentBounds(next);
+            _arrival = 0;
+            _window = new CompanionOverlay(Width, Height, Draw)
+            {
+                Clicked = Click,
+                Dragged = delta => Dragged?.Invoke(delta)
+            };
+            Fly(returning: false, plane: false);
+        }
+        else if (walk)
+        {
+            _from = CurrentBounds;
+            _walking = now;
+        }
+        else
+        {
+            SetCurrentBounds(next);
+            _window!.Present(next);
+        }
+    }
+
+    private void Fly(bool returning, bool plane)
+    {
+        Point start = _tray();
+        Point end = new(Bounds.Left + Bounds.Width / 2, Bounds.Top + (int)(Bounds.Height * .74));
+        _flight?.Dispose();
+        _flight = new CompanionFlight(_art, returning ? end : start, returning ? start : end,
+            Bounds.Width / (double)Width, plane);
+    }
+
+    internal bool ShouldRelocate()
+    {
+        if (_finished != 0 || _greeting || _steer != 0 || Environment.TickCount64 < _nextMove
+            || Bounds.Contains(Cursor.Position)) return false;
+        bool obstructed = CompanionPlacement.IsObstructed(Bounds);
+        bool move = _wasObstructed && obstructed;
+        _wasObstructed = obstructed;
+        if (move) _nextMove = Environment.TickCount64 + 2400;
+        return move;
+    }
+
+    internal void DragTo(Rectangle next)
+    {
+        _walking = 0;
+        _atRest = false;
+        _nextMove = Environment.TickCount64 + 10000;
+        Bounds = next;
+        SetCurrentBounds(next);
+        _window!.Present(next);
+    }
+
+    private void SetCurrentBounds(Rectangle bounds)
+    {
+        CurrentBounds = bounds;
+        _facesLeft = FacesLeft(bounds, Screen.FromRectangle(bounds).Bounds);
+    }
+
+    internal static bool FacesLeft(Rectangle companion, Rectangle screen) =>
+        companion.Left + companion.Width / 2 >= screen.Left + screen.Width / 2;
+
+    private void Click()
+    {
+        long now = Environment.TickCount64;
+        if (_finished != 0 || _greeting) Dismiss(now);
+        else _wave = now;
+    }
+
+    private void Dismiss(long now)
+    {
+        if (_goodbye != 0) return;
+        EndFlight();
+        _steer = 0;
+        _walking = 0;
+        _goodbye = now;
+        _atRest = false;
+    }
+
+    internal bool Expired(long now) => (_goodbye != 0 && now - _goodbye >= Goodbye + Travel)
+        || (_greeting && now - _started > 6500);
+
+    internal int Tick(long now, MeetingPose? meeting = null)
+    {
+        if (Bounds.IsEmpty) return 125;
+        _frame = now;
+        _meeting = meeting.HasValue && CanMeet(now) ? meeting : null;
+        if (_arrival == 0)
+        {
+            // Asset decoding and cold WPF initialization must not shorten the first flight.
+            _flight!.Show(0);
+            _arrival = Environment.TickCount64 + Travel;
+            if (_steer != 0) _steer = _arrival + Arrival;
+            return 16;
+        }
+        if (now < _arrival)
+        {
+            _flight!.Show(Math.Clamp(1 - (_arrival - now) / (double)Travel, 0, 1));
+            return 16;
+        }
+        if (!_window!.IsVisible && _goodbye == 0)
+        {
+            EndFlight();
+            _window.Present(CurrentBounds);
+        }
+
+        if ((_greeting && now - _arrival > 2400 || !_hasMain && _helpers.Count == 0) && !Held)
+            Dismiss(now);
+        if (_goodbye != 0 && now - _goodbye >= Goodbye)
+        {
+            if (_window.IsVisible) _window.Hide();
+            if (_flight == null) Fly(returning: true, plane: false);
+            _flight!.Show(Math.Clamp((now - _goodbye - Goodbye) / (double)Travel, 0, 1));
+            return 16;
+        }
+
+        if (_steer != 0 && now >= _steer)
+        {
+            if (now - _steer < 480)
+            {
+                if (_flight == null) Fly(returning: false, plane: true);
+                _flight!.Show((now - _steer) / 480d);
+            }
+            else
+            {
+                EndFlight();
+                if (now - _steer > 1470) _steer = 0;
+            }
+        }
+
+        foreach (var (id, helper) in _helpers)
+            if (helper.Departed(now)) _helpers.Remove(id);
+
+        if (_walking != 0)
+        {
+            double t = Math.Min(1, (now - _walking) / 900d);
+            t = t * t * (3 - 2 * t);
+            SetCurrentBounds(new Rectangle(
+                _from.X + (int)Math.Round((Bounds.X - _from.X) * t),
+                _from.Y + (int)Math.Round((Bounds.Y - _from.Y) * t), Bounds.Width, Bounds.Height));
+            _window.Present(CurrentBounds);
+            if (t == 1) _walking = 0;
+        }
+
+        bool settled = _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
+            && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
+        if (!_atRest || !settled || _drawnLanguage != _language()) _window.Redraw();
+        _atRest = settled;
+        if (settled) return 125;
+        return Moving || now - _arrival < Arrival ? 16 : 40;
+    }
+
+    private void EndFlight()
+    {
+        _flight?.Dispose();
+        _flight = null;
+    }
+
+    internal void Defer()
+    {
+        EndFlight();
+        _walking = 0;
+        _window?.Close();
+        _window = null;
+        Bounds = CurrentBounds = Rectangle.Empty;
+    }
+
+    private void Draw(DrawingContext dc)
+    {
+        long now = _frame;
+        double time = (now + _offset) / 1000d;
+        double entry = Math.Clamp((now - _arrival) / (double)Arrival, 0, 1);
+        double exit = _goodbye == 0 ? 0 : Math.Clamp((now - _goodbye - 320) / 270d, 0, 1);
+        double reveal = Math.Min(entry, 1 - exit);
+        double hop = 0;
+        Pose? pose;
+        if (_goodbye != 0 || _greeting || (_wave != 0 && now - _wave < 670))
+        {
+            pose = Pose.Wave;
+            hop = 4 * Math.Abs(Math.Sin(time * 6));
+        }
+        else if (_walking != 0 || Held)
+        {
+            pose = Pose.Carry;
+            hop = 7 * Math.Abs(Math.Sin(time * 13));
+        }
+        else if (_finished != 0)
+        {
+            pose = _meeting != null ? null : _main.Phase switch
+            {
+                AgentPhase.Completed => Pose.Success,
+                AgentPhase.ReplyEnded => Pose.Wave,
+                _ => Pose.Worried
+            };
+            double t = Math.Min(1, (now - _finished) / 490d);
+            hop = 38 * t * (1 - t);
+            if (entry == 1)
+            {
+                _drawnLanguage = _language();
+                var result = _main with { Tokens = _main.Tokens + _childTokens.Values.Sum() };
+                _art.Report(dc, result, new UiText(_drawnLanguage), _main.Duration ?? TimeSpan.FromMilliseconds(_finished - _started),
+                    Bounds.Width / (double)Width);
+            }
+        }
+        else if (_steer != 0 && now - _steer >= 480)
+        {
+            pose = Pose.Paper;
+            hop = 5 * Math.Abs(Math.Sin((now - _steer) / 135d));
+        }
+        else if (_main.Phase == AgentPhase.Waiting)
+        {
+            pose = Pose.Wave;
+            _art.Question(dc);
+        }
+        else
+        {
+            pose = null;
+        }
+
+        if (reveal > 0)
+        {
+            double size = 128 * (1 - Math.Pow(1 - reveal, 3)) + Math.Sin(entry * Math.PI) * 5;
+            if (pose is Pose special)
+                _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft);
+            else if (_meeting is MeetingPose meeting)
+                _art.DrawMeeting(dc, meeting, Center, Ground, size, belowCard: _finished != 0);
+            else
+            {
+                _art.DrawWork(dc, _work.At(now), Center, Ground, size, _facesLeft);
+                if (now - _started > 45000 && (now - _started) % 45000 < 1350)
+                    _art.Doze(dc, time);
+            }
+            if (_finished != 0 && now - _finished < 800 && _goodbye == 0)
+                _art.Sparks(dc, Center, 187, 72, time);
+            DrawHelpers(dc, now, time, reveal);
+        }
+        if (reveal < 1)
+        {
+            dc.PushOpacity(1 - reveal);
+            _art.Mist(dc, Center, 187, 36 + 44 * Math.Sin(reveal * Math.PI), time);
+            dc.Pop();
+        }
+    }
+
+    private void DrawHelpers(DrawingContext dc, long now, double time, double reveal)
+    {
+        int rows = (_helpers.Count + 1) / 2;
+        if (rows == 0) return;
+        double size = Math.Min(57, 128d / rows);
+        int index = 0;
+        foreach (Helper helper in _helpers.Values)
+        {
+            int side = index % 2 == 0 ? 1 : -1;
+            double ground = Ground - size * (index / 2);
+            double x = Center + side * (63 + size / 2);
+            double beat = time * 8 + index * 1.7;
+            double intro = Math.Clamp((now - Math.Max(helper.Started, _arrival)) / 380d, 0, 1);
+            double leave = helper.Leaving(now);
+            double scale = Math.Min(reveal, intro) * (1 - leave);
+            x += (Center - x) * leave;
+            double bottom = ground - Math.Abs(Math.Sin(beat)) * 3;
+            if (helper.PoseAt(now, _walking != 0 || Held) is Pose pose)
+                _art.Draw(dc, pose, x, bottom, size * scale, _facesLeft);
+            else
+                _art.DrawWork(dc, helper.Work.At(now), x, bottom, size * scale, _facesLeft, miniature: true);
+            if (intro < 1 || leave > 0) _art.Sparks(dc, x, ground - size / 2, size / 2, time);
+            index++;
+        }
+    }
+
+    private sealed class Helper(long started)
+    {
+        private long _returnAt, _paperUntil;
+        private AgentPhase _phase;
+        internal CompanionWork Work { get; } = new(started);
+        internal long Started => started;
+
+        internal void Accept(AgentActivity activity, long now)
+        {
+            _phase = activity.Phase;
+            if (Terminal(activity)) Return(now);
+            if (_phase == AgentPhase.Steered) _paperUntil = now + 1000;
+        }
+
+        internal void Return(long now)
+        {
+            if (_returnAt == 0) _returnAt = Math.Max(started + 600, now);
+        }
+
+        internal bool Departed(long now) => _returnAt != 0 && now - _returnAt > 1050;
+        internal double Leaving(long now) => _returnAt == 0 ? 0 : Math.Clamp((now - _returnAt - 550) / 500d, 0, 1);
+
+        internal Pose? PoseAt(long now, bool moving)
+        {
+            if (_returnAt != 0) return _phase is AgentPhase.Failed or AgentPhase.Interrupted ? Pose.Worried : Pose.Success;
+            if (_phase == AgentPhase.Waiting) return Pose.Wave;
+            if (now < _paperUntil) return Pose.Paper;
+            return moving || now - started < 900 ? Pose.Helper : null;
+        }
+    }
+
+    public void Dispose() => Defer();
+}

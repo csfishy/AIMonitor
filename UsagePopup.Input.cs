@@ -11,9 +11,9 @@ internal sealed partial class UsagePopup
         Rectangle titleColumn = new(heading.Left, heading.Top, heading.Width - timeWidth - tokensWidth, heading.Height);
         Rectangle timeColumn = new(titleColumn.Right, heading.Top, timeWidth, heading.Height);
         Rectangle tokenColumn = new(timeColumn.Right, heading.Top, tokensWidth, heading.Height);
-        Ink(graphics, "Task", titleColumn, palette.Muted, 11, bold: true);
-        Ink(graphics, "Completed", timeColumn, palette.Muted, 11, bold: true);
-        Ink(graphics, "Tokens", tokenColumn, palette.Muted, 11, bold: true, alignment: StringAlignment.Far);
+        Ink(graphics, T("Task", "任務"), titleColumn, palette.Muted, 11, bold: true);
+        Ink(graphics, T("Completed", "完成時間"), timeColumn, palette.Muted, 11, bold: true);
+        Ink(graphics, T("Tokens", "Token 數"), tokenColumn, palette.Muted, 11, bold: true, alignment: StringAlignment.Far);
         using Pen line = new(palette.Edge);
         graphics.DrawLine(line, rows.Left, rows.Top - 2, rows.Right, rows.Top - 2);
         int hoverRow = _hover == Part.TaskList && Visible
@@ -34,7 +34,7 @@ internal sealed partial class UsagePopup
             Rectangle tokens = new(tokenColumn.X, top, tokenColumn.Width, RowHeight - 2);
             Ink(graphics, task.Prompt, prompt, palette.Ink, 12);
             Ink(graphics, task.CompletedAt.ToLocalTime().ToString("MM/dd HH:mm"), date, palette.Muted, 11);
-            Ink(graphics, task.Total?.Total.ToString("N0") ?? "Unavailable", tokens,
+            Ink(graphics, task.Total?.Total.ToString("N0") ?? T("Unavailable", "無資料"), tokens,
                 task.Total.HasValue ? palette.Ink : palette.Muted, 12, bold: task.Total.HasValue,
                 alignment: StringAlignment.Far);
         }
@@ -54,7 +54,7 @@ internal sealed partial class UsagePopup
         Rectangle details = new(rows.Left + 3, rows.Bottom + 5, rows.Width - 4, 17);
         int detailsIndex = hoverRow >= 0 ? hoverRow : ActiveTasks.Selection;
         DesktopTask? selected = detailsIndex >= 0 ? ActiveTasks.Rows[detailsIndex] : null;
-        Ink(graphics, selected?.Prompt ?? ActiveTasks.Status, details, palette.Ink, 11, bold: selected is not null);
+        Ink(graphics, selected?.Prompt ?? TaskStatus(ActiveTasks), details, palette.Ink, 11, bold: selected is not null);
         if (selected is not null)
         {
             details.Offset(0, 17);
@@ -64,14 +64,16 @@ internal sealed partial class UsagePopup
 
     private string TaskBreakdown(DesktopTask task)
     {
-        if (task.Total is not TaskTokens total) return "No token counters were recorded for this task.";
+        if (task.Total is not TaskTokens total) return T("No token counters were recorded for this task.", "這項任務沒有 Token 用量紀錄。");
         if (_provider == UsageProvider.Claude)
         {
-            return $"Input {total.Input:N0} (cache read {total.Cached:N0}, write {total.CacheWrite:N0}) · Output {total.Output:N0}";
+            return T($"Input {total.Input:N0} (cache read {total.Cached:N0}, write {total.CacheWrite:N0}) · Output {total.Output:N0}",
+                $"輸入 {total.Input:N0}（快取讀取 {total.Cached:N0}、寫入 {total.CacheWrite:N0}）· 輸出 {total.Output:N0}");
         }
 
-        return $"Input {total.Input:N0} (cached {total.Cached:N0}) · Output {total.Output:N0} (reasoning {total.Reasoning:N0})"
-            + (task.Child is TaskTokens child ? $" · Linked agents {child.Total:N0}" : "");
+        return T($"Input {total.Input:N0} (cached {total.Cached:N0}) · Output {total.Output:N0} (reasoning {total.Reasoning:N0})",
+                $"輸入 {total.Input:N0}（快取 {total.Cached:N0}）· 輸出 {total.Output:N0}（推理 {total.Reasoning:N0}）")
+            + (task.Child is TaskTokens child ? T($" · Linked agents {child.Total:N0}", $" · 子代理 {child.Total:N0}") : "");
     }
 
     private int TaskAt(PanelLayout layout, Point point)
@@ -118,10 +120,10 @@ internal sealed partial class UsagePopup
         if (target.Part != Part.Scroll) SetFocusPart(target.Part);
         switch (target.Part)
         {
-            case Part.Opacity:
-                _opacityBeforeDrag = _appearance.Opacity;
+            case Part.Opacity or Part.IdleCompanionLimit:
+                _sliderBeforeDrag = SliderRange(target.Part).Value;
                 Capture = true;
-                UpdateOpacity(point.X, target.Bounds);
+                UpdateSlider(point.X, target);
                 break;
             case Part.Scroll:
                 Rectangle thumb = ScrollThumb(layout, target.Bounds);
@@ -152,9 +154,9 @@ internal sealed partial class UsagePopup
         Target? hit = Hit(layout, point);
         Part? previous = _hover;
         _hover = hit is { Enabled: true } ? hit.Value.Part : null;
-        if (Capture && _pressed == Part.Opacity)
+        if (Capture && _sliderBeforeDrag.HasValue)
         {
-            UpdateOpacity(point.X, layout.Targets.Single(target => target.Part == Part.Opacity).Bounds);
+            UpdateSlider(point.X, layout.Targets.Single(target => target.Part == _pressed));
         }
         else if (Capture && _pressed == Part.Scroll
             && layout.Targets.FirstOrDefault(target => target.Part == Part.Scroll) is { Part: Part.Scroll } bar)
@@ -201,7 +203,7 @@ internal sealed partial class UsagePopup
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        if (_tab == Part.Tasks && !_settingsOpen)
+        if (_tab == Part.Tasks && !OverlayOpen)
         {
             PanelLayout layout = LayoutPanel();
             ScrollTo(ActiveTasks.Offset - Math.Sign(e.Delta) * Math.Max(1, Math.Abs(e.Delta) / 120) * 3, layout);
@@ -210,8 +212,10 @@ internal sealed partial class UsagePopup
 
     private static Target? Hit(PanelLayout layout, Point point)
     {
-        foreach (Target target in layout.Targets)
+        // The help button sits inside its provider card and takes precedence over it.
+        for (int index = layout.Targets.Length - 1; index >= 0; index--)
         {
+            Target target = layout.Targets[index];
             if (target.Bounds.Contains(point)) return target;
         }
         return null;
@@ -219,32 +223,42 @@ internal sealed partial class UsagePopup
 
     private void ResetPointer(bool cancel)
     {
-        int? original = _opacityBeforeDrag;
-        _opacityBeforeDrag = null;
+        int? original = _sliderBeforeDrag;
+        Part? pressed = _pressed;
+        _sliderBeforeDrag = null;
         _pressed = null;
         _hover = null;
         if (Capture) Capture = false;
-        if (original is not int before || _appearance.Opacity == before) return;
-        if (cancel) _appearance = _appearance with { Opacity = before };
+        if (original is not int before || pressed is not Part part || SliderRange(part).Value == before) return;
+        if (cancel) SetSlider(part, before, commit: false);
         else SaveAppearance();
     }
 
-    private void UpdateOpacity(int x, Rectangle slider)
+    private (int Min, int Max, int Value) SliderRange(Part part) => part switch
     {
-        Rectangle track = SliderTrack(slider);
+        Part.IdleCompanionLimit => (PanelAppearance.MinIdleCompanions, PanelAppearance.MaxIdleCompanions, _appearance.IdleCompanionLimit),
+        Part.Opacity => (PanelAppearance.Minimum, PanelAppearance.Maximum, _appearance.Opacity),
+        _ => throw new ArgumentOutOfRangeException(nameof(part))
+    };
+
+    private void UpdateSlider(int x, Target slider)
+    {
+        Rectangle track = SliderTrack(slider.Bounds);
         double fraction = Math.Clamp((x - track.Left) / (double)track.Width, 0, 1);
-        int opacity = PanelAppearance.Minimum
-            + (int)Math.Round(fraction * (PanelAppearance.Maximum - PanelAppearance.Minimum));
-        SetOpacity(opacity, commit: false);
+        var (min, max, _) = SliderRange(slider.Part);
+        SetSlider(slider.Part, min + (int)Math.Round(fraction * (max - min)), commit: false);
     }
 
-    private void SetOpacity(int opacity, bool commit)
+    private void SetSlider(Part part, int value, bool commit)
     {
-        if (SystemInformation.HighContrast) return;
-        opacity = Math.Clamp(opacity, PanelAppearance.Minimum, PanelAppearance.Maximum);
-        if (opacity == _appearance.Opacity) return;
-        _appearance = _appearance with { Opacity = opacity };
+        var (min, max, current) = SliderRange(part);
+        value = Math.Clamp(value, min, max);
+        if (value == current) return;
+        _appearance = part == Part.Opacity ? _appearance with { Opacity = value }
+            : _appearance with { IdleCompanionLimit = value };
         if (commit) SaveAppearance();
+        AccessibilityNotifyClients(AccessibleEvents.ValueChange,
+            Array.FindIndex(LayoutPanel().Targets, target => target.Part == part));
         Present();
     }
 
@@ -253,11 +267,11 @@ internal sealed partial class UsagePopup
         try
         {
             _appearanceStore.Save(_appearance);
-            _appearanceError = null;
+            _appearanceSaveFailed = false;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _appearanceError = "Could not save panel appearance.";
+            _appearanceSaveFailed = true;
         }
     }
 
@@ -288,8 +302,25 @@ internal sealed partial class UsagePopup
                 SetFocusPart(SystemInformation.HighContrast ? Part.Done : _appearance.Light ? Part.Light : Part.Dark);
                 AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
                 break;
+            case Part.CodexHelp or Part.ClaudeHelp:
+                OpenSetupGuide(part == Part.CodexHelp ? UsageProvider.Codex : UsageProvider.Claude);
+                break;
+            case Part.GuideCopy:
+                CopySignInCommand();
+                break;
+            case Part.GuideDocs:
+                OpenOfficialGuide();
+                break;
+            case Part.GuideRetry:
+                if (_setupGuide is UsageProvider guide)
+                {
+                    _guideFeedback = null;
+                    QuotaRefreshRequested?.Invoke(guide);
+                }
+                break;
             case Part.Done:
-                DismissAppearance();
+                if (_setupGuide.HasValue) DismissSetupGuide();
+                else DismissAppearance();
                 break;
             case Part.Codex or Part.Claude:
                 _provider = part == Part.Codex ? UsageProvider.Codex : UsageProvider.Claude;
@@ -306,6 +337,23 @@ internal sealed partial class UsagePopup
             case Part.Light or Part.Dark when !SystemInformation.HighContrast:
                 _appearance = _appearance with { Light = part == Part.Light };
                 SaveAppearance();
+                break;
+            case Part.English or Part.Chinese:
+                UiLanguage language = part == Part.Chinese ? UiLanguage.TraditionalChinese : UiLanguage.English;
+                if (_appearance.Language != language)
+                {
+                    _appearance = _appearance with { Language = language };
+                    SaveAppearance();
+                    LanguageChanged?.Invoke();
+                    AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
+                }
+                break;
+            case Part.DesktopCompanions:
+                _appearance = _appearance with { DesktopCompanions = !DesktopCompanions };
+                SaveAppearance();
+                DesktopCompanionsChanged?.Invoke();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange,
+                    Array.FindIndex(LayoutPanel().Targets, target => target.Part == part));
                 break;
             case Part.AllHistory: _allHistory = !_allHistory; break;
             case Part.Copy: CopyPlotToClipboard(); break;
@@ -329,7 +377,8 @@ internal sealed partial class UsagePopup
         PanelLayout layout = LayoutPanel();
         if (keyData is Keys.Escape)
         {
-            if (_opacityBeforeDrag.HasValue) ResetPointer(cancel: true);
+            if (_sliderBeforeDrag.HasValue) ResetPointer(cancel: true);
+            else if (_setupGuide.HasValue) DismissSetupGuide();
             else if (_settingsOpen) DismissAppearance();
             else Hide();
             Present();
@@ -348,21 +397,23 @@ internal sealed partial class UsagePopup
             return true;
         }
 
-        if (_focus == Part.Opacity && !SystemInformation.HighContrast
+        if (_focus is Part.Opacity or Part.IdleCompanionLimit
+            && layout.Targets.Any(target => target.Part == _focus && target.Enabled)
             && keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End)
         {
+            var (min, max, current) = SliderRange(_focus.Value);
             int value = keyData switch
             {
-                Keys.Home => PanelAppearance.Minimum,
-                Keys.End => PanelAppearance.Maximum,
-                Keys.Left or Keys.Down => _appearance.Opacity - 1,
-                _ => _appearance.Opacity + 1,
+                Keys.Home => min,
+                Keys.End => max,
+                Keys.Left or Keys.Down => current - 1,
+                _ => current + 1,
             };
-            SetOpacity(value, commit: true);
+            SetSlider(_focus.Value, value, commit: true);
             return true;
         }
 
-        if (!_settingsOpen && keyData is Keys.Left or Keys.Right)
+        if (!OverlayOpen && keyData is Keys.Left or Keys.Right)
         {
             if (_focus is Part.Tasks or Part.History)
             {
@@ -377,7 +428,7 @@ internal sealed partial class UsagePopup
             }
         }
 
-        if (!_settingsOpen && _focus == Part.TaskList && ActiveTasks.Rows.Count > 0
+        if (!OverlayOpen && _focus == Part.TaskList && ActiveTasks.Rows.Count > 0
             && keyData is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
         {
             int selected = ActiveTasks.Selection < 0 ? ActiveTasks.Offset : ActiveTasks.Selection;
@@ -397,7 +448,7 @@ internal sealed partial class UsagePopup
         if (keyData is Keys.Enter or Keys.Space && _focus is Part part
             && layout.Targets.Any(target => target.Part == part && target.Enabled))
         {
-            if (part == Part.Opacity && _opacityBeforeDrag.HasValue) ResetPointer(cancel: false);
+            if (_sliderBeforeDrag.HasValue) ResetPointer(cancel: false);
             else Execute(part);
             return true;
         }

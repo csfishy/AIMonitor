@@ -9,13 +9,13 @@ internal sealed partial class UsagePopup
         DrawHistory(graphics, layout.Chart, ActiveHistory, ActiveQuota.Weekly, _allHistory, palette, _provider);
         Rectangle metrics = new(layout.Chart.Left, layout.Chart.Bottom + 3, layout.Chart.Width, 17);
         DateTimeOffset now = DateTimeOffset.Now;
-        Ink(graphics, FormatWeeklyDailyRates(ActiveQuota.Weekly, now), metrics, palette.Muted, 11);
+        Ink(graphics, FormatWeeklyDailyRates(ActiveQuota.Weekly, now, Language), metrics, palette.Muted, 11);
         metrics.Offset(0, 16);
-        Ink(graphics, $"{FormatWeeklyEndOfDayTarget(ActiveQuota.Weekly, now)} · {FormatWeeklyLeft(ActiveQuota.Weekly, now)}",
+        Ink(graphics, $"{FormatWeeklyEndOfDayTarget(ActiveQuota.Weekly, now, Language)} · {FormatWeeklyLeft(ActiveQuota.Weekly, now, Language)}",
             metrics, palette.Muted, 11);
     }
 
-    private static void DrawHistory(Graphics graphics, Rectangle bounds, IReadOnlyList<UsageHistoryPoint> history,
+    private void DrawHistory(Graphics graphics, Rectangle bounds, IReadOnlyList<UsageHistoryPoint> history,
         LimitReading reading, bool allHistory, PanelPalette palette, UsageProvider provider)
     {
         Box(graphics, bounds, 5, palette.Surface, palette.Edge);
@@ -25,7 +25,8 @@ internal sealed partial class UsagePopup
         UsageHistoryPoint[] points = SelectPlotHistory(history, start, end, allHistory);
         if (points.Length == 0)
         {
-            string empty = history.Count == 0 ? $"No {provider} weekly quota samples yet" : $"No {provider} samples in this window";
+            string empty = history.Count == 0 ? T($"No {provider} weekly quota samples yet", $"尚無 {provider} 的每週額度紀錄")
+                : T($"No {provider} samples in this window", $"這個週期沒有 {provider} 的額度紀錄");
             Ink(graphics, empty, bounds, palette.Muted, 12,
                 alignment: StringAlignment.Center);
             return;
@@ -76,11 +77,11 @@ internal sealed partial class UsagePopup
         }
 
         graphics.Restore(state);
-        Ink(graphics, $"{provider} weekly quota", new Rectangle(plot.Left, bounds.Top + 2, 150, 13),
+        Ink(graphics, T($"{provider} weekly quota", $"{provider} 每週額度"), new Rectangle(plot.Left, bounds.Top + 2, 150, 13),
             palette.Muted, 10);
         if (reading.RemainingPercent is int percentLeft)
         {
-            Ink(graphics, $"Current {percentLeft}%", new Rectangle(plot.Right - 110, bounds.Top + 2, 110, 13),
+            Ink(graphics, T($"Current {percentLeft}%", $"目前剩餘 {percentLeft}%"), new Rectangle(plot.Right - 110, bounds.Top + 2, 110, 13),
                 palette.Accent, 10, alignment: StringAlignment.Far);
         }
     }
@@ -150,7 +151,7 @@ internal sealed partial class UsagePopup
             or System.Runtime.InteropServices.ExternalException)
         {
             MessageBox.Show(
-                $"Could not copy the graph: {exception.Message}",
+                T($"Could not copy the graph: {exception.Message}", "無法複製圖表，請稍後再試。"),
                 "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -167,8 +168,8 @@ internal sealed partial class UsagePopup
             AddExtension = true,
             DefaultExt = "csv",
             FileName = $"{_provider.ToString().ToLowerInvariant()}-usage-history-{DateTime.Now:yyyy-MM-dd}.csv",
-            Filter = "CSV files (*.csv)|*.csv|All files (*.*)|*.*",
-            Title = $"Download {_provider} usage history",
+            Filter = T("CSV files (*.csv)|*.csv|All files (*.*)|*.*", "CSV 檔案 (*.csv)|*.csv|所有檔案 (*.*)|*.*"),
+            Title = T($"Download {_provider} usage history", $"下載 {_provider} 額度歷史"),
         };
         DialogResult choice;
         _dialogOpen = true;
@@ -188,7 +189,7 @@ internal sealed partial class UsagePopup
             or UnauthorizedAccessException)
         {
             MessageBox.Show(
-                $"Could not save the history: {exception.Message}",
+                T($"Could not save the history: {exception.Message}", "無法儲存額度歷史，請確認儲存位置後再試。"),
                 "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -222,13 +223,14 @@ internal sealed partial class UsagePopup
         return latest.RecordedAt.AddSeconds(secondsToZero);
     }
 
-    internal static string FormatWeeklyDailyRates(LimitReading reading, DateTimeOffset now)
+    internal static string FormatWeeklyDailyRates(LimitReading reading, DateTimeOffset now, UiLanguage language = UiLanguage.English)
     {
+        UiText words = new(language);
         if (reading.State != LimitState.Available
             || reading.RemainingPercent is not int remainingPercent
             || reading.ResetsAt is not DateTimeOffset resetsAt)
         {
-            return "Per-day rates unavailable";
+            return words.Pick("Per-day rates unavailable", "無法計算每日額度");
         }
 
         double windowDays = TimeSpan.FromMinutes(CodexRateLimitReader.WeeklyMinutes).TotalDays;
@@ -236,14 +238,14 @@ internal sealed partial class UsagePopup
         double daysElapsed = windowDays - daysLeft;
         if (daysElapsed <= 0 || daysLeft <= 0)
         {
-            return "Per-day rates unavailable";
+            return words.Pick("Per-day rates unavailable", "無法計算每日額度");
         }
 
         double remaining = Math.Clamp(remainingPercent, 0, 100);
         double usedPerDay = (100 - remaining) / daysElapsed;
         double leftPerDay = remaining / daysLeft;
-        return FormattableString.Invariant(
-            $"Per day: {usedPerDay:F1}% used · {leftPerDay:F1}% left");
+        return words.Pick(FormattableString.Invariant($"Per day: {usedPerDay:F1}% used · {leftPerDay:F1}% left"),
+            FormattableString.Invariant($"每日：已用 {usedPerDay:F1}% · 尚可使用 {leftPerDay:F1}%"));
     }
 
     /// <summary>
@@ -252,15 +254,16 @@ internal sealed partial class UsagePopup
     /// <param name="reading">The normalized weekly limit reading.</param>
     /// <param name="now">The timestamp used for the calculation.</param>
     /// <returns>A short target and countdown description.</returns>
-    internal static string FormatWeeklyEndOfDayTarget(LimitReading reading, DateTimeOffset now)
+    internal static string FormatWeeklyEndOfDayTarget(LimitReading reading, DateTimeOffset now, UiLanguage language = UiLanguage.English)
     {
+        UiText words = new(language);
         if (!TryGetWeeklyDayBoundary(
                 reading,
                 now,
                 out double targetPercent,
                 out int minutesUntilBoundary))
         {
-            return "End of day target unavailable";
+            return words.Pick("End of day target unavailable", "無法計算每日目標");
         }
 
         int hoursUntilBoundary = minutesUntilBoundary / 60;
@@ -272,8 +275,14 @@ internal sealed partial class UsagePopup
                     ? $"in {hoursUntilBoundary}h {remainingMinutes}m"
                     : $"in {hoursUntilBoundary}h"
                 : $"in {minutesUntilBoundary}m";
-        return FormattableString.Invariant(
-            $"End of day: {targetPercent:F1}% left {when}");
+        if (words.Chinese)
+        {
+            string countdown = minutesUntilBoundary == 0 ? "現在"
+                : hoursUntilBoundary == 0 ? $"{remainingMinutes} 分鐘後"
+                : $"{hoursUntilBoundary} 小時 {remainingMinutes} 分鐘後";
+            return FormattableString.Invariant($"每日目標：{countdown}剩餘 {targetPercent:F1}%");
+        }
+        return FormattableString.Invariant($"End of day: {targetPercent:F1}% left {when}");
     }
 
     /// <summary>
@@ -282,12 +291,13 @@ internal sealed partial class UsagePopup
     /// <param name="reading">The normalized weekly limit reading.</param>
     /// <param name="now">The timestamp used for the calculation.</param>
     /// <returns>The allowance left before reaching the target.</returns>
-    internal static string FormatWeeklyLeft(LimitReading reading, DateTimeOffset now)
+    internal static string FormatWeeklyLeft(LimitReading reading, DateTimeOffset now, UiLanguage language = UiLanguage.English)
     {
+        UiText words = new(language);
         double? left = CalculateWeeklyLeft(reading, now);
         return left is double value
-            ? FormattableString.Invariant($"Left: {value:F1}%")
-            : "Left unavailable";
+            ? words.Pick(FormattableString.Invariant($"Left: {value:F1}%"), FormattableString.Invariant($"與目標差距：{value:F1}%"))
+            : words.Pick("Left unavailable", "無法計算與目標差距");
     }
 
     /// <summary>

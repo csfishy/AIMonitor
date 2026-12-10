@@ -68,6 +68,13 @@ internal static class SelfTests
             TestUsagePrediction(now);
             TestHistoryCsv(now);
             TestPopupReopen();
+            TestQuotaSetupGuides();
+            TestTraditionalChinese();
+            AgentActivityTests.Run();
+            CompanionPlacementTests.Run();
+            CompanionMeetingTests.Run();
+            TestCompanionSprites();
+            TestIdleCompanions();
             TestDesktopTasks();
             TestClaudeTasks();
             string tooltip = TrayApplicationContext.FormatTooltip(both, single);
@@ -116,6 +123,74 @@ internal static class SelfTests
             Console.Error.WriteLine($"Self-test failed: {exception.Message}");
             return 1;
         }
+    }
+
+    private static void TestCompanionSprites()
+    {
+        Check(CompanionArt.ResultExcerpt("**Fixed** the problem in [UI](C:/repo/File.cs). Validation passed.", new UiText(UiLanguage.English))
+            == "Fixed the problem in UI.", "Companion reports should display readable result text.");
+        foreach (bool claude in new[] { false, true })
+        {
+            var art = new CompanionArt(claude);
+            foreach (Pose pose in Enum.GetValues<Pose>())
+                CheckDrawing(pose.ToString(), dc => art.Draw(dc, pose, 122, 248, 128));
+            foreach (WorkKind job in Enum.GetValues<WorkKind>())
+                foreach (int ms in new[] { 30, 400, 680, 1000, 1950 })
+                    CheckDrawing(job.ToString(), dc => art.DrawWork(dc, new(job, ms), 122, 248, 128, claude));
+            foreach (MeetingKind kind in Enum.GetValues<MeetingKind>())
+                foreach (double t in new[] { .33, .48, .67 })
+                    CheckDrawing(kind.ToString(), dc => art.DrawMeeting(dc, new(kind, claude, t), 122, 248, 128));
+
+            static void CheckDrawing(string name, Action<System.Windows.Media.DrawingContext> draw)
+            {
+                var drawing = new System.Windows.Media.DrawingVisual();
+                using (var dc = drawing.RenderOpen()) draw(dc);
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(244, 252, 96, 96,
+                    System.Windows.Media.PixelFormats.Pbgra32);
+                bitmap.Render(drawing);
+                byte[] pixels = new byte[244 * 252 * 4];
+                bitmap.CopyPixels(pixels, 244 * 4, 0);
+                int opaque = 0;
+                for (int i = 3; i < pixels.Length; i += 4)
+                    if (pixels[i] > 128) opaque++;
+                Check(opaque is > 2500 and < 15000, $"Unexpected companion silhouette: {name}.");
+            }
+        }
+
+        Random random = new(7);
+        HashSet<WorkKind> jobs = [];
+        for (int i = 0; i < 100; i++)
+        {
+            CompanionWork work = new(1000, random);
+            WorkKind job = work.At(1000).Kind;
+            jobs.Add(job);
+            Check(work.At(12000) == new WorkFrame(job, 11000) && work.At(3601000) == new WorkFrame(job, 3600000),
+                "A companion changed jobs during a task.");
+        }
+        Check(jobs.Count == Enum.GetValues<WorkKind>().Length, "Some jobs were never assigned to new companions.");
+    }
+
+    private static void TestIdleCompanions()
+    {
+        var art = new CompanionArt(false);
+        Dictionary<string, CompanionFamily> families = [];
+        foreach (string key in new[] { "active", "waiting", "latest", "oldest", "other", "child-only" })
+        {
+            var family = new CompanionFamily(art, false, false, () => UiLanguage.English, () => Point.Empty);
+            families.Add(key, family);
+            family.Accept(new AgentActivity(key, false, AgentPhase.Started, key == "child-only" ? "parent" : null));
+        }
+        families["waiting"].Accept(new("waiting", false, AgentPhase.Waiting));
+        families["child-only"].Accept(new("child-only", false, AgentPhase.Completed, "parent"));
+        families["oldest"].Accept(new("oldest", false, AgentPhase.Interrupted));
+        families["other"].Accept(new("other", false, AgentPhase.Failed));
+        families["latest"].Accept(new("latest", false, AgentPhase.ReplyEnded));
+        DesktopCompanions.TrimIdle(families, 3);
+        Check(families.Count == 6, "The idle limit included active tasks or helpers.");
+        DesktopCompanions.TrimIdle(families, 1);
+        Check(families.Count == 4 && !families.ContainsKey("oldest") && !families.ContainsKey("other"),
+            "The idle limit did not keep the most recently completed result.");
+        foreach (var family in families.Values) family.Dispose();
     }
 
     private static void TestAppDataMigration()
@@ -232,8 +307,15 @@ internal static class SelfTests
                 .ConfigureAwait(false);
             ClaudeQuotaFixture expiredHandler = new();
             using ClaudeUsageReader expired = new(directory, expiredHandler);
-            await ExpectThrowsAsync<ClaudeUsageException>(() => expired.FetchAsync(CancellationToken.None),
-                "An expired Claude sign-in was accepted.").ConfigureAwait(false);
+            try
+            {
+                await expired.FetchAsync(CancellationToken.None).ConfigureAwait(false);
+                throw new InvalidOperationException("An expired Claude sign-in was accepted.");
+            }
+            catch (ClaudeUsageException error)
+            {
+                Check(error.Message == ClaudeUsageReader.ExpiredMessage, "Expired access did not offer renewal.");
+            }
             Check(expiredHandler.RequestCount == 0, "The expired credential was sent to Anthropic.");
         }
         finally
@@ -505,7 +587,13 @@ internal static class SelfTests
         {
             PanelAppearanceStore settings = new(Path.Combine(directory, "appearance.json"));
             Check(settings.Load().Opacity == 75, "First use did not default to 75 percent opacity.");
-            settings.Save(new PanelAppearance(true, 75));
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "appearance.json"), """{"Light":false,"Opacity":66,"DesktopCompanions":true}""");
+            Check(settings.Load() is { IdleCompanionLimit: 10, DesktopCompanions: true, Opacity: 66 },
+                "Upgrading old preferences changed companion settings.");
+            settings.Save(new PanelAppearance(true, 64, IdleCompanionLimit: 99));
+            Check(settings.Load() is { IdleCompanionLimit: 30, Opacity: 64 }, "Idle limit was not bounded.");
+            settings.Save(new PanelAppearance(true, 75, UiLanguage.English));
             using UsagePopup popup = new(settings);
             popup.Location = new Point(80, 80);
             popup.Show();
@@ -555,7 +643,7 @@ internal static class SelfTests
             AccessibleObject codexControl = PanelChild(popup, "Codex");
             Point codexPoint = popup.PointToClient(new Point(codexControl.Bounds.Left + 5, codexControl.Bounds.Top + 5));
             PanelChild(popup, "Appearance settings").DoDefaultAction();
-            Check(popup.AccessibilityObject.GetChildCount() == 4
+            Check(HasPanelChild(popup, "English") && HasPanelChild(popup, "繁體中文") && !HasPanelChild(popup, "Tasks")
                 && popup.AccessibilityObject.Description == "Appearance settings",
                 "The settings card did not isolate accessible controls.");
             ReplayPanelMouse(popup, 0x0201, codexPoint);
@@ -566,10 +654,14 @@ internal static class SelfTests
             PanelChild(popup, "Dark").DoDefaultAction();
             AccessibleObject opacity = PanelChild(popup, "Panel opacity");
             ReplayPanelKey(popup, Keys.Tab);
+            Check(popup.AccessibilityObject.GetFocused()?.Name == "English",
+                "Tab did not move from the theme buttons to the language choices.");
+            ReplayPanelKey(popup, Keys.Tab);
+            ReplayPanelKey(popup, Keys.Tab);
             Check(popup.AccessibilityObject.GetFocused()?.Name == "Panel opacity",
-                "Tab did not move from the theme buttons to the slider.");
+                "Tab did not move from the language choices to the slider.");
             ReplayPanelKey(popup, Keys.Home);
-            Check(settings.Load() == new PanelAppearance(false, 20),
+            Check(settings.Load() == new PanelAppearance(false, 20, UiLanguage.English),
                 "Keyboard opacity or dark theme did not persist.");
             using Bitmap dark = popup.DrawFrame(new Size(828, 849), 144);
             Check(dark.GetPixel(7, 338).A is > 51 and < 255 && dark.GetPixel(75, 267).A == 255,
@@ -587,6 +679,22 @@ internal static class SelfTests
             Check(settings.Load().Opacity > 20 && !popup.Capture, "Releasing the slider did not save the preview.");
 
             ReplayPanelKey(popup, Keys.End);
+            var idleSlider = PanelChild(popup, "Idle companion limit");
+            Check(idleSlider.Value == "10" && idleSlider.Role == AccessibleRole.Slider, "Incorrect idle limit default.");
+            Rectangle idleBounds = idleSlider.Bounds;
+            Point low = popup.PointToClient(new Point(idleBounds.Left + 1, idleBounds.Top + idleBounds.Height / 2));
+            ReplayPanelMouse(popup, 0x0201, low);
+            Check(idleSlider.Value == "1" && popup.IdleCompanionLimit == 10, "An uncommitted limit could close results.");
+            ReplayPanelKey(popup, Keys.Escape);
+            Check(idleSlider.Value == "10" && !popup.Capture, "Escape did not cancel the idle slider.");
+            ReplayPanelMouse(popup, 0x0201, low);
+            ReplayPanelMouse(popup, 0x0202, low);
+            Check(settings.Load().IdleCompanionLimit == 1, "Mouse adjustment did not save the idle limit.");
+            ReplayPanelKey(popup, Keys.End);
+            ReplayPanelKey(popup, Keys.Right);
+            Check(popup.IdleCompanionLimit == 30, "Idle limit exceeded the maximum.");
+            ReplayPanelKey(popup, Keys.Left);
+            Check(settings.Load() is { IdleCompanionLimit: 29, Opacity: 100 }, "Idle slider affected panel opacity.");
             using Bitmap opaque = popup.DrawFrame(new Size(490, 550), 120);
             using Bitmap highContrast = popup.DrawFrame(new Size(490, 550), 120, testHighContrast: true);
             Check(opaque.GetPixel(6, 278).A == 255 && highContrast.GetPixel(6, 278).A == 255,
@@ -618,6 +726,7 @@ internal static class SelfTests
             reopened.Show();
             PanelChild(reopened, "Appearance settings").DoDefaultAction();
             Check(PanelChild(reopened, "Panel opacity").Value == "100%"
+                && PanelChild(reopened, "Idle companion limit").Value == "29"
                 && PanelChild(reopened, "Dark").State.HasFlag(AccessibleStates.Checked),
                 "Appearance preferences did not reload in a fresh panel.");
             reopened.Hide();
@@ -626,6 +735,166 @@ internal static class SelfTests
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
+    }
+
+    private static void TestQuotaSetupGuides()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"AiMonitor-Setup-{Guid.NewGuid():N}");
+        try
+        {
+            PanelAppearanceStore appearance = new(Path.Combine(folder, "appearance.json"));
+            appearance.Save(new PanelAppearance(true, 100, UiLanguage.English));
+            using UsagePopup popup = new(appearance);
+            popup.Location = new Point(80, 80);
+            popup.Show();
+
+            UsageSnapshot error = UsageSnapshot.Error("Sign in again in Claude Code, then refresh.");
+            DateTimeOffset now = DateTimeOffset.Now;
+            UsageSnapshot available = new(new LimitReading(LimitState.Unavailable, null, null),
+                new LimitReading(LimitState.Available, 80, now.AddDays(2)), now, null);
+            popup.UpdateSnapshot(available, refreshing: false, []);
+            popup.UpdateClaudeSnapshot(error, refreshing: false);
+            Check(!HasPanelChild(popup, "Codex setup help") && HasPanelChild(popup, "Completed Codex Desktop tasks"),
+                "A reported weekly quota did not preserve the Codex card and task list.");
+            string? previews = Environment.GetEnvironmentVariable("CODEXMONITOR_TEST_PREVIEWS");
+            if (!string.IsNullOrWhiteSpace(previews))
+            {
+                Directory.CreateDirectory(previews);
+                using Bitmap card = popup.DrawFrame(new Size(552, 566), 96);
+                card.Save(Path.Combine(previews, "quota-unavailable.png"));
+            }
+
+            Rectangle help = PanelChild(popup, "Claude setup help").Bounds;
+            Point click = popup.PointToClient(new Point(help.Left + help.Width / 2, help.Top + help.Height / 2));
+            ReplayPanelMouse(popup, 0x0201, click);
+            ReplayPanelMouse(popup, 0x0202, click);
+            string description = popup.AccessibilityObject.Description ?? "";
+            Check(description.Contains("Set up Claude Code") && description.Contains(" auth login")
+                && description.Contains(error.ErrorMessage!) && !HasPanelChild(popup, "History"),
+                "Clicking the nested Claude help button did not open its guide or block background input.");
+
+            popup.UpdateClaudeSnapshot(UsageSnapshot.Error(ClaudeUsageReader.ExpiredMessage), refreshing: false);
+            string renewal = popup.AccessibilityObject.Description ?? "";
+            Check(renewal.Contains("Renew Claude Code access") && renewal.Contains("PowerShell")
+                && !renewal.Contains("auth login") && HasPanelChild(popup, "Copy command"),
+                "Expired access was treated as a missing Claude Code sign-in.");
+            UsageProvider? retried = null;
+            popup.QuotaRefreshRequested += provider =>
+            {
+                retried = provider;
+                popup.UpdateClaudeSnapshot(error, refreshing: true);
+            };
+            PanelChild(popup, "Retry").DoDefaultAction();
+            Check(retried == UsageProvider.Claude
+                && PanelChild(popup, "Retry").State.HasFlag(AccessibleStates.Unavailable),
+                "Retry did not refresh only Claude or stayed enabled while loading.");
+            popup.UpdateClaudeSnapshot(available, refreshing: false);
+            Check(popup.AccessibilityObject.Description?.Contains("Quota detected.") == true,
+                "The setup guide did not reflect the recovered quota.");
+            ReplayPanelKey(popup, Keys.Escape);
+            Check(!HasPanelChild(popup, "Claude setup help") && HasPanelChild(popup, "History"),
+                "Closing the setup guide did not restore the normal controls.");
+            popup.UpdateSnapshot(UsageSnapshot.Error("Could not start Codex."), refreshing: false, []);
+            PanelChild(popup, "Codex setup help").DoDefaultAction();
+            string codexGuide = popup.AccessibilityObject.Description ?? "";
+            Check(codexGuide.Contains("Set up Codex") && codexGuide.Contains("codex login")
+                && codexGuide.Contains("Could not start Codex."), "Codex did not show provider-specific setup details.");
+            if (!string.IsNullOrWhiteSpace(previews))
+            {
+                using Bitmap guide = popup.DrawFrame(new Size(552, 566), 96);
+                guide.Save(Path.Combine(previews, "quota-setup-guide.png"));
+            }
+            PanelChild(popup, "Done").DoDefaultAction();
+            popup.Hide();
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static void TestTraditionalChinese()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"AiMonitor-Language-{Guid.NewGuid():N}");
+        try
+        {
+            PanelAppearanceStore appearance = new(Path.Combine(folder, "appearance.json"));
+            appearance.Save(new PanelAppearance(false, 75, UiLanguage.English));
+            using (UsagePopup popup = new(appearance))
+            {
+                popup.Location = new Point(80, 80);
+                popup.Show();
+                PanelChild(popup, "Appearance settings").DoDefaultAction();
+                PanelChild(popup, "繁體中文").DoDefaultAction();
+                int toggleCount = 0;
+                popup.DesktopCompanionsChanged += () => toggleCount++;
+                Check(!popup.DesktopCompanions, "Companions should start disabled.");
+                PanelChild(popup, "啟用桌面互動").DoDefaultAction();
+                Check(popup.DesktopCompanions && appearance.Load().DesktopCompanions && toggleCount == 1
+                    && PanelChild(popup, "啟用桌面互動").State.HasFlag(AccessibleStates.Checked),
+                    "Enabling companions did not persist and notify immediately.");
+                Check(popup.Language == UiLanguage.TraditionalChinese
+                    && PanelChild(popup, "閒置主精靈上限").Value == "10"
+                    && PanelChild(popup, "繁體中文").State.HasFlag(AccessibleStates.Checked)
+                    && HasPanelChild(popup, "完成"), "The settings card did not switch language immediately.");
+                string? previews = Environment.GetEnvironmentVariable("CODEXMONITOR_TEST_PREVIEWS");
+                if (!string.IsNullOrEmpty(previews))
+                {
+                    Directory.CreateDirectory(previews);
+                    using Bitmap preview = popup.DrawFrame(new Size(552, 566), 96);
+                    preview.Save(Path.Combine(previews, "appearance-zh-TW.png"));
+                }
+
+                PanelChild(popup, "完成").DoDefaultAction();
+                popup.UpdateClaudeSnapshot(UsageSnapshot.Error("Sign in again in Claude Code, then refresh."), refreshing: false);
+                Check(HasPanelChild(popup, "任務") && HasPanelChild(popup, "額度歷史"),
+                    "The tabs were not localized.");
+                PanelChild(popup, "Claude 設定說明").DoDefaultAction();
+                string description = popup.AccessibilityObject.Description ?? "";
+                Check(description.Contains("設定 Claude Code") && description.Contains("請在 Claude Code 重新登入")
+                    && description.Contains(" auth login") && HasPanelChild(popup, "重試"),
+                    "The setup guide or provider error was not localized.");
+                popup.UpdateClaudeSnapshot(UsageSnapshot.Error(ClaudeUsageReader.ExpiredMessage), refreshing: false);
+                Check(popup.AccessibilityObject.Description?.Contains("更新 Claude Code 授權") == true
+                    && HasPanelChild(popup, "複製指令"), "Claude renewal help was not localized.");
+
+                if (!string.IsNullOrEmpty(previews))
+                {
+                    using Bitmap preview = popup.DrawFrame(new Size(552, 566), 96);
+                    preview.Save(Path.Combine(previews, "setup-zh-TW.png"));
+                }
+                popup.Hide();
+            }
+
+            Check(appearance.Load() == new PanelAppearance(false, 75, UiLanguage.TraditionalChinese, true),
+                "Saving the language changed the theme or opacity.");
+            using UsagePopup reopened = new(appearance);
+            reopened.Show();
+            Check(HasPanelChild(reopened, "任務"), "The preferred language did not survive reopening.");
+            PanelChild(reopened, "外觀與語言設定").DoDefaultAction();
+            PanelChild(reopened, "English").DoDefaultAction();
+            Check(reopened.DesktopCompanions, "Companion setting was lost on language change.");
+            PanelChild(reopened, "Desktop companions").DoDefaultAction();
+            Check(!reopened.DesktopCompanions && !appearance.Load().DesktopCompanions,
+                "Disabling companions did not persist.");
+            PanelChild(reopened, "Done").DoDefaultAction();
+            Check(HasPanelChild(reopened, "History"), "Switching from Chinese back to English failed.");
+            string tray = TrayApplicationContext.FormatTooltip(UsageSnapshot.Initial(), UsageSnapshot.Initial(),
+                UiLanguage.TraditionalChinese);
+            Check(tray.Contains("Codex 無資料") && tray.Contains("Claude 無資料") && tray.Length <= 63,
+                "The notification-area tooltip was not localized.");
+            reopened.Hide();
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static bool HasPanelChild(UsagePopup popup, string name)
+    {
+        AccessibleObject panel = popup.AccessibilityObject;
+        return Enumerable.Range(0, panel.GetChildCount()).Select(panel.GetChild).Any(child => child?.Name == name);
     }
 
     private static AccessibleObject PanelChild(UsagePopup popup, string name)

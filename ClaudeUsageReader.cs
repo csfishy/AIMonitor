@@ -15,6 +15,7 @@ internal sealed class ClaudeUsageReader : IDisposable
 {
     private static readonly Uri UsageUri = new("https://api.anthropic.com/api/oauth/usage");
     private const string SignInMessage = "Sign in again in Claude Code, then refresh.";
+    internal const string ExpiredMessage = "Open Claude Code to renew access, then retry.";
     private readonly HttpClient _http;
     private readonly string _credentialsPath;
     private DateTimeOffset _retryAfter;
@@ -95,11 +96,15 @@ internal sealed class ClaudeUsageReader : IDisposable
             JsonElement oauth = Property(credentials.RootElement, "claudeAiOauth");
             JsonElement token = Property(oauth, "accessToken");
             JsonElement expiry = Property(oauth, "expiresAt");
-            if (token.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(token.GetString())
-                || (expiry.ValueKind == JsonValueKind.Number && expiry.TryGetInt64(out long milliseconds)
-                    && milliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))
+            if (token.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(token.GetString()))
             {
                 throw new ClaudeUsageException(SignInMessage);
+            }
+
+            if (expiry.ValueKind == JsonValueKind.Number && expiry.TryGetInt64(out long milliseconds)
+                && milliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+            {
+                throw new ClaudeUsageException(ExpiredMessage);
             }
 
             string accessToken = token.GetString()!;

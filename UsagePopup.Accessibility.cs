@@ -14,14 +14,18 @@ internal sealed partial class UsagePopup
 
     private sealed class PanelAccess(UsagePopup owner) : ControlAccessibleObject(owner)
     {
-        public override string? Description => owner._settingsOpen ? "Appearance settings"
+        public override string? Description => owner._setupGuide is UsageProvider guide ? owner.GuideDescription(guide)
+            : owner._settingsOpen ? owner.T("Appearance settings", "外觀與語言設定")
             : $"{Describe("Codex", owner._snapshot)} {Describe("Claude", owner._claudeSnapshot)}";
 
-        private static string Describe(string provider, UsageSnapshot snapshot) =>
-            $"{provider} 5-hour {WindowValue(snapshot.FiveHour)}. Weekly {WindowValue(snapshot.Weekly)}.";
+        private string Describe(string provider, UsageSnapshot snapshot) => owner.T(
+            $"{provider} 5-hour {WindowValue(snapshot.FiveHour)}. Weekly {WindowValue(snapshot.Weekly)}.",
+            $"{provider} 5 小時額度：{WindowValue(snapshot.FiveHour)}。每週額度：{WindowValue(snapshot.Weekly)}。");
 
-        private static string WindowValue(LimitReading reading) => reading.RemainingPercent is int remaining
-            ? $"{remaining}% left, {FormatReset(reading.ResetsAt)}" : "unavailable";
+        private string WindowValue(LimitReading reading) => reading.RemainingPercent is int remaining
+            ? owner.T($"{remaining}% left, {owner.FormatReset(reading.ResetsAt)}",
+                $"剩餘 {remaining}%，{owner.FormatReset(reading.ResetsAt)}")
+            : owner.T("unavailable", "無資料");
 
         public override int GetChildCount() => owner.LayoutPanel().Targets.Length;
 
@@ -46,14 +50,20 @@ internal sealed partial class UsagePopup
         private Target Current => owner.LayoutPanel().Targets.FirstOrDefault(target => target.Part == part);
         public override AccessibleObject? Parent => parent;
         public override string? Name { get => Current.Name; set { } }
+        public override string? Description => part switch
+        {
+            Part.DesktopCompanions => owner.CompanionDescription,
+            Part.IdleCompanionLimit => owner.IdleLimitDescription,
+            _ => null,
+        };
         public override Rectangle Bounds => owner.ScreenBounds(Current.Bounds);
         public override AccessibleRole Role => part switch
         {
             Part.Tasks or Part.History => AccessibleRole.PageTab,
             Part.Codex or Part.Claude => AccessibleRole.RadioButton,
-            Part.Light or Part.Dark => AccessibleRole.RadioButton,
-            Part.AllHistory => AccessibleRole.CheckButton,
-            Part.Opacity => AccessibleRole.Slider,
+            Part.Light or Part.Dark or Part.English or Part.Chinese => AccessibleRole.RadioButton,
+            Part.AllHistory or Part.DesktopCompanions => AccessibleRole.CheckButton,
+            Part.Opacity or Part.IdleCompanionLimit => AccessibleRole.Slider,
             Part.Scroll => AccessibleRole.ScrollBar,
             Part.TaskList => AccessibleRole.List,
             _ => AccessibleRole.PushButton,
@@ -72,6 +82,8 @@ internal sealed partial class UsagePopup
                 if (part == Part.Codex && owner._provider == UsageProvider.Codex
                     || part == Part.Claude && owner._provider == UsageProvider.Claude) state |= AccessibleStates.Checked;
                 if (part == Part.Light && owner._appearance.Light || part == Part.Dark && !owner._appearance.Light
+                    || part == Part.English && !owner.Words.Chinese || part == Part.Chinese && owner.Words.Chinese
+                    || part == Part.DesktopCompanions && owner.DesktopCompanions
                     || part == Part.AllHistory && owner._allHistory) state |= AccessibleStates.Checked;
                 return state;
             }
@@ -79,13 +91,17 @@ internal sealed partial class UsagePopup
 
         public override string? Value
         {
-            get => part == Part.Opacity
-                ? $"{(SystemInformation.HighContrast ? PanelAppearance.Maximum : owner._appearance.Opacity)}%" : null;
+            get => part switch
+            {
+                Part.Opacity => $"{(SystemInformation.HighContrast ? PanelAppearance.Maximum : owner._appearance.Opacity)}%",
+                Part.IdleCompanionLimit => owner._appearance.IdleCompanionLimit.ToString(),
+                _ => null,
+            };
             set
             {
-                if (part == Part.Opacity && int.TryParse(value?.TrimEnd('%'), out int opacity))
+                if (part is Part.Opacity or Part.IdleCompanionLimit && int.TryParse(value?.TrimEnd('%'), out int number))
                 {
-                    OnUi(() => owner.SetOpacity(opacity, commit: true));
+                    OnUi(() => { if (Current.Enabled) owner.SetSlider(part, number, commit: true); });
                 }
             }
         }
@@ -102,26 +118,28 @@ internal sealed partial class UsagePopup
             else action();
         }
 
-        public override int GetChildCount() => part == Part.TaskList && !owner._settingsOpen
+        public override int GetChildCount() => part == Part.TaskList && !owner.OverlayOpen
             ? Math.Clamp(owner.ActiveTasks.Rows.Count - owner.ActiveTasks.Offset, 0, owner.LayoutPanel().PageSize) : 0;
 
         public override AccessibleObject? GetChild(int index) => index >= 0 && index < GetChildCount()
             ? new TaskAccess(owner, this, owner.ActiveTasks.Offset + index) : null;
 
-        public override AccessibleObject? GetSelected() => part == Part.TaskList && !owner._settingsOpen && owner.ActiveTasks.Selection >= 0
+        public override AccessibleObject? GetSelected() => part == Part.TaskList && !owner.OverlayOpen && owner.ActiveTasks.Selection >= 0
             ? new TaskAccess(owner, this, owner.ActiveTasks.Selection) : null;
     }
 
     private sealed class TaskAccess(UsagePopup owner, AccessibleObject parent, int index) : AccessibleObject
     {
-        private DesktopTask? Task => !owner._settingsOpen && index >= 0 && index < owner.ActiveTasks.Rows.Count
+        private DesktopTask? Task => !owner.OverlayOpen && index >= 0 && index < owner.ActiveTasks.Rows.Count
             ? owner.ActiveTasks.Rows[index] : null;
         public override AccessibleObject? Parent => parent;
         public override AccessibleRole Role => AccessibleRole.ListItem;
         public override string? Name { get => Task?.Prompt; set { } }
         public override string? Description => Task is DesktopTask task
-            ? $"Completed {task.CompletedAt.ToLocalTime():MM/dd HH:mm}. "
-                + $"{task.Total?.Total.ToString("N0") ?? "Unavailable"} tokens. {owner.TaskBreakdown(task)}" : null;
+            ? owner.T($"Completed {task.CompletedAt.ToLocalTime():MM/dd HH:mm}. "
+                    + $"{task.Total?.Total.ToString("N0") ?? "Unavailable"} tokens. ",
+                $"{task.CompletedAt.ToLocalTime():MM/dd HH:mm} 完成。Token 數 {task.Total?.Total.ToString("N0") ?? "無資料"}。")
+                + owner.TaskBreakdown(task) : null;
         public override AccessibleStates State => AccessibleStates.Selectable
             | (owner.ActiveTasks.Selection == index ? AccessibleStates.Selected : AccessibleStates.None);
         public override Rectangle Bounds
@@ -140,7 +158,7 @@ internal sealed partial class UsagePopup
         {
             void SelectRow()
             {
-                if (owner._settingsOpen) return;
+                if (owner.OverlayOpen) return;
                 owner.SetFocusPart(Part.TaskList);
                 owner.SelectTask(index, owner.LayoutPanel());
             }

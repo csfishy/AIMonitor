@@ -6,6 +6,8 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
+**New in v0.2.0** · [Desktop companions](#desktop-companions) bring local Codex and Claude tasks to life on your desktop.
+
 The release is a portable, self-contained Windows x64 executable. It includes the .NET Desktop Runtime and requires no installer. Windows 11 x64 is recommended. See Microsoft's [.NET 10 Windows requirements](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) for supported Windows editions.
 
 ## Get started
@@ -13,6 +15,8 @@ The release is a portable, self-contained Windows x64 executable. It includes th
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
 3. Left-click the tray icon to open the panel. Right-click for **Refresh**, **Start with Windows**, or **Exit**. If you enable startup, keep the executable at the path you registered.
+
+If a provider card shows **Quota unavailable**, select **Setup help** to see its current status, open the official guide, or copy its sign-in command. Select **Retry** after setup to refresh that provider.
 
 ## System tray
 
@@ -38,11 +42,31 @@ The chart tracks the selected provider's weekly quota over time. History begins 
 
 ### Appearance
 
-Open the gear to choose **Light** or **Dark** and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
+Open the gear to switch between **English** and **繁體中文** (Traditional Chinese as used in Taiwan), choose **Light** or **Dark**, and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
 
-![Dark-mode Appearance card with a theme selector, an opacity slider, and the dimmed panel behind it](docs/screenshots/appearance-dark.png)
+![Dark-mode Settings card with theme, language, opacity, desktop companions and the idle companion limit](docs/screenshots/settings-v0.2.0.png)
 
 Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks. While dragging the slider, **Esc** cancels the preview.
+
+### Desktop companions
+
+Open the gear and turn on **Desktop companions** (啟用桌面互動). The switch is off by default. The mint cloud (Codex) and orange flame (Claude Code) fly out to greet you when you turn it on.
+
+Each new local task gets a companion. Linked subagents appear beside it as smaller helpers. Drag a group to move it. The companions look for space away from other windows and use the sides of the screen when space is limited. A paper plane signals a follow-up detected during the same turn.
+
+Each new companion and helper is assigned one random work animation and keeps it for the duration of its task. It might type at a desktop computer, operate a little machine, sweep, write with a quill, water a plant, whisk batter, or use its original work pose. Drag two companions close together to see them wave or exchange hearts. Working companions placed side by side can also high-five or pass a paper plane. After a greeting or steering reaction, each companion returns to its assigned animation. These animations are decorative.
+
+![The mint cloud and orange flame companions showing different work animations](docs/screenshots/companion-work.png)
+
+![A finished Codex companion sending hearts below a result card with elapsed time](docs/screenshots/companion-result.png)
+
+At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or companion to dismiss it. **Idle companion limit** (閒置主精靈上限) keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
+
+The feature follows local JSONL updates while enabled. Timing, steering, waiting states and subagent links depend on the events written by the client. The result card uses local text and requires no extra model requests. Elapsed time falls back to the observed interval if the log omits timing information.
+
+For regular chats in the Windows ChatGPT and Claude desktop apps, AI Monitor watches the visible chat composer's send and stop buttons through Windows accessibility. The companion appears during generation. The card shows when the reply ended and the observed duration. Keep the chat visible while sending a message. Very short replies may finish between checks.
+
+If the Claude quota card reports expired access, open Claude Code in PowerShell and select **Retry**. Claude Code can renew a saved sign-in on startup. If prompted, sign in again. The setup guide uses the native Windows executable path when available.
 
 ## Data sources and privacy
 

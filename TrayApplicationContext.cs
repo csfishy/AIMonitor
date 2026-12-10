@@ -13,7 +13,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly CancellationTokenSource _shutdown = new();
     private readonly NotifyIcon _trayIcon = new();
     private readonly ContextMenuStrip _menu = new();
-    private readonly ToolStripMenuItem _startupItem = new("Start with Windows");
+    private readonly ToolStripMenuItem _startupItem = new();
+    private readonly ToolStripMenuItem _refreshItem = new();
+    private readonly ToolStripMenuItem _exitItem = new();
     private readonly UsagePopup _popup = new();
     private readonly System.Windows.Forms.Timer _pollTimer = new() { Interval = 300_000 };
     private readonly System.Windows.Forms.Timer _taskTimer = new() { Interval = 15_000 };
@@ -24,21 +26,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _refreshing;
     private bool _refreshingClaude;
     private bool _scanningTasks;
+    private DesktopCompanions? _companions;
 
     /// <summary>
     /// Creates the combined tray icon, its menu, and the periodic refresh loop.
     /// </summary>
     internal TrayApplicationContext()
     {
-        ToolStripMenuItem refreshItem = new("Refresh");
-        ToolStripMenuItem exitItem = new("Exit");
-        refreshItem.Click += async (_, _) => await Task.WhenAll(RefreshQuotasAsync(), RefreshTasksAsync());
-        exitItem.Click += (_, _) => ExitThread();
+        _popup.LanguageChanged += UpdateLanguage;
+        UpdateLanguage();
+        _refreshItem.Click += async (_, _) => await Task.WhenAll(RefreshQuotasAsync(), RefreshTasksAsync());
+        _exitItem.Click += (_, _) => ExitThread();
         _startupItem.CheckOnClick = true;
         _startupItem.Checked = ReadStartupEnabled();
         _startupItem.Click += (_, _) => SetStartupEnabled(_startupItem.Checked);
-        _menu.Items.AddRange([refreshItem, _startupItem, new ToolStripSeparator(), exitItem]);
+        _menu.Items.AddRange([_refreshItem, _startupItem, new ToolStripSeparator(), _exitItem]);
 
+        _popup.QuotaRefreshRequested += provider =>
+        {
+            _ = provider == UsageProvider.Codex ? RefreshCodexAsync() : RefreshClaudeAsync();
+        };
         _trayIcon.ContextMenuStrip = _menu;
         _trayIcon.MouseClick += (_, eventArgs) =>
         {
@@ -49,6 +56,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
 
         UpdateTray();
+        _popup.DesktopCompanionsChanged += () => UpdateCompanions(welcome: true);
+        UpdateCompanions(welcome: false);
         _pollTimer.Tick += async (_, _) => await RefreshQuotasAsync();
         _pollTimer.Start();
         _taskTimer.Tick += async (_, _) =>
@@ -60,6 +69,21 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _taskTimer.Start();
         _ = RefreshQuotasAsync();
+    }
+
+    private void UpdateCompanions(bool welcome)
+    {
+        if (_popup.DesktopCompanions)
+        {
+            if (_companions != null) return;
+            _companions = new DesktopCompanions(_trayIcon, () => _popup.Language, () => _popup.IdleCompanionLimit);
+            _companions.Start(welcome);
+        }
+        else
+        {
+            _companions?.Dispose();
+            _companions = null;
+        }
     }
 
     /// <summary>
@@ -93,7 +117,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             _startupItem.Checked = ReadStartupEnabled();
             MessageBox.Show(
-                $"Could not update Windows startup: {exception.Message}",
+                T($"Could not update Windows startup: {exception.Message}", "無法更新 Windows 開機啟動設定。"),
                 "AI Monitor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -160,11 +184,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
-        catch (Exception exception)
+        catch (Exception)
         {
             if (!token.IsCancellationRequested)
             {
-                _popup.ShowTaskScanError(exception.Message);
+                _popup.ShowTaskScanError();
             }
         }
     }
@@ -183,11 +207,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
-        catch (Exception exception)
+        catch (Exception)
         {
             if (!token.IsCancellationRequested)
             {
-                _popup.ShowTaskScanError(exception.Message, UsageProvider.Claude);
+                _popup.ShowTaskScanError(UsageProvider.Claude);
             }
         }
     }
@@ -282,13 +306,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ? new LimitReading(LimitState.Unavailable, null, null)
             : reading;
 
+    private string T(string english, string chinese) => new UiText(_popup.Language).Pick(english, chinese);
+
+    private void UpdateLanguage()
+    {
+        _refreshItem.Text = T("Refresh", "重新整理");
+        _startupItem.Text = T("Start with Windows", "隨 Windows 啟動");
+        _exitItem.Text = T("Exit", "結束");
+        _trayIcon.Text = FormatTooltip(_snapshot, _claudeSnapshot, _popup.Language);
+    }
+
     private void UpdateTray()
     {
         Icon icon = TrayIconRenderer.Render(TrayWindow(_snapshot).Reading, TrayWindow(_claudeSnapshot).Reading);
         Icon? previous = _renderedIcon;
         _renderedIcon = icon;
         _trayIcon.Icon = icon;
-        _trayIcon.Text = FormatTooltip(_snapshot, _claudeSnapshot);
+        _trayIcon.Text = FormatTooltip(_snapshot, _claudeSnapshot, _popup.Language);
         _trayIcon.Visible = true;
         previous?.Dispose();
     }
@@ -298,22 +332,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ? ("7d", snapshot.Weekly)
             : ("5h", snapshot.FiveHour);
 
-    internal static string FormatTooltip(UsageSnapshot codex, UsageSnapshot claude) =>
-        $"{FormatTrayWindow("Codex", codex)}\n{FormatTrayWindow("Claude", claude)}";
+    internal static string FormatTooltip(UsageSnapshot codex, UsageSnapshot claude, UiLanguage language = UiLanguage.English)
+    {
+        UiText words = new(language);
+        return $"{FormatTrayWindow("Codex", codex, words)}\n{FormatTrayWindow("Claude", claude, words)}";
+    }
 
-    private static string FormatTrayWindow(string provider, UsageSnapshot snapshot)
+    private static string FormatTrayWindow(string provider, UsageSnapshot snapshot, UiText words)
     {
         (string name, LimitReading reading) = TrayWindow(snapshot);
         if (reading.State != LimitState.Available || reading.RemainingPercent is not int remaining)
         {
-            return $"{provider} N/A";
+            return $"{provider} {words.Pick("N/A", "無資料")}";
         }
 
         string reset = reading.ResetsAt is DateTimeOffset time
             ? $" · {time.ToLocalTime():MM/dd HH:mm}"
             : string.Empty;
         string stale = snapshot.ErrorMessage is null ? string.Empty : "*";
-        return $"{provider} {name} {remaining}%{stale}{reset}";
+        string window = name == "7d" ? words.Pick("7d", "每週") : words.Pick("5h", "5小時");
+        return $"{provider} {window} {remaining}%{stale}{reset}";
     }
 
     /// <summary>
@@ -322,8 +360,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// <param name="snapshot">The newly fetched usage snapshot.</param>
     private void ShowLowUsageAlerts(UsageSnapshot snapshot)
     {
-        ShowLowUsageAlert(_trayIcon, "five-hour", "5-hour", snapshot.FiveHour);
-        ShowLowUsageAlert(_trayIcon, "weekly", "weekly", snapshot.Weekly);
+        ShowLowUsageAlert(_trayIcon, "five-hour", T("5-hour", "5 小時"), snapshot.FiveHour);
+        ShowLowUsageAlert(_trayIcon, "weekly", T("weekly", "每週"), snapshot.Weekly);
     }
 
     /// <summary>
@@ -346,8 +384,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         icon.ShowBalloonTip(
             5_000,
-            $"Codex {displayName} limit low",
-            $"{reading.RemainingPercent}% remains until this limit resets.",
+            T($"Codex {displayName} limit low", $"Codex {displayName}額度即將用完"),
+            T($"{reading.RemainingPercent}% remains until this limit resets.", $"重置前剩餘 {reading.RemainingPercent}% 額度。"),
             ToolTipIcon.Warning);
     }
 
@@ -359,6 +397,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _pollTimer.Stop();
         _taskTimer.Stop();
         _shutdown.Cancel();
+        _companions?.Dispose();
         _trayIcon.Visible = false;
         _pollTimer.Dispose();
         _taskTimer.Dispose();

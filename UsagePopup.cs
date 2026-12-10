@@ -11,7 +11,7 @@ internal sealed partial class UsagePopup : Form
     private const int RowHeight = 28;
 
     private enum Part { Settings, Codex, Claude, Tasks, History, TaskList, Scroll, AllHistory, Copy, Csv,
-        Light, Dark, Opacity, Done }
+        Light, Dark, English, Chinese, Opacity, DesktopCompanions, IdleCompanionLimit, Done, CodexHelp, ClaudeHelp, GuideDocs, GuideCopy, GuideRetry }
 
     private readonly record struct Target(Part Part, Rectangle Bounds, string Name, bool Enabled = true);
     private sealed record PanelLayout(Rectangle Surface, Rectangle Codex, Rectangle Claude, Rectangle ContentCard,
@@ -24,7 +24,9 @@ internal sealed partial class UsagePopup : Form
     {
         internal readonly string Provider = provider;
         internal IReadOnlyList<DesktopTask> Rows = [];
-        internal string Status = $"Scanning local {provider} records…";
+        internal bool Scanning = true;
+        internal int Unreadable;
+        internal bool ScanFailed;
         internal int Offset;
         internal int Selection = -1;
     }
@@ -42,20 +44,33 @@ internal sealed partial class UsagePopup : Form
     private TaskPane ActiveTasks => _provider == UsageProvider.Claude ? _claudeTasks : _codexTasks;
     private UsageSnapshot ActiveQuota => _provider == UsageProvider.Claude ? _claudeSnapshot : _snapshot;
     private IReadOnlyList<UsageHistoryPoint> ActiveHistory => _provider == UsageProvider.Claude ? _claudeHistory : _history;
-    private string? _appearanceError;
+    private bool _appearanceSaveFailed;
     private Part _tab = Part.Tasks;
     private bool _settingsOpen;
     private Part? _hover;
     private Part? _pressed;
     private Part? _focus;
     private bool _keyboardFocus;
-    private int? _opacityBeforeDrag;
+    private int? _sliderBeforeDrag;
     private int _scrollGrab;
     private bool _allHistory;
     private bool _refreshing;
     private bool _refreshingClaude;
     private bool _dialogOpen;
     private bool _ready;
+
+    internal UiLanguage Language => _appearance.Language;
+    internal event Action? LanguageChanged;
+    internal bool DesktopCompanions => _appearance.DesktopCompanions;
+    // A transient slider preview must never dismiss result cards if a task starts mid-drag.
+    internal int IdleCompanionLimit => _pressed == Part.IdleCompanionLimit && _sliderBeforeDrag is int saved
+        ? saved : _appearance.IdleCompanionLimit;
+    internal event Action? DesktopCompanionsChanged;
+    private string CompanionDescription => T("Show a companion for each active agent.", "AI 執行任務時，在桌面顯示互動精靈。");
+    private string IdleLimitDescription => T("At task start or finish, close the oldest extras first.",
+        "任務開始或結束時，超過上限就先收起最早完成的精靈。");
+    private UiText Words => new(Language);
+    private string T(string english, string chinese) => Words.Pick(english, chinese);
 
     internal UsagePopup(PanelAppearanceStore? appearanceStore = null)
     {
@@ -108,6 +123,7 @@ internal sealed partial class UsagePopup : Form
         _snapshot = snapshot;
         _refreshing = refreshing;
         _history = history.ToArray();
+        if (_setupGuide == UsageProvider.Codex) AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
         Present();
     }
 
@@ -117,6 +133,7 @@ internal sealed partial class UsagePopup : Form
         _claudeSnapshot = snapshot;
         _refreshingClaude = refreshing;
         if (history is not null) _claudeHistory = history.ToArray();
+        if (_setupGuide == UsageProvider.Claude) AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
         Present();
     }
 
@@ -125,7 +142,8 @@ internal sealed partial class UsagePopup : Form
         TaskPane pane = provider == UsageProvider.Claude ? _claudeTasks : _codexTasks;
         if (pane.Rows.Count == 0)
         {
-            pane.Status = $"Scanning local {pane.Provider} records…";
+            pane.Scanning = true;
+            pane.ScanFailed = false;
             if (provider == _provider) Present();
         }
     }
@@ -146,13 +164,12 @@ internal sealed partial class UsagePopup : Form
             pane.Selection = FindTask(pane, selected);
             pane.Offset = first is null || pane.Offset == 0 ? 0 : Math.Max(0, FindTask(pane, first));
             pane.Offset = Math.Min(pane.Offset, Math.Max(0, pane.Rows.Count - LayoutPanel().PageSize));
-            if (provider == _provider && !_settingsOpen) AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
+            if (provider == _provider && !OverlayOpen) AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
         }
 
-        pane.Status = scanning ? $"Scanning local records… {scan.Tasks.Count:N0} completed"
-            : scan.UnreadableFiles > 0 ? $"{scan.Tasks.Count:N0} completed · {scan.UnreadableFiles:N0} records unavailable"
-            : scan.Tasks.Count == 0 ? $"No completed {pane.Provider} tasks found."
-            : $"{scan.Tasks.Count:N0} completed · Select a task for its token breakdown";
+        pane.Scanning = scanning;
+        pane.Unreadable = scan.UnreadableFiles;
+        pane.ScanFailed = false;
         if (provider == _provider) Present();
     }
 
@@ -170,10 +187,24 @@ internal sealed partial class UsagePopup : Form
         return -1;
     }
 
-    internal void ShowTaskScanError(string message, UsageProvider provider = UsageProvider.Codex)
+    private string TaskStatus(TaskPane pane)
+    {
+        int count = pane.Rows.Count;
+        if (pane.ScanFailed) return T("Could not read local tasks. Try refreshing.", "無法讀取本機任務，請嘗試重新整理。");
+        if (pane.Scanning) return count == 0
+            ? T($"Scanning local {pane.Provider} records…", $"正在讀取本機的 {pane.Provider} 紀錄…")
+            : T($"Scanning local records… {count:N0} completed", $"正在讀取本機紀錄…已找到 {count:N0} 筆完成的任務");
+        if (pane.Unreadable > 0) return T($"{count:N0} completed · {pane.Unreadable:N0} records unavailable",
+            $"已完成 {count:N0} 筆 · {pane.Unreadable:N0} 份紀錄無法讀取");
+        return count == 0 ? T($"No completed {pane.Provider} tasks found.", $"找不到已完成的 {pane.Provider} 任務。")
+            : T($"{count:N0} completed · Select a task for its token breakdown", $"已完成 {count:N0} 筆 · 選取任務可查看用量明細");
+    }
+
+    internal void ShowTaskScanError(UsageProvider provider = UsageProvider.Codex)
     {
         TaskPane pane = provider == UsageProvider.Claude ? _claudeTasks : _codexTasks;
-        pane.Status = $"Task scan failed: {message}";
+        pane.ScanFailed = true;
+        pane.Scanning = false;
         if (provider == _provider) Present();
     }
 
@@ -188,6 +219,8 @@ internal sealed partial class UsagePopup : Form
             ResetPointer(cancel: true);
             if (_settingsOpen) _focus = Part.Settings;
             _settingsOpen = false;
+            if (!_keepGuideOnHide) _setupGuide = null;
+            _keepGuideOnHide = false;
         }
     }
 
@@ -293,42 +326,58 @@ internal sealed partial class UsagePopup : Form
         Rectangle chart = new(body.X + 10, body.Y + 9, body.Width - 20, Math.Max(55, body.Height - 83));
         List<Target> targets =
         [
-            new(Part.Settings, new Rectangle(width - 48, 12, 34, 34), "Appearance settings"),
+            new(Part.Settings, new Rectangle(width - 48, 12, 34, 34), T("Appearance settings", "外觀與語言設定")),
             new(Part.Codex, codex, "Codex"),
             new(Part.Claude, claude, "Claude"),
-            new(Part.Tasks, new Rectangle(contentCard.X + 10, contentCard.Y + 5, 82, 33), "Tasks"),
-            new(Part.History, new Rectangle(contentCard.X + 93, contentCard.Y + 5, 82, 33), "History"),
+            new(Part.Tasks, new Rectangle(contentCard.X + 10, contentCard.Y + 5, 82, 33), T("Tasks", "任務")),
+            new(Part.History, new Rectangle(contentCard.X + 93, contentCard.Y + 5, 82, 33), T("History", "額度歷史")),
         ];
         if (_tab == Part.Tasks)
         {
-            targets.Add(new(Part.TaskList, rows, $"Completed {ActiveTasks.Provider} tasks"));
+            targets.Add(new(Part.TaskList, rows, T($"Completed {ActiveTasks.Provider} tasks", $"已完成的 {ActiveTasks.Provider} 任務")));
             if (ActiveTasks.Rows.Count > rows.Height / RowHeight)
             {
-                targets.Add(new(Part.Scroll, new Rectangle(rows.Right, rows.Y, 12, rows.Height), "Task scrollbar"));
+                targets.Add(new(Part.Scroll, new Rectangle(rows.Right, rows.Y, 12, rows.Height), T("Task scrollbar", "任務捲軸")));
             }
         }
         else
         {
             int bottom = body.Bottom - 35;
-            targets.Add(new(Part.AllHistory, new Rectangle(body.X + 10, bottom, 82, 26), "All data"));
-            targets.Add(new(Part.Copy, new Rectangle(body.X + 98, bottom, 82, 26), "Copy PNG"));
-            targets.Add(new(Part.Csv, new Rectangle(body.X + 186, bottom, 104, 26), "Download CSV"));
+            targets.Add(new(Part.AllHistory, new Rectangle(body.X + 10, bottom, 82, 26), T("All data", "所有資料")));
+            targets.Add(new(Part.Copy, new Rectangle(body.X + 98, bottom, 82, 26), T("Copy PNG", "複製 PNG")));
+            targets.Add(new(Part.Csv, new Rectangle(body.X + 186, bottom, 104, 26), T("Download CSV", "下載 CSV")));
         }
+        AddSetupEntry(targets, codex, UsageProvider.Codex);
+        AddSetupEntry(targets, claude, UsageProvider.Claude);
         Rectangle settings = Rectangle.Empty;
         Target[] background = targets.ToArray();
         Target[] active = background;
         if (_settingsOpen)
         {
             int card = Math.Min(388, width - 36);
-            settings = new Rectangle((width - card) / 2, (height - 228) / 2, card, 228);
+            const int settingsHeight = 428;
+            settings = new Rectangle((width - card) / 2, (height - settingsHeight) / 2, card, settingsHeight);
             active =
             [
-                new(Part.Light, new Rectangle(settings.X + 16, settings.Y + 76, 90, 29), "Light", !highContrast),
-                new(Part.Dark, new Rectangle(settings.X + 112, settings.Y + 76, 90, 29), "Dark", !highContrast),
-                new(Part.Opacity, new Rectangle(settings.X + 16, settings.Y + 134, settings.Width - 77, 30),
-                    "Panel opacity", !highContrast),
-                new(Part.Done, new Rectangle(settings.Right - 91, settings.Bottom - 45, 75, 30), "Done"),
+                new(Part.Light, new Rectangle(settings.X + 16, settings.Y + 76, 90, 29), T("Light", "淺色"), !highContrast),
+                new(Part.Dark, new Rectangle(settings.X + 112, settings.Y + 76, 90, 29), T("Dark", "深色"), !highContrast),
+                new(Part.English, new Rectangle(settings.X + 16, settings.Y + 136, 90, 29), "English"),
+                new(Part.Chinese, new Rectangle(settings.X + 112, settings.Y + 136, 90, 29), "繁體中文"),
+                new(Part.Opacity, new Rectangle(settings.X + 16, settings.Y + 196, settings.Width - 77, 30),
+                    T("Panel opacity", "面板不透明度"), !highContrast),
+                new(Part.DesktopCompanions, new Rectangle(settings.X + 10, settings.Y + 232, settings.Width - 20, 48),
+                    T("Desktop companions", "啟用桌面互動")),
+                new(Part.IdleCompanionLimit, new Rectangle(settings.X + 16, settings.Y + 306, settings.Width - 77, 30),
+                    T("Idle companion limit", "閒置主精靈上限")),
+                new(Part.Done, new Rectangle(settings.Right - 91, settings.Bottom - 45, 75, 30), T("Done", "完成")),
             ];
+        }
+
+        else if (_setupGuide is UsageProvider guide)
+        {
+            int card = Math.Min(422, width - 36);
+            settings = new Rectangle((width - card) / 2, (height - 287) / 2, card, 287);
+            active = SetupGuideTargets(settings, guide);
         }
 
         return new PanelLayout(new Rectangle(0, 0, width, height), codex, claude, contentCard,
@@ -385,15 +434,22 @@ internal sealed partial class UsagePopup : Form
             "Codex", _snapshot, _refreshing, palette);
         DrawStatus(graphics, new Rectangle(status.X + 9, status.Y + 19, status.Width - 18, 17),
             "Claude", _claudeSnapshot, _refreshingClaude, palette);
-        if (_settingsOpen)
+        if (OverlayOpen)
         {
             Box(graphics, Rectangle.Inflate(layout.Surface, -1, -1), 12,
                 Color.FromArgb(highContrast ? 110 : 158, Color.Black));
-            DrawAppearance(graphics, layout, palette, highContrast);
+            if (_setupGuide is UsageProvider guide) DrawSetupGuide(graphics, layout.Settings, palette, guide);
+            else DrawAppearance(graphics, layout, palette, highContrast);
             foreach (Target target in layout.Targets)
             {
-                if (target.Part == Part.Opacity) continue;
-                bool selected = target.Part == Part.Light && _appearance.Light || target.Part == Part.Dark && !_appearance.Light;
+                if (target.Part is Part.Opacity or Part.IdleCompanionLimit) continue;
+                if (target.Part == Part.DesktopCompanions)
+                {
+                    DrawCompanionSwitch(graphics, target, palette);
+                    continue;
+                }
+                bool selected = target.Part == Part.Light && _appearance.Light || target.Part == Part.Dark && !_appearance.Light
+                    || target.Part == Part.English && !Words.Chinese || target.Part == Part.Chinese && Words.Chinese;
                 DrawButton(graphics, target, palette, selected);
             }
         }
@@ -408,17 +464,23 @@ internal sealed partial class UsagePopup : Form
         Box(graphics, bounds, 9, fill, highlighted ? accent : palette.Edge, edgeWidth: selected ? 3 : 1);
         if (_keyboardFocus && _focus == part) FocusOutline(graphics, Rectangle.Inflate(bounds, -5, -5), palette);
         Ink(graphics, name, new Rectangle(bounds.X + 11, bounds.Y + 8, bounds.Width - 22, 22), accent, 16, bold: true);
-        DrawQuotaWindow(graphics, bounds, 33, "5-hour", snapshot.FiveHour, palette, accent, highContrast);
-        DrawQuotaWindow(graphics, bounds, 83, "Weekly", snapshot.Weekly, palette, accent, highContrast);
+        if (!HasQuota(snapshot))
+        {
+            DrawUnavailableQuota(graphics, bounds, palette, part == Part.Codex ? UsageProvider.Codex : UsageProvider.Claude);
+            return;
+        }
+
+        DrawQuotaWindow(graphics, bounds, 33, T("5-hour", "5 小時"), snapshot.FiveHour, palette, accent, highContrast);
+        DrawQuotaWindow(graphics, bounds, 83, T("Weekly", "每週"), snapshot.Weekly, palette, accent, highContrast);
     }
 
-    private static void DrawQuotaWindow(Graphics graphics, Rectangle card, int top, string name,
+    private void DrawQuotaWindow(Graphics graphics, Rectangle card, int top, string name,
         LimitReading reading, PanelPalette palette, Color accent, bool highContrast)
     {
         Rectangle headline = new(card.X + 11, card.Y + top, card.Width - 22, 18);
         int? percent = reading.State == LimitState.Available ? reading.RemainingPercent : null;
         Ink(graphics, name, headline, palette.Ink, 12, bold: true);
-        Ink(graphics, percent is int value ? $"{value}% left" : "N/A", headline, palette.Ink, 12,
+        Ink(graphics, percent is int value ? T($"{value}% left", $"剩餘 {value}%") : T("N/A", "無資料"), headline, palette.Ink, 12,
             alignment: StringAlignment.Far);
         Rectangle track = new(headline.X, headline.Bottom + 2, headline.Width, 5);
         Box(graphics, track, 2, highContrast ? palette.Selected : palette.Edge, highContrast ? palette.Edge : null);
@@ -428,39 +490,41 @@ internal sealed partial class UsagePopup : Form
             Box(graphics, track, 2, accent);
         }
 
-        Ink(graphics, percent.HasValue ? FormatReset(reading.ResetsAt) : "Reset unavailable",
+        Ink(graphics, percent.HasValue ? FormatReset(reading.ResetsAt) : T("Reset unavailable", "無重置時間"),
             new Rectangle(headline.X, track.Bottom + 3, headline.Width, 16), palette.Muted, 11);
     }
 
-    private static string FormatReset(DateTimeOffset? reset)
+    private string FormatReset(DateTimeOffset? reset)
     {
-        if (reset is null) return "Reset unavailable";
+        if (reset is null) return T("Reset unavailable", "無重置時間");
         TimeSpan remaining = reset.Value - DateTimeOffset.Now;
-        if (remaining <= TimeSpan.Zero) return "Reset due now";
-        string countdown = remaining.TotalDays >= 1 ? $"{remaining.Days}d {remaining.Hours}h"
-            : $"{remaining.Hours}h {remaining.Minutes}m";
+        if (remaining <= TimeSpan.Zero) return T("Reset due now", "已到重置時間");
+        string countdown = remaining.TotalDays >= 1
+            ? T($"{remaining.Days}d {remaining.Hours}h", $"{remaining.Days} 天 {remaining.Hours} 小時")
+            : T($"{remaining.Hours}h {remaining.Minutes}m", $"{remaining.Hours} 小時 {remaining.Minutes} 分鐘");
         return $"{reset.Value.ToLocalTime():MM/dd HH:mm} · {countdown}";
     }
 
-    private static void DrawStatus(Graphics graphics, Rectangle bounds, string name, UsageSnapshot snapshot,
+    private void DrawStatus(Graphics graphics, Rectangle bounds, string name, UsageSnapshot snapshot,
         bool refreshing, PanelPalette palette)
     {
         Ink(graphics, Status(name, snapshot, refreshing), bounds,
             snapshot.ErrorMessage is not null && !refreshing ? palette.Warning : palette.Muted, 11);
     }
 
-    private static string Status(string name, UsageSnapshot snapshot, bool refreshing)
+    private string Status(string name, UsageSnapshot snapshot, bool refreshing)
     {
-        if (refreshing) return $"{name} · Refreshing…";
+        if (refreshing) return $"{name} · {T("Refreshing…", "正在更新…")}";
         bool available = snapshot.Weekly.State == LimitState.Available || snapshot.FiveHour.State == LimitState.Available;
         string updated = snapshot.RefreshedAt.ToLocalTime().ToString("HH:mm:ss");
         if (snapshot.ErrorMessage is string error)
         {
-            string previous = available ? $"Last read {updated}. " : string.Empty;
-            return $"{name} · {previous}{error}";
+            string previous = available ? T($"Last read {updated}. ", $"上次更新 {updated}。") : string.Empty;
+            return $"{name} · {previous}{Words.QuotaError(error)}";
         }
 
-        return available ? $"{name} · Updated {updated}" : $"{name} · Waiting for quota";
+        return available ? $"{name} · {T($"Updated {updated}", $"已更新 {updated}")}"
+            : $"{name} · {T("Waiting for quota", "等待額度資料")}";
     }
 
     private void DrawButton(Graphics graphics, Target target, PanelPalette palette, bool selected)
@@ -478,7 +542,8 @@ internal sealed partial class UsagePopup : Form
 
         Color ink = !target.Enabled ? palette.Muted : _pressed == target.Part ? palette.Surface : palette.Ink;
         if (target.Part == Part.Settings) DrawGear(graphics, target.Bounds, ink);
-        else Ink(graphics, target.Name, target.Bounds, ink, 12, bold: selected, alignment: StringAlignment.Center);
+        else Ink(graphics, target.Part is Part.CodexHelp or Part.ClaudeHelp ? T("Setup help", "設定說明") : target.Name,
+            target.Bounds, ink, 12, bold: selected, alignment: StringAlignment.Center);
     }
 
     private static void DrawGear(Graphics graphics, Rectangle bounds, Color ink)
@@ -522,33 +587,63 @@ internal sealed partial class UsagePopup : Form
         shadow.Offset(0, 4);
         Box(graphics, Rectangle.Inflate(shadow, 3, 3), 13, Color.FromArgb(66, Color.Black));
         Box(graphics, body, 11, palette.Field, palette.Accent);
-        Ink(graphics, "Appearance", new Rectangle(body.X + 16, body.Y + 12, body.Width - 32, 27),
+        Ink(graphics, T("Settings", "設定"), new Rectangle(body.X + 16, body.Y + 12, body.Width - 32, 27),
             palette.Ink, 18, bold: true);
-        Ink(graphics, "Theme", new Rectangle(body.X + 16, body.Y + 52, 180, 20), palette.Ink, 13, bold: true);
-        Ink(graphics, "Panel opacity", new Rectangle(body.X + 16, body.Y + 110, 175, 20), palette.Ink, 13, bold: true);
-        Target slider = layout.Targets.Single(target => target.Part == Part.Opacity);
-        Rectangle track = SliderTrack(slider.Bounds);
-        Box(graphics, track, 2, palette.Edge);
-        int opacity = highContrast ? PanelAppearance.Maximum : _appearance.Opacity;
-        int x = track.Left + (int)Math.Round(track.Width * (opacity - PanelAppearance.Minimum)
-            / (double)(PanelAppearance.Maximum - PanelAppearance.Minimum));
-        if (x > track.Left)
-        {
-            Box(graphics, Rectangle.FromLTRB(track.Left, track.Top, x, track.Bottom), 2,
-                slider.Enabled ? palette.Accent : palette.Edge);
-        }
-
-        Box(graphics, new Rectangle(x - 6, track.Top - 4, 12, 12), 6,
-            slider.Enabled ? palette.Accent : palette.Muted);
-        if (_focus == Part.Opacity && slider.Enabled) FocusOutline(graphics, slider.Bounds, palette);
-        Ink(graphics, $"{opacity}%", new Rectangle(slider.Bounds.Right + 6, slider.Bounds.Y, 45, 28),
+        Ink(graphics, T("Theme", "主題"), new Rectangle(body.X + 16, body.Y + 52, 180, 20), palette.Ink, 13, bold: true);
+        Ink(graphics, T("Interface language", "介面語言"), new Rectangle(body.X + 16, body.Y + 112, 180, 20),
             palette.Ink, 13, bold: true);
-        string? note = highContrast ? "Windows high contrast uses an opaque panel." : _appearanceError;
+        DrawSlider(graphics, layout.Targets.Single(target => target.Part == Part.Opacity), palette);
+        DrawSlider(graphics, layout.Targets.Single(target => target.Part == Part.IdleCompanionLimit), palette);
+        Ink(graphics, IdleLimitDescription, new Rectangle(body.X + 16, body.Y + 336, body.Width - 32, 17),
+            palette.Muted, 11);
+        string? note = _appearanceSaveFailed
+            ? T("Could not save panel settings.", "無法儲存面板設定。")
+            : highContrast ? T("Windows high contrast uses an opaque panel.", "Windows 高對比模式使用不透明背景。") : null;
         if (note is not null)
         {
-            Ink(graphics, note, new Rectangle(body.X + 16, body.Y + 164, body.Width - 32, 17),
+            Ink(graphics, note, new Rectangle(body.X + 16, body.Y + 360, body.Width - 32, 17),
                 palette.Warning, 11);
         }
+    }
+
+    private void DrawSlider(Graphics graphics, Target slider, PanelPalette palette)
+    {
+        var (min, max, value) = SliderRange(slider.Part);
+        if (!slider.Enabled) value = max;
+        bool opacity = slider.Part == Part.Opacity;
+        string label = opacity ? slider.Name : slider.Name + T($" ({min}–{max})", $"（{min}～{max} 隻）");
+        Ink(graphics, label, new Rectangle(slider.Bounds.X, slider.Bounds.Y - 24, slider.Bounds.Width + 45, 20),
+            palette.Ink, 13, bold: true);
+        Rectangle track = SliderTrack(slider.Bounds);
+        Box(graphics, track, 2, palette.Edge);
+        int x = track.Left + (int)Math.Round(track.Width * (value - min) / (double)(max - min));
+        if (x > track.Left)
+            Box(graphics, Rectangle.FromLTRB(track.Left, track.Top, x, track.Bottom), 2,
+                slider.Enabled ? palette.Accent : palette.Edge);
+        Box(graphics, new Rectangle(x - 6, track.Top - 4, 12, 12), 6,
+            slider.Enabled ? palette.Accent : palette.Muted);
+        if (_focus == slider.Part && slider.Enabled) FocusOutline(graphics, slider.Bounds, palette);
+        Ink(graphics, opacity ? $"{value}%" : T($"{value}", $"{value} 隻"),
+            new Rectangle(slider.Bounds.Right + 6, slider.Bounds.Y, 50, 28), palette.Ink, 13, bold: true);
+    }
+
+    private void DrawCompanionSwitch(Graphics graphics, Target target, PanelPalette palette)
+    {
+        Rectangle row = target.Bounds;
+        if (_hover == target.Part || _pressed == target.Part) Box(graphics, row, 6, palette.Selected);
+        if (_keyboardFocus && _focus == target.Part) FocusOutline(graphics, row, palette);
+
+        Rectangle label = new(row.X + 6, row.Y + 4, row.Width - 60, 20);
+        Ink(graphics, target.Name, label, palette.Ink, 13, bold: true);
+        label.Offset(0, 19);
+        Ink(graphics, CompanionDescription, label, palette.Muted, 11);
+
+        Rectangle track = new(row.Right - 44, row.Y + 14, 38, 20);
+        Box(graphics, track, 10, DesktopCompanions ? palette.Accent : palette.Field,
+            DesktopCompanions ? palette.Accent : palette.Muted);
+        int thumbLeft = DesktopCompanions ? track.Right - 17 : track.Left + 3;
+        Box(graphics, new Rectangle(thumbLeft, track.Y + 3, 14, 14), 7,
+            DesktopCompanions ? palette.Surface : palette.Muted);
     }
 
     private static Rectangle SliderTrack(Rectangle slider) => new(slider.X + 8, slider.Y + 12, slider.Width - 16, 4);

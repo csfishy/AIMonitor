@@ -1,0 +1,103 @@
+using System.Text;
+
+namespace CodexUsageTray;
+
+internal static class AgentActivityTests
+{
+    internal static void Run()
+    {
+        List<AgentActivity> events = [];
+        foreach (bool isClaude in new[] { true, false })
+        {
+            DesktopChatTurn chat = new(events.Add, isClaude);
+            chat.Observe(DesktopChatState.Idle, 100);
+            chat.Observe(DesktopChatState.Responding, 200);
+            chat.Observe(DesktopChatState.Responding, 500);
+            chat.Observe(DesktopChatState.Unknown, 600);
+            chat.Observe(DesktopChatState.Idle, 800);
+            chat.Observe(DesktopChatState.Responding, 900);
+            chat.Observe(DesktopChatState.Idle, 1300);
+            chat.Observe(DesktopChatState.Idle, 1700);
+            chat.Observe(DesktopChatState.Responding, 2000);
+            chat.Detach();
+            Check(events.Count == 4 && events.All(e => e.IsClaude == isClaude)
+                && events[0].Phase == AgentPhase.Started && events[0].Id == events[1].Id
+                && events[1].Phase == AgentPhase.ReplyEnded && events[1].Duration == TimeSpan.FromMilliseconds(1100)
+                && events[1].Tokens == null && events[2].Id != events[0].Id && events[3].Phase == AgentPhase.Detached,
+                "Desktop chat events attributed the reply incorrectly or included the completion debounce in its duration.");
+            events.Clear();
+        }
+        Check(CompanionFamily.FacesLeft(new Rectangle(-500, 0, 244, 252), new Rectangle(-1920, 0, 1920, 1080))
+            && !CompanionFamily.FacesLeft(new Rectangle(-1700, 0, 244, 252), new Rectangle(-1920, 0, 1920, 1080)),
+            "Companion orientation did not follow its screen.");
+        DateTimeOffset enabled = DateTimeOffset.Parse("2026-12-01T00:00:00Z");
+        const string header = """{"type":"session_meta","payload":{"originator":"Codex Desktop","id":"thread"}}""";
+        const string start = """{"type":"event_msg","payload":{"type":"task_started","turn_id":"a","root_turn_id":"a"}}""";
+        const string complete = """{"type":"event_msg","payload":{"type":"task_complete","turn_id":"a","last_agent_message":"完成","duration_ms":32900}}""";
+        string previous = header + "\n" + start + "\n" + complete + "\n";
+        ActivityLog codex = new(false, false, enabled, Encoding.UTF8.GetByteCount(previous), events.Add, []);
+        string contents = previous + start + "\n" + """
+            {"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"UserMessage","id":"u"}}}
+            {"type":"event_msg","payload":{"type":"user_message"}}
+            {"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"UserMessage","id":"u2"}}}
+            {"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"UserMessage","id":"u2"}}}
+            {"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"other"}}
+            {"type":"token_usage_record","payload":{"turn_id":"a","turn_token_usage":{"total_tokens":512}}}
+            """ + "\n" + complete + "\n";
+        byte[] bytes = Encoding.UTF8.GetBytes(contents);
+        codex.Read(new MemoryStream(bytes, 0, bytes.Length - 5), default);
+        Check(events.Count == 2 && events[0].Phase == AgentPhase.Started && events[1].Phase == AgentPhase.Steered,
+            "Codex turn history, duplicate message or unfinished UTF-8 record replayed.");
+        codex.Read(new MemoryStream(bytes), default);
+        codex.Read(new MemoryStream(bytes), default);
+        Check(events.Count == 3 && events[2] is { Phase: AgentPhase.Completed, Summary: "完成", Tokens: 512 }
+            && events[2].Duration == TimeSpan.FromMilliseconds(32900),
+            "Codex result or token count missing.");
+
+        events.Clear();
+        ActivityLog child = new(false, false, enabled, 0, events.Add, []);
+        Feed(child, """
+            {"type":"session_meta","payload":{"originator":"Codex Desktop","source":{"subagent":{"thread_spawn":{}}},"subagent_history_start_ordinal":3}}
+            {"type":"session_meta","payload":{"originator":"Codex Desktop","id":"parent"}}
+            {"type":"event_msg","payload":{"type":"task_started","turn_id":"a","root_turn_id":"a"}}
+            {"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"a"}}
+            {"type":"event_msg","payload":{"type":"task_started","turn_id":"b","root_turn_id":"a"}}
+            {"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"b"}}
+            """);
+        Check(events.Count == 2 && events[0].ParentId == "codex:a" && events[1].Phase == AgentPhase.Interrupted,
+            "Codex subagent replayed inherited history or lost its parent.");
+
+        events.Clear();
+        Dictionary<string, string> parents = [];
+        ActivityLog claude = new(true, false, enabled, 0, events.Add, parents);
+        string input = """
+            {"timestamp":"2026-11-30T00:00:00Z","type":"user","uuid":"old","sessionId":"s","message":{"content":"old"}}
+            {"type":"user","uuid":"a","sessionId":"s","message":{"content":"hello"}}
+            {"type":"assistant","uuid":"b","sessionId":"s","message":{"id":"m","usage":{"input_tokens":32,"output_tokens":6},"content":[{"type":"tool_use","name":"AskUserQuestion"}]}}
+            {"type":"user","uuid":"c","sessionId":"s","toolUseResult":{},"message":{"content":[{"type":"tool_result"}]}}
+            {"type":"user","uuid":"d","sessionId":"s","message":{"content":"correction"}}
+            """;
+        Feed(claude, input);
+        ActivityLog mini = new(true, true, enabled, 0, events.Add, parents);
+        Feed(mini, """
+            {"type":"user","uuid":"mini","isSidechain":true,"sessionId":"s","message":{"content":"check"}}
+            {"type":"assistant","uuid":"assist","isSidechain":true,"sessionId":"s","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}}
+            """);
+        Feed(claude, input + "\n" + """
+            {"type":"assistant","uuid":"t","sessionId":"s","message":{"id":"m","stop_reason":"end_turn","content":[{"type":"thinking"}]}}
+            {"type":"assistant","uuid":"e","sessionId":"s","message":{"id":"m","usage":{"input_tokens":32,"output_tokens":9},"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}
+            """);
+        Check(events.Count == 7 && events[1].Phase == AgentPhase.Waiting && events[3].Phase == AgentPhase.Steered
+            && events[4].ParentId == events[0].Id && events[5].Summary == "ok" &&
+            events[6] is { IsClaude: true, Phase: AgentPhase.Completed, Summary: "done", Tokens: 41 },
+            "Claude subagent, tool result, steering or completion was misattributed.");
+    }
+
+    private static void Feed(ActivityLog log, string content) =>
+        log.Read(new MemoryStream(Encoding.UTF8.GetBytes(content + "\n")), default);
+
+    private static void Check(bool success, string error)
+    {
+        if (!success) throw new InvalidOperationException(error);
+    }
+}
