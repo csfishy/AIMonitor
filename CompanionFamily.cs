@@ -24,11 +24,15 @@ internal sealed class CompanionFamily : IDisposable
     private int _reminders;
     private long _reminderStarted;
     private long _idleDrawDue;
+    private long _touchAt;
+    private CompanionTouch _touch;
     private int _firstReminder;
     private DrawingGroup? _report;
-    private (AgentActivity, UiLanguage, int) _reportKey;
+    private (AgentActivity, UiLanguage, int, double?) _reportKey;
+    private double? _reportPointer;
     private long? _idleSince;
     private CompanionOverlay? _window;
+    private CompanionOverlay? _reportWindow;
     private CompanionFlight? _flight;
     private AgentActivity _main;
     private bool _hasMain;
@@ -41,8 +45,13 @@ internal sealed class CompanionFamily : IDisposable
 
     internal Rectangle Bounds { get; private set; }
     internal Rectangle CurrentBounds { get; private set; }
+    internal Rectangle ReportBounds { get; private set; }
+    internal Rectangle ReportAnchor { get; private set; }
+    internal bool BodyVisible => _window?.IsVisible == true;
+    internal bool WantsReport(long now) => _finished != 0 && _goodbye == 0
+        && _window?.IsVisible == true && now - _arrival >= Arrival;
     internal bool Moving => _walking != 0 || _flight != null || _goodbye != 0;
-    internal bool Held => _window?.Held == true;
+    internal bool Held => _window?.Held == true || _reportWindow?.Held == true;
     internal long? IdleSince => _goodbye == 0 ? _idleSince : null;
     internal string? ConversationId => _main.ConversationId;
     internal bool IsClaude => _main.IsClaude;
@@ -51,7 +60,8 @@ internal sealed class CompanionFamily : IDisposable
     internal bool CanMeet(long now) => !_greeting && _hasMain
         && (_finished == 0 || now - CelebrationStart >= 1600 && _helpers.Count == 0)
         && _main.Phase != AgentPhase.Waiting && _steer == 0 && (_wave == 0 || now - _wave >= 670)
-        && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held && !Reminding(now);
+        && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held
+        && !Reminding(now) && !Touching(now);
     internal Action<Point>? Dragged { get; set; }
     internal Action? Dropped { get; set; }
 
@@ -94,9 +104,11 @@ internal sealed class CompanionFamily : IDisposable
                 _celebration = null;
                 _meeting = null;
                 _reminders = 0;
+                _touch = CompanionTouch.None;
                 _helpers.Clear();
                 _childTokens.Clear();
                 _report = null;
+                ShowReport(Rectangle.Empty);
             }
             _hasMain = true;
             _main = change;
@@ -131,7 +143,8 @@ internal sealed class CompanionFamily : IDisposable
             {
                 Clicked = Click,
                 Dragged = delta => Dragged?.Invoke(delta),
-                Dropped = () => Dropped?.Invoke()
+                Dropped = () => Dropped?.Invoke(),
+                PointerMoved = Touch
             };
             Fly(returning: false, plane: false);
         }
@@ -193,6 +206,24 @@ internal sealed class CompanionFamily : IDisposable
         else _wave = now;
     }
 
+    private bool Touching(long now) => _touch != CompanionTouch.None && now - _touchAt < 650;
+
+    private void Touch(System.Windows.Point point)
+    {
+        long now = Environment.TickCount64;
+        if (Held || Moving || _greeting || _meeting.HasValue || Reminding(now) ||
+            _steer != 0 || _main.Phase == AgentPhase.Waiting || now - _arrival < Arrival ||
+            (_finished != 0 && now - CelebrationStart < CompanionArt.CelebrationDuration)
+            || (_touch != CompanionTouch.None && now - _touchAt < 1200))
+            return;
+        CompanionTouch region = CompanionArt.TouchRegion(point);
+        if (region == CompanionTouch.None) return;
+        _touch = region;
+        _touchAt = now;
+        _idleDrawDue = now;
+        _atRest = false;
+    }
+
     private void Dismiss(long now)
     {
         if (_goodbye != 0) return;
@@ -200,6 +231,7 @@ internal sealed class CompanionFamily : IDisposable
         _steer = 0;
         _walking = 0;
         _goodbye = now;
+        ShowReport(Rectangle.Empty);
         _atRest = false;
     }
 
@@ -283,10 +315,10 @@ internal sealed class CompanionFamily : IDisposable
         bool settled = !celebrating && _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
             && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
         bool idleFrame = settled && Successful && now >= _idleDrawDue;
-        if (idleFrame) _idleDrawDue = now + (Reminding(now) ? 16 : 108);
-        if (!_atRest || !settled || _drawnLanguage != _language() || idleFrame) _window.Redraw();;
+        if (idleFrame) _idleDrawDue = now + (Reminding(now) || Touching(now) ? 16 : 108);
+        if (!_atRest || !settled || idleFrame) _window.Redraw();
         _atRest = settled;
-        if (settled) return Reminding(now) ? 16 : 125;
+        if (settled) return Reminding(now) || Touching(now) ? 16 : 125;
         return celebrating || Moving || now - _arrival < Arrival ? 16 : 40;
     }
 
@@ -302,6 +334,10 @@ internal sealed class CompanionFamily : IDisposable
         _walking = 0;
         _window?.Close();
         _window = null;
+        _reportWindow?.Close();
+        _reportWindow = null;
+        ReportBounds = Rectangle.Empty;
+        ReportAnchor = Rectangle.Empty;
         Bounds = CurrentBounds = Rectangle.Empty;
     }
 
@@ -313,7 +349,6 @@ internal sealed class CompanionFamily : IDisposable
         double exit = _goodbye == 0 ? 0 : Math.Clamp((now - _goodbye - 320) / 270d, 0, 1);
         double reveal = Math.Min(entry, 1 - exit);
         double hop = 0;
-        if (_finished != 0 && _goodbye == 0 && entry == 1) DrawReport(dc);
         Pose? pose;
         if (_goodbye != 0 || _greeting || (_wave != 0 && now - _wave < 670))
         {
@@ -353,6 +388,9 @@ internal sealed class CompanionFamily : IDisposable
         if (reveal > 0)
         {
             double size = 128 * (1 - Math.Pow(1 - reveal, 3)) + Math.Sin(entry * Math.PI) * 5;
+            bool touching = !Held && !Moving && Touching(now);
+            double touchProgress = (now - _touchAt) / 650d;
+            if (touching) CompanionArt.PushTouch(dc, _touch, Center, Ground, touchProgress);
             long celebrationElapsed = now - CelebrationStart;
             if (pose is (Pose.Success or Pose.Wave) && _celebration is CompletionKind celebration
                 && _goodbye == 0 && celebrationElapsed is >= 0 and < CompanionArt.CelebrationDuration)
@@ -373,6 +411,11 @@ internal sealed class CompanionFamily : IDisposable
                     _art.Doze(dc, time);
             }
             DrawHelpers(dc, now, time, reveal);
+            if (touching)
+            {
+                dc.Pop();
+                _art.DrawTouch(dc, _touch, Center, Ground, touchProgress);
+            }
         }
         if (reveal < 1)
         {
@@ -384,18 +427,48 @@ internal sealed class CompanionFamily : IDisposable
 
     private bool Successful => _finished != 0 && _main.Phase is AgentPhase.Completed or AgentPhase.ReplyEnded;
 
+    internal void ShowReport(Rectangle bounds)
+    {
+        if (bounds.IsEmpty)
+        {
+            if (_reportWindow?.IsVisible == true) _reportWindow.Hide();
+            ReportBounds = Rectangle.Empty;
+            return;
+        }
+        _reportWindow ??= new CompanionOverlay(Width, CompanionLayout.ReportHeight, DrawReport)
+        {
+            Clicked = Click,
+            Dragged = delta => Dragged?.Invoke(delta),
+            Dropped = () => Dropped?.Invoke()
+        };
+        bool changed = ReportBounds != bounds || !_reportWindow.IsVisible;
+        double? anchor = bounds.Bottom <= CompanionLayout.BodyForReport(CurrentBounds).Top
+            ? (CurrentBounds.Left + CurrentBounds.Width / 2d - bounds.Left) * Width / bounds.Width : null;
+        bool pointerMoved = anchor != _reportPointer;
+        _reportPointer = anchor;
+        ReportBounds = bounds;
+        ReportAnchor = CurrentBounds;
+        if (changed) _reportWindow.Present(bounds, raise: true);
+        else if (pointerMoved || _drawnLanguage != _language() || _reportKey.Item1 != ReportActivity())
+            _reportWindow.Redraw();
+    }
+
+    internal void RaiseReport() => _reportWindow?.Raise();
+
+    private AgentActivity ReportActivity() => _main with { Tokens = _main.Tokens + _childTokens.Values.Sum() };
+
     private void DrawReport(DrawingContext dc)
     {
         _drawnLanguage = _language();
-        var result = _main with { Tokens = _main.Tokens + _childTokens.Values.Sum() };
-        var key = (result, _drawnLanguage, Bounds.Width);
+        var result = ReportActivity();
+        var key = (result, _drawnLanguage, ReportBounds.Width, _reportPointer);
         if (_report == null || _reportKey != key)
         {
             _report = new DrawingGroup();
             using (var drawing = _report.Open())
                 _art.Report(drawing, result, new UiText(_drawnLanguage),
                     result.Duration ?? TimeSpan.FromMilliseconds(_finished - _turnStarted),
-                    Bounds.Width / (double)Width);
+                    ReportBounds.Width / (double)Width, _reportPointer);
             _report.Freeze();
             _reportKey = key;
         }

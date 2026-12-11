@@ -8,20 +8,24 @@ namespace CodexUsageTray;
 internal static class CompanionPlacement
 {
     internal static Rectangle? Adjacent(Rectangle area, Size size, IReadOnlyList<Rectangle> occupied,
-        IEnumerable<Rectangle> neighbors, Rectangle? origin, Func<Rectangle, bool> clear)
+        IEnumerable<Rectangle> neighbors, Rectangle? origin, Func<Rectangle, bool> clear,
+        bool overlapBodies = false)
     {
         Rectangle? best = null;
         double maxStep = size.Width * .32;
         double nearest = maxStep * maxStep;
         foreach (Rectangle other in neighbors)
         {
-            foreach (int x in new[] { other.Left - size.Width, other.Right })
+            int spacing = overlapBodies ? (int)Math.Round(size.Width * (double)CompanionLayout.JoinedSpacing / CompanionFamily.Width) : 0;
+            int center = other.Left + other.Width / 2 - size.Width / 2;
+            foreach (int x in overlapBodies ? new[] { center - spacing, center + spacing } : new[] { other.Left - size.Width, other.Right })
             {
                 Rectangle slot = new(x, other.Bottom - size.Height, size.Width, size.Height);
                 double dx = origin.HasValue ? slot.X - origin.Value.X : 0;
                 double dy = origin.HasValue ? slot.Y - origin.Value.Y : 0;
                 double distance = dx * dx + dy * dy;
-                if (distance > nearest || !area.Contains(slot) || occupied.Any(slot.IntersectsWith) || !clear(slot))
+                Rectangle footprint = overlapBodies ? CompanionLayout.BodyCore(slot) : slot;
+                if (distance > nearest || !area.Contains(slot) || occupied.Any(footprint.IntersectsWith) || !clear(slot))
                     continue;
                 if (origin == null) return slot;
                 nearest = distance;
@@ -39,7 +43,7 @@ internal static class CompanionPlacement
     private static Task<Rectangle[]>? _iconScan;
     private static long _nextIconScan;
 
-    private static Rectangle? PopupBounds =>
+    internal static Rectangle? PopupBounds =>
         Application.OpenForms.OfType<UsagePopup>().FirstOrDefault(popup => popup.Visible)?.Bounds;
 
     internal static Point Find(Rectangle workArea, Size size, IReadOnlyList<Rectangle> occupied,
@@ -62,7 +66,7 @@ internal static class CompanionPlacement
     internal static bool CoversPopup(Rectangle bounds) => PopupBounds?.IntersectsWith(bounds) == true;
 
     internal static Point Choose(Rectangle workArea, Size size, IReadOnlyList<Rectangle> occupied,
-        IReadOnlyList<Rectangle> windows, Point cursor, Point? prefer = null)
+        IReadOnlyList<Rectangle> windows, Point cursor, Point? prefer = null, bool avoidCursor = true)
     {
         if (size.Width <= 0 || size.Height <= 0 ||
             size.Width > workArea.Width || size.Height > workArea.Height)
@@ -114,7 +118,7 @@ internal static class CompanionPlacement
         }
 
         List<Rectangle> clear = [.. desktop];
-        Remove(clear, new Rectangle(cursor.X - 48, cursor.Y - 48, 96, 96), size);
+        if (avoidCursor) Remove(clear, new Rectangle(cursor.X - 48, cursor.Y - 48, 96, 96), size);
         List<Rectangle> candidates = clear.Count > 0 ? clear : desktop;
         if (prefer is Point prior)
         {

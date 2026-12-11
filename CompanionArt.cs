@@ -146,7 +146,8 @@ internal sealed partial class CompanionArt
         dc.Pop();
     }
 
-    internal void Report(DrawingContext dc, AgentActivity activity, UiText words, TimeSpan elapsed, double dpi)
+    internal void Report(DrawingContext dc, AgentActivity activity, UiText words, TimeSpan elapsed, double dpi,
+        double? pointerX = 122)
     {
         string status = activity.Phase switch
         {
@@ -168,7 +169,18 @@ internal sealed partial class CompanionArt
         var ink = Solid(Color.FromRgb(32, 40, 53));
         var panel = Solid(Color.FromArgb(250, 255, 253, 247));
         dc.DrawRoundedRectangle(ink, null, new Rect(5, 6, 234, 100), 17, 17);
-        dc.DrawGeometry(panel, null, Geometry.Parse("M111,101 L122,114 133,101 Z"));
+        if (pointerX is double anchor)
+        {
+            double arrow = Math.Clamp(anchor, 23, 221);
+            StreamGeometry pointer = new();
+            using (StreamGeometryContext triangle = pointer.Open())
+            {
+                triangle.BeginFigure(new Point(arrow - 11, 100), true, true);
+                triangle.LineTo(new Point(arrow, 114), true, false);
+                triangle.LineTo(new Point(arrow + 11, 100), true, false);
+            }
+            dc.DrawGeometry(panel, null, pointer);
+        }
         dc.DrawRoundedRectangle(panel, new Pen(_accent, 1.5), new Rect(5, 4, 234, 99), 17, 17);
         dc.DrawEllipse(_accent, null, new Point(21, 21), 4, 4);
         Label($"{provider}  ·  {status}", 31, 11, 13, Bold, ink);
