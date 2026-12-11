@@ -319,6 +319,34 @@ internal static class SelfTests
             && missing.GetPixel(5, 8) == upper, "An unavailable Claude quota changed the Codex bar.");
     }
 
+    private static void TestClaudeShimQuoting()
+    {
+        // An npm prefix may contain spaces, parentheses and '&', which cmd /c otherwise splits.
+        string directory = Path.Combine(Path.GetTempPath(), $"AIMonitor Shim (x86) & {Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string shim = Path.Combine(directory, "claude.cmd");
+            string received = Path.Combine(directory, "args.txt");
+            File.WriteAllText(shim, $"@echo %*> \"{received}\"\r\n");
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                Arguments = ClaudeCliRenewal.ShimArguments(shim),
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            })!;
+            process.WaitForExit(15000);
+            Check(process.ExitCode == 0 && File.Exists(received)
+                && File.ReadAllText(received).Trim() == string.Join(' ', ClaudeCliRenewal.Arguments),
+                "The claude.cmd shim was not started with its arguments from a path cmd treats specially.");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static void TestClaudeDesktopUsage()
     {
         // Thursday 2026-12-10 23:00 local.
@@ -443,6 +471,7 @@ internal static class SelfTests
                 "A signed-out CLI was treated as signed in.").ConfigureAwait(false);
             Check(signedOutRenewals == 0, "The CLI was started although only a new sign-in can help.");
             TestClaudeDesktopUsage();
+            TestClaudeShimQuoting();
         }
         finally
         {

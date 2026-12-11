@@ -17,6 +17,9 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
     private string? _latestResult;
     private string? _messageShape;
     private string? _messageId;
+    // A slash command waiting to see whether Claude replies to it.
+    private string? _commandId;
+    private DateTimeOffset? _commandAt;
     private long? _tokens;
     private Dictionary<string, long>? _claudeUsage;
     private bool _partial;
@@ -225,12 +228,25 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
                 Interrupt();
                 return;
             }
-            // Slash commands such as /usage or /model are recorded as a user row but often get
-            // no assistant reply, so starting a turn on them would leave a companion forever.
-            if (text?.StartsWith("<local-command-", StringComparison.Ordinal) == true ||
-                text?.StartsWith("<command-name>", StringComparison.Ordinal) == true ||
-                text?.StartsWith("<command-message>", StringComparison.Ordinal) == true ||
-                text?.StartsWith("<task-notification", StringComparison.Ordinal) == true ||
+            // A slash command is recorded as a user row. Local ones such as /usage or /model get
+            // no reply, so only remember it: the turn starts if Claude answers it.
+            if (text?.StartsWith("<command-name>", StringComparison.Ordinal) == true ||
+                text?.StartsWith("<command-message>", StringComparison.Ordinal) == true)
+            {
+                if (_id == null)
+                {
+                    _commandId = uuid;
+                    _commandAt = DateTimeOffset.TryParse(Text(row, "timestamp"), out var at) ? at : null;
+                }
+                return;
+            }
+            if (text?.StartsWith("<local-command-", StringComparison.Ordinal) == true)
+            {
+                // The command ran locally and produced its output; no reply will follow.
+                _commandId = null;
+                return;
+            }
+            if (text?.StartsWith("<task-notification", StringComparison.Ordinal) == true ||
                 text?.StartsWith("<system-reminder", StringComparison.Ordinal) == true ||
                 (text == null && !HasBlock(content, "image"))) return;
             if (_id != null)
@@ -246,11 +262,20 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
 
         if (_id == null)
         {
-            if (!claudeChild && type == "assistant" && Text(message, "stop_reason") is "end_turn" or "stop_sequence") return;
+            // An assistant row answering a remembered slash command begins that command's turn,
+            // even when the whole reply is a single finished row.
+            bool answersCommand = !claudeChild && type == "assistant" && _commandId != null;
+            if (!claudeChild && type == "assistant" && !answersCommand
+                && Text(message, "stop_reason") is "end_turn" or "stop_sequence") return;
             string? parent = claudeChild ? claudeParents.GetValueOrDefault(session) : null;
             if (claudeChild && parent == null) return;
-            Start("claude:" + session + ":" + uuid, parent, partial: type == "assistant");
-            if (!_partial && DateTimeOffset.TryParse(Text(row, "timestamp"), out var started)) _claudeStarted = started;
+            string turn = answersCommand ? _commandId! : uuid;
+            DateTimeOffset? commandAt = _commandAt;
+            _commandId = null;
+            _commandAt = null;
+            Start("claude:" + session + ":" + turn, parent, partial: type == "assistant" && !answersCommand);
+            if (answersCommand) _claudeStarted = commandAt;
+            else if (!_partial && DateTimeOffset.TryParse(Text(row, "timestamp"), out var started)) _claudeStarted = started;
             _messageId = uuid;
             if (parent == null) claudeParents[session] = _id!;
         }

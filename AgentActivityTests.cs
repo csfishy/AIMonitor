@@ -121,6 +121,25 @@ internal static class AgentActivityTests
             {"type":"user","uuid":"cmd","sessionId":"u","message":{"content":"<command-name>/usage</command-name>\n<command-message>usage</command-message>"}}
             """);
         Check(events.Count == 0, "A slash command without a reply started a Claude companion.");
+
+        // A local command that printed its output never starts a turn, even if a later row arrives.
+        Feed(command, """
+            {"type":"user","uuid":"cmd2","sessionId":"u","message":{"content":"<command-name>/model</command-name>"}}
+            {"type":"user","uuid":"out2","sessionId":"u","message":{"content":"<local-command-stdout>Set model</local-command-stdout>"}}
+            {"type":"assistant","uuid":"late","sessionId":"u","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"stale"}]}}
+            """);
+        Check(events.Count == 0, "A local slash command's output was followed by a phantom turn.");
+
+        // A command that expands into a prompt starts its turn when Claude answers, even in one row.
+        ActivityLog skill = new(true, false, enabled, 0, events.Add, []);
+        Feed(skill, """
+            {"type":"user","uuid":"sk","timestamp":"2026-12-11T01:00:00Z","sessionId":"k","message":{"content":"<command-name>/review</command-name>"}}
+            {"type":"assistant","uuid":"sr","timestamp":"2026-12-11T01:00:07Z","sessionId":"k","message":{"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":3},"content":[{"type":"text","text":"Looks good"}]}}
+            """);
+        Check(events.Count == 2 && events[0] is { Phase: AgentPhase.Started, Id: "claude:k:sk" }
+            && events[1] is { Phase: AgentPhase.Completed, Summary: "Looks good", Tokens: 8 }
+            && events[1].Duration == TimeSpan.FromSeconds(7),
+            "A slash command answered in a single reply was not shown with its duration.");
     }
 
     private static void Feed(ActivityLog log, string content) =>

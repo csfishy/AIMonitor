@@ -13,6 +13,24 @@ internal static class ClaudeCliRenewal
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(45);
 
+    // --no-session-persistence: leave no transcript, which the live activity monitor would read
+    //   as a new Claude task.
+    // --setting-sources project and --strict-mcp-config: a background renewal must not run the
+    //   user's global hooks, plugins or MCP servers. The neutral working folder has no project
+    //   settings, and the saved sign-in does not come from settings.
+    internal static readonly string[] Arguments =
+    [
+        "-p", "/usage", "--output-format", "json", "--no-session-persistence",
+        "--setting-sources", "project", "--strict-mcp-config",
+    ];
+
+    /// <summary>
+    /// The cmd.exe command line for an npm claude.cmd shim. With /s, cmd removes only the outer
+    /// pair of quotes, so a path with spaces, parentheses or "&amp;" stays one quoted word.
+    /// </summary>
+    internal static string ShimArguments(string shim) =>
+        $"/d /s /c \"\"{shim}\" {string.Join(' ', Arguments)}\"";
+
     /// <summary>Runs the CLI once; returns whether it finished successfully.</summary>
     internal static async Task<bool> RunAsync(CancellationToken cancellationToken)
     {
@@ -31,19 +49,14 @@ internal static class ClaudeCliRenewal
         if (executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
             start.FileName = executable;
+            foreach (string argument in Arguments) start.ArgumentList.Add(argument);
         }
         else
         {
             // npm installs a claude.cmd shim, which needs the command interpreter.
             start.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-            start.ArgumentList.Add("/d");
-            start.ArgumentList.Add("/c");
-            start.ArgumentList.Add(executable);
+            start.Arguments = ShimArguments(executable);
         }
-        // Without --no-session-persistence every run leaves a transcript under projects,
-        // which the live activity monitor would read as a new Claude task.
-        foreach (string argument in new[] { "-p", "/usage", "--output-format", "json", "--no-session-persistence" })
-            start.ArgumentList.Add(argument);
 
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(Timeout);
