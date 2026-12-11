@@ -16,7 +16,7 @@ The release is a portable, self-contained Windows x64 executable. It includes th
 
 Watch a companion fly out of the Windows notification area, get to work, show the task result and token usage, and return to the tray when dismissed.
 
-<a href="https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/ai-monitor-desktop-companions-demo.mp4"><img src="docs/screenshots/desktop-companions-demo.jpg" width="240" alt="Watch the 25-second AI Monitor desktop companion demo"></a>
+https://github.com/user-attachments/assets/acf04fd8-f027-490c-a344-9b9fc920b4a3
 
 [Download the 25-second demo video (MP4)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/ai-monitor-desktop-companions-demo.mp4) · Traditional Chinese captions
 
