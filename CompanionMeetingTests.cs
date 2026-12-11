@@ -48,7 +48,7 @@ internal static class CompanionMeetingTests
             seen.Add(kind!.Value);
             previous = kind;
         }
-        Check(seen.Count == 4, "Some meeting animations were unreachable.");
+        Check(seen.Count == Enum.GetValues<MeetingKind>().Length, "Some meeting animations were unreachable.");
 
         var idle = new HashSet<string> { "a" };
         meetings.Update(1020000, [], idle);
@@ -57,6 +57,16 @@ internal static class CompanionMeetingTests
             "An idle result should only play greetings that fit below the card.");
         meetings.Update(1050000, [("a", left), ("b", right)], idle);
         Check(meetings.For("a", 1050000) == null, "Idle companions kept animating while reading results.");
+        for (int seed = 0; seed < 50; seed++)
+        {
+            CompanionMeetings pair = new(new Random(seed));
+            pair.Update(100, [("a", left), ("b", right)]);
+            if (pair.For("a", 100) is not MeetingPose pose || !CompanionMeetings.IsCooperation(pose.Kind)) continue;
+            pair.Update(150, [("a", left), ("b", new Rectangle(-710, 0, 244, 252))]);
+            Check(pair.For("a", 150) == null && pair.For("b", 150) == null,
+                "Companions kept working together after being moved apart.");
+            break;
+        }
     }
 
     private static void Check(bool success, string message)

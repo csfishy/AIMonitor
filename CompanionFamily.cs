@@ -15,11 +15,18 @@ internal sealed class CompanionFamily : IDisposable
     private readonly Dictionary<string, Helper> _helpers = [];
     private readonly Dictionary<string, long> _childTokens = [];
     private readonly long _started = Environment.TickCount64;
+    private long _turnStarted;
     private readonly int _offset = Random.Shared.Next(3200);
     private readonly CompanionWork _work;
     private MeetingPose? _meeting;
     private static readonly CompletionKind[] Celebrations = Enum.GetValues<CompletionKind>();
     private CompletionKind? _celebration;
+    private int _reminders;
+    private long _reminderStarted;
+    private long _idleDrawDue;
+    private int _firstReminder;
+    private DrawingGroup? _report;
+    private (AgentActivity, UiLanguage, int) _reportKey;
     private long? _idleSince;
     private CompanionOverlay? _window;
     private CompanionFlight? _flight;
@@ -37,12 +44,16 @@ internal sealed class CompanionFamily : IDisposable
     internal bool Moving => _walking != 0 || _flight != null || _goodbye != 0;
     internal bool Held => _window?.Held == true;
     internal long? IdleSince => _goodbye == 0 ? _idleSince : null;
+    internal string? ConversationId => _main.ConversationId;
+    internal bool IsClaude => _main.IsClaude;
     private long CelebrationStart => Math.Max(_finished, _arrival + Arrival);
+    private bool Reminding(long now) => _reminders > 0 && now - _reminderStarted < 1550;
     internal bool CanMeet(long now) => !_greeting && _hasMain
         && (_finished == 0 || now - CelebrationStart >= 1600 && _helpers.Count == 0)
         && _main.Phase != AgentPhase.Waiting && _steer == 0 && (_wave == 0 || now - _wave >= 670)
-        && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held;
+        && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held && !Reminding(now);
     internal Action<Point>? Dragged { get; set; }
+    internal Action? Dropped { get; set; }
 
     internal CompanionFamily(CompanionArt art, bool claude, bool greeting, Func<UiLanguage> language, Func<Point> tray)
     {
@@ -51,6 +62,7 @@ internal sealed class CompanionFamily : IDisposable
         _language = language;
         _tray = tray;
         _work = new CompanionWork(_started);
+        _turnStarted = _started;
         _main = new AgentActivity("", claude, AgentPhase.Started);
     }
 
@@ -73,6 +85,19 @@ internal sealed class CompanionFamily : IDisposable
         }
         else
         {
+            if (change.Phase == AgentPhase.Started && (!_hasMain || change.Id != _main.Id))
+            {
+                if (_arrival != 0 && now >= _arrival && _steer != 0) EndFlight();
+                _finished = _steer = _wave = _reminderStarted = 0;
+                _turnStarted = now;
+                _idleSince = null;
+                _celebration = null;
+                _meeting = null;
+                _reminders = 0;
+                _helpers.Clear();
+                _childTokens.Clear();
+                _report = null;
+            }
             _hasMain = true;
             _main = change;
             if (Terminal(change) && _finished == 0)
@@ -81,6 +106,7 @@ internal sealed class CompanionFamily : IDisposable
                 _finished = now;
                 if (change.Phase is AgentPhase.Completed or AgentPhase.ReplyEnded)
                     _celebration = Celebrations[Random.Shared.Next(Celebrations.Length)];
+                _firstReminder = Random.Shared.Next(3);
                 foreach (var assistant in _helpers.Values) assistant.Return(now);
             }
             if (change.Phase == AgentPhase.Steered && _finished == 0)
@@ -104,7 +130,8 @@ internal sealed class CompanionFamily : IDisposable
             _window = new CompanionOverlay(Width, Height, Draw)
             {
                 Clicked = Click,
-                Dragged = delta => Dragged?.Invoke(delta)
+                Dragged = delta => Dragged?.Invoke(delta),
+                Dropped = () => Dropped?.Invoke()
             };
             Fly(returning: false, plane: false);
         }
@@ -179,6 +206,17 @@ internal sealed class CompanionFamily : IDisposable
     internal bool Expired(long now) => (_goodbye != 0 && now - _goodbye >= Goodbye + Travel)
         || (_greeting && now - _started > 6500);
 
+    internal bool TryRemind(long now, MeetingPose? meeting)
+    {
+        if (_celebration == null || Held || Moving || meeting.HasValue || Bounds.IsEmpty ||
+            _reminders >= 2 || Reminding(now) || now - CelebrationStart < (_reminders == 0 ? 45000 : 120000))
+            return false;
+        _reminders++;
+        _reminderStarted = now;
+        _idleDrawDue = now;
+        return true;
+    }
+
     internal int Tick(long now, MeetingPose? meeting = null)
     {
         if (Bounds.IsEmpty) return 125;
@@ -244,9 +282,11 @@ internal sealed class CompanionFamily : IDisposable
         bool celebrating = _celebration.HasValue && now - CelebrationStart < CompanionArt.CelebrationDuration;
         bool settled = !celebrating && _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
             && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
-        if (!_atRest || !settled || _drawnLanguage != _language()) _window.Redraw();
+        bool idleFrame = settled && Successful && now >= _idleDrawDue;
+        if (idleFrame) _idleDrawDue = now + (Reminding(now) ? 16 : 108);
+        if (!_atRest || !settled || _drawnLanguage != _language() || idleFrame) _window.Redraw();;
         _atRest = settled;
-        if (settled) return 125;
+        if (settled) return Reminding(now) ? 16 : 125;
         return celebrating || Moving || now - _arrival < Arrival ? 16 : 40;
     }
 
@@ -273,6 +313,7 @@ internal sealed class CompanionFamily : IDisposable
         double exit = _goodbye == 0 ? 0 : Math.Clamp((now - _goodbye - 320) / 270d, 0, 1);
         double reveal = Math.Min(entry, 1 - exit);
         double hop = 0;
+        if (_finished != 0 && _goodbye == 0 && entry == 1) DrawReport(dc);
         Pose? pose;
         if (_goodbye != 0 || _greeting || (_wave != 0 && now - _wave < 670))
         {
@@ -288,19 +329,11 @@ internal sealed class CompanionFamily : IDisposable
         {
             pose = _meeting != null ? null : _main.Phase switch
             {
-                AgentPhase.Completed => Pose.Success,
-                AgentPhase.ReplyEnded => Pose.Wave,
+                AgentPhase.Completed or AgentPhase.ReplyEnded => Pose.Success,
                 _ => Pose.Worried
             };
             double t = Math.Min(1, (now - _finished) / 490d);
             hop = 38 * t * (1 - t);
-            if (entry == 1)
-            {
-                _drawnLanguage = _language();
-                var result = _main with { Tokens = _main.Tokens + _childTokens.Values.Sum() };
-                _art.Report(dc, result, new UiText(_drawnLanguage), _main.Duration ?? TimeSpan.FromMilliseconds(_finished - _started),
-                    Bounds.Width / (double)Width);
-            }
         }
         else if (_steer != 0 && now - _steer >= 480)
         {
@@ -325,6 +358,10 @@ internal sealed class CompanionFamily : IDisposable
                 && _goodbye == 0 && celebrationElapsed is >= 0 and < CompanionArt.CelebrationDuration)
                 _art.DrawCelebration(dc, celebration, pose.Value, Center, Ground, size, _facesLeft,
                     celebrationElapsed / (double)CompanionArt.CelebrationDuration);
+            else if (pose == Pose.Success && Successful)
+                _art.DrawIdle(dc, Center, Ground, size, _facesLeft, time,
+                    Reminding(now) ? (_firstReminder + _reminders - 1) % 3 : -1,
+                    (now - _reminderStarted) / 1550d);
             else if (pose is Pose special)
                 _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft);
             else if (_meeting is MeetingPose meeting)
@@ -343,6 +380,26 @@ internal sealed class CompanionFamily : IDisposable
             _art.Mist(dc, Center, 187, 36 + 44 * Math.Sin(reveal * Math.PI), time);
             dc.Pop();
         }
+    }
+
+    private bool Successful => _finished != 0 && _main.Phase is AgentPhase.Completed or AgentPhase.ReplyEnded;
+
+    private void DrawReport(DrawingContext dc)
+    {
+        _drawnLanguage = _language();
+        var result = _main with { Tokens = _main.Tokens + _childTokens.Values.Sum() };
+        var key = (result, _drawnLanguage, Bounds.Width);
+        if (_report == null || _reportKey != key)
+        {
+            _report = new DrawingGroup();
+            using (var drawing = _report.Open())
+                _art.Report(drawing, result, new UiText(_drawnLanguage),
+                    result.Duration ?? TimeSpan.FromMilliseconds(_finished - _turnStarted),
+                    Bounds.Width / (double)Width);
+            _report.Freeze();
+            _reportKey = key;
+        }
+        dc.DrawDrawing(_report);
     }
 
     private void DrawHelpers(DrawingContext dc, long now, double time, double reveal)

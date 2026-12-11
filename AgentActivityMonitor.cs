@@ -5,7 +5,8 @@ namespace CodexUsageTray;
 internal enum AgentPhase { Started, Working, Steered, Waiting, Completed, Interrupted, Failed, ReplyEnded, Detached }
 
 internal sealed record AgentActivity(string Id, bool IsClaude, AgentPhase Phase,
-    string? ParentId = null, string? Summary = null, long? Tokens = null, TimeSpan? Duration = null);
+    string? ParentId = null, string? Summary = null, long? Tokens = null, TimeSpan? Duration = null,
+    string? ConversationId = null);
 
 /// <summary>Follows live transcripts and desktop chats independently of the history scan.</summary>
 internal sealed class AgentActivityMonitor(Action<AgentActivity> onActivity) : IDisposable

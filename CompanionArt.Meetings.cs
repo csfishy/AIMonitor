@@ -19,6 +19,11 @@ internal sealed partial class CompanionArt
     internal void DrawMeeting(DrawingContext dc, MeetingPose meeting, double center, double ground, double size,
         bool belowCard = false)
     {
+        if (CompanionMeetings.IsCooperation(meeting.Kind))
+        {
+            DrawCooperation(dc, meeting, center, ground, size);
+            return;
+        }
         double t = meeting.Progress;
         bool first = meeting.LeftPartner;
         dc.PushTransform(new TranslateTransform(center, ground));

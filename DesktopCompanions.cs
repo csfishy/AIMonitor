@@ -17,7 +17,7 @@ internal sealed class DesktopCompanions : IDisposable
     private readonly Dictionary<string, CompanionFamily> _families = [];
     private readonly Dictionary<bool, CompanionArt> _art = [];
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 100 };
-    private long _layoutDue, _meetingDue;
+    private long _layoutDue, _meetingDue, _nextReminder;
     private bool _suspended;
     private bool _disposed;
 
@@ -44,6 +44,7 @@ internal sealed class DesktopCompanions : IDisposable
 
     private void Accept(AgentActivity change, bool greeting = false)
     {
+        _meetingDue = 0;
         string key = change.ParentId ?? change.Id;
         if (change.Phase == AgentPhase.Detached)
         {
@@ -55,12 +56,23 @@ internal sealed class DesktopCompanions : IDisposable
             // A helper is drawn beside its main companion. If that family was already dismissed
             // or trimmed, a window of its own would stand apart and never see the main finish.
             if (change.Phase != AgentPhase.Started || change.ParentId != null) return;
-            if (!_art.TryGetValue(change.IsClaude, out var art))
-                _art[change.IsClaude] = art = new CompanionArt(change.IsClaude);
-            family = new CompanionFamily(art, change.IsClaude, greeting, _language, () => CompanionPlacement.TrayOrigin(_icon));
+            string? previous = FindPreviousTurn(_families, change);
+            if (previous != null)
+            {
+                family = _families[previous];
+                _families.Remove(previous);
+            }
+            else
+            {
+                if (!_art.TryGetValue(change.IsClaude, out var art))
+                    _art[change.IsClaude] = art = new CompanionArt(change.IsClaude);
+                family = new CompanionFamily(art, change.IsClaude, greeting, _language, () => CompanionPlacement.TrayOrigin(_icon));
+                CompanionFamily created = family;
+                family.Dragged = delta => Drag(created, delta);
+                family.Dropped = () => Snap(created);
+                if (!_suspended) Place(family, besideWorker: !greeting && Random.Shared.Next(4) == 0);
+            }
             _families.Add(key, family);
-            family.Dragged = delta => Drag(family, delta);
-            if (!_suspended) Place(family);
         }
         bool wasIdle = family.IdleSince != null;
         family.Accept(change);
@@ -70,6 +82,14 @@ internal sealed class DesktopCompanions : IDisposable
             TrimIdle(_families, _idleLimit());
             _layoutDue = 0;
         }
+    }
+
+    internal static string? FindPreviousTurn(Dictionary<string, CompanionFamily> families, AgentActivity change)
+    {
+        if (change.ConversationId is not { Length: > 0 } conversation) return null;
+        return families.Where(pair => pair.Value.IdleSince.HasValue && pair.Value.IsClaude == change.IsClaude
+                && pair.Value.ConversationId == conversation)
+            .OrderByDescending(pair => pair.Value.IdleSince).Select(pair => pair.Key).FirstOrDefault();
     }
 
     // Only run on additions. Lowering the setting while reading a result leaves it onscreen.
@@ -128,7 +148,10 @@ internal sealed class DesktopCompanions : IDisposable
                 continue;
             }
             if (checkPlacement) Place(family);
-            interval = Math.Min(interval, family.Tick(now, _meetings.For(key, now)));
+            MeetingPose? meeting = _meetings.For(key, now);
+            if (now >= _nextReminder && family.TryRemind(now, meeting))
+                _nextReminder = now + 2200;
+            interval = Math.Min(interval, family.Tick(now, meeting));
         }
         if (finished != null)
         {
@@ -154,7 +177,7 @@ internal sealed class DesktopCompanions : IDisposable
         return result;
     }
 
-    private void Place(CompanionFamily family)
+    private void Place(CompanionFamily family, bool besideWorker = false)
     {
         if (family.Moving || family.Held) return;
         Rectangle prior = family.Bounds;
@@ -165,7 +188,8 @@ internal sealed class DesktopCompanions : IDisposable
 
         var occupied = Occupied(family);
         Point? prefer = valid ? prior.Location : null;
-        Point destination = CompanionPlacement.Find(screen.WorkingArea, size, occupied, prefer);
+        Rectangle? neighbor = besideWorker ? FindNeighbor(family, screen, size, occupied, true) : null;
+        Point destination = neighbor?.Location ?? CompanionPlacement.Find(screen.WorkingArea, size, occupied, prefer);
         if (destination == CompanionPlacement.NoSpace)
         {
             foreach (Screen other in Screen.AllScreens)
@@ -188,8 +212,39 @@ internal sealed class DesktopCompanions : IDisposable
         family.Place(next, walk: clearPath);
     }
 
+    private void Snap(CompanionFamily family)
+    {
+        if (family.Bounds.IsEmpty || family.Moving) return;
+        Screen screen = Screen.FromRectangle(family.Bounds);
+        if (FindNeighbor(family, screen, family.Bounds.Size, Occupied(family), false) is Rectangle next
+            && next != family.Bounds)
+            family.Place(next, walk: true);
+    }
+
+    private Rectangle? FindNeighbor(CompanionFamily family, Screen screen, Size size, List<Rectangle> occupied, bool spawning)
+    {
+        long now = Environment.TickCount64;
+        IEnumerable<CompanionFamily> candidates = _families.Values.Where(other =>
+            other != family && !other.Bounds.IsEmpty && !other.Held && !other.Moving
+            && Screen.FromRectangle(other.Bounds).DeviceName == screen.DeviceName
+            && (!spawning || other.IdleSince == null && other.CanMeet(now)));
+        if (spawning) candidates = candidates.OrderBy(_ => Random.Shared.Next());
+        return CompanionPlacement.Adjacent(screen.WorkingArea, size, occupied,
+            candidates.Select(other => other.Bounds), spawning ? null : family.Bounds, Clear);
+
+        bool Clear(Rectangle target)
+        {
+            if (spawning) return !CompanionPlacement.IsObstructed(target);
+            Rectangle path = Rectangle.Union(family.Bounds, target);
+            // A manual drop may already be over another app. Respect the chosen area and
+            // keep the short snap clear of other companions and this app's popup.
+            return !CompanionPlacement.CoversPopup(path) && !occupied.Any(path.IntersectsWith);
+        }
+    }
+
     private void Drag(CompanionFamily family, Point delta)
     {
+        _meetingDue = 0;
         Rectangle current = family.CurrentBounds;
         Screen screen = Screen.FromPoint(Cursor.Position);
         Size size = PhysicalSize(screen);

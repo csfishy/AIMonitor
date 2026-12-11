@@ -7,6 +7,29 @@ namespace CodexUsageTray;
 
 internal static class CompanionPlacement
 {
+    internal static Rectangle? Adjacent(Rectangle area, Size size, IReadOnlyList<Rectangle> occupied,
+        IEnumerable<Rectangle> neighbors, Rectangle? origin, Func<Rectangle, bool> clear)
+    {
+        Rectangle? best = null;
+        double maxStep = size.Width * .32;
+        double nearest = maxStep * maxStep;
+        foreach (Rectangle other in neighbors)
+        {
+            foreach (int x in new[] { other.Left - size.Width, other.Right })
+            {
+                Rectangle slot = new(x, other.Bottom - size.Height, size.Width, size.Height);
+                double dx = origin.HasValue ? slot.X - origin.Value.X : 0;
+                double dy = origin.HasValue ? slot.Y - origin.Value.Y : 0;
+                double distance = dx * dx + dy * dy;
+                if (distance > nearest || !area.Contains(slot) || occupied.Any(slot.IntersectsWith) || !clear(slot))
+                    continue;
+                if (origin == null) return slot;
+                nearest = distance;
+                best = slot;
+            }
+        }
+        return best;
+    }
     internal static readonly Point NoSpace = new(int.MinValue, int.MinValue);
 
     // Keep one short-lived snapshot for all companions in the same UI update.
@@ -33,8 +56,10 @@ internal static class CompanionPlacement
     }
 
     internal static bool IsObstructed(Rectangle bounds) =>
-        PopupBounds?.IntersectsWith(bounds) == true ||
+        CoversPopup(bounds) ||
         VisibleWindows().Any(bounds.IntersectsWith) || DesktopIcons().Any(bounds.IntersectsWith);
+
+    internal static bool CoversPopup(Rectangle bounds) => PopupBounds?.IntersectsWith(bounds) == true;
 
     internal static Point Choose(Rectangle workArea, Size size, IReadOnlyList<Rectangle> occupied,
         IReadOnlyList<Rectangle> windows, Point cursor, Point? prefer = null)

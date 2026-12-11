@@ -17,6 +17,8 @@ internal enum Pose { Work, Tap, Blink, Helper, Carry, Paper, Success, Worried, W
 internal sealed partial class CompanionArt
 {
     private readonly BitmapSource[] _frames;
+    private readonly CroppedBitmap _check;
+    private readonly Int32Rect _checkBounds;
     private readonly Brush _mist;
     private readonly Brush _accent;
     private readonly Brush? _glowFade;
@@ -33,6 +35,9 @@ internal sealed partial class CompanionArt
         // Transparent gutters in the two hand-aligned 1254px atlases vary slightly by row.
         int[] x = claude ? [0, 404, 814, 1254] : [0, 411, 833, 1254];
         _frames = LoadFrames(name, x, [0, 410, 818, 1254]);
+        _checkBounds = claude ? new(218, 280, 72, 61) : new(210, 273, 73, 62);
+        _check = new CroppedBitmap(_frames[(int)Pose.Success], _checkBounds);
+        _check.Freeze();
         _workFrames = LoadFrames(name + "Work", [0, 418, 836, 1254], [0, 418, 836, 1254]);
         _hobbyFrames = LoadFrames(name + "Hobbies", [0, 418, 836, 1254], [0, 418, 836, 1254]);
         _claude = claude;
@@ -80,14 +85,24 @@ internal sealed partial class CompanionArt
         return brush;
     }
 
-    internal void Draw(DrawingContext dc, Pose pose, double center, double ground, double size, bool left = false)
+    internal void Draw(DrawingContext dc, Pose pose, double center, double ground, double size, bool left = false, bool blink = false)
     {
         if (left) dc.PushTransform(new ScaleTransform(-1, 1, center, 0));
         BitmapSource sprite = _frames[(int)pose];
         double width = size * sprite.PixelWidth / sprite.PixelHeight;
         if (_glowFade != null) dc.PushOpacityMask(_glowFade);
-        dc.DrawImage(sprite, new Rect(center - width / 2, ground - size, width, size));
+        double x = center - width / 2, y = ground - size, scale = size / sprite.PixelHeight;
+        dc.DrawImage(sprite, new Rect(x, y, width, size));
         if (_glowFade != null) dc.Pop();
+        if (pose == Pose.Success && left)
+        {
+            Rect area = new(x + _checkBounds.X * scale, y + _checkBounds.Y * scale,
+                _checkBounds.Width * scale, _checkBounds.Height * scale);
+            dc.PushTransform(new ScaleTransform(-1, 1, area.Left + area.Width / 2, 0));
+            dc.DrawImage(_check, area);
+            dc.Pop();
+        }
+        if (pose == Pose.Success && blink) DrawClosedEyes(dc, x, y, scale);
         if (left) dc.Pop();
     }
 

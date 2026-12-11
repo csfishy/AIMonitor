@@ -1,6 +1,6 @@
 namespace CodexUsageTray;
 
-internal enum MeetingKind { Wave, Hearts, HighFive, PaperPlane }
+internal enum MeetingKind { Wave, Hearts, HighFive, PaperPlane, CarryBox, OperateMachine, Clean }
 internal readonly record struct MeetingPose(MeetingKind Kind, bool LeftPartner, double Progress);
 
 /// <summary>Matches nearby companions on the UI thread, using one clock for both actors.</summary>
@@ -28,6 +28,9 @@ internal sealed class CompanionMeetings(Random? random = null)
             if (actor.Bounds.IsEmpty) _actors.Remove(id);
             else if (actor.Partner is { } other && (other.Bounds.IsEmpty || now - actor.Start >= Duration
                 || DistanceSquared(actor, other) > Reach * Reach))
+                actor.Partner = null;
+            else if (actor.Partner is { } partner && actor.Kind is MeetingKind kind
+                && IsCooperation(kind) && !SideBySide(actor, partner))
                 actor.Partner = null;
         }
 
@@ -70,15 +73,28 @@ internal sealed class CompanionMeetings(Random? random = null)
     {
         // Sideways handoffs only read well at a similar height. Stacked pairs can still greet.
         bool level = !a.Idle && !b.Idle && Math.Abs(a.Y - b.Y) < 80 * Scale(a, b);
-        ReadOnlySpan<MeetingKind> kinds = [MeetingKind.Wave, MeetingKind.Hearts, MeetingKind.HighFive, MeetingKind.PaperPlane];
-        Span<MeetingKind> options = stackalloc MeetingKind[4];
+        ReadOnlySpan<MeetingKind> kinds = [MeetingKind.Wave, MeetingKind.Hearts, MeetingKind.HighFive, MeetingKind.PaperPlane,
+            MeetingKind.CarryBox, MeetingKind.OperateMachine, MeetingKind.Clean];
+        Span<MeetingKind> options = stackalloc MeetingKind[7];
         int count = 0;
-        foreach (var kind in level ? kinds : kinds[..2])
+        bool partners = SideBySide(a, b);
+        foreach (var kind in partners ? kinds : level ? kinds[..4] : kinds[..2])
         {
             if (kind != a.Kind && kind != b.Kind) options[count++] = kind;
         }
         // Two new partners may have just used different greetings with other neighbors.
         return count == 0 ? kinds[_random.Next(2)] : options[_random.Next(count)];
+    }
+
+    internal static bool IsCooperation(MeetingKind kind) =>
+        kind is MeetingKind.CarryBox or MeetingKind.OperateMachine or MeetingKind.Clean;
+
+    private static bool SideBySide(Actor a, Actor b)
+    {
+        double scale = Scale(a, b);
+        int gap = Math.Max(a.Bounds.Left, b.Bounds.Left) - Math.Min(a.Bounds.Right, b.Bounds.Right);
+        return !a.Idle && !b.Idle && gap >= 0 && gap <= 12 * scale
+            && Math.Abs(a.Bounds.Bottom - b.Bounds.Bottom) <= 10 * scale;
     }
 
     private static double Scale(Actor a, Actor b) =>

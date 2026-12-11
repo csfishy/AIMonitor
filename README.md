@@ -6,7 +6,7 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**Latest release: v0.2.3.** Automatically checks for Claude Desktop quota while Claude Code quota is unavailable. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.3)
+**Latest release: v0.2.4.** Desktop companions can work together, remind you when a result is waiting, and stay with the same conversation across turns. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.4)
 
 See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
 
@@ -62,7 +62,13 @@ Each new companion and helper is assigned one random work animation and keeps it
 
 ![A finished Codex companion sending hearts below a result card with elapsed time](docs/screenshots/companion-result.png)
 
-When a task or chat reply finishes successfully, the main companion plays one randomly chosen celebration: confetti, a burst of stars, floating hearts, or a victory hop. The result card stays visible while the animation plays.
+When a task or chat reply finishes successfully, the main companion plays a random celebration, then idles with its checkmark card. The checkmark stays upright when the companion faces left. The result bubble stays in place during the idle motion and during two silent reminders, around 45 seconds and two minutes after completion.
+
+Drop a companion close to another to snap them side by side when there is room. New companions also have a 25% chance of looking for a free spot beside a working companion. Active side-by-side companions sometimes carry a box, run a machine or clean together, then return to their own work.
+
+A new Codex or Claude Code turn with the same conversation ID reuses the companion if it is still on screen. The companion keeps its work animation, clears the old result and shows the new result when the turn finishes.
+
+![Finished companions showing upright checkmarks, and pairs carrying a box, running a machine and sweeping together](docs/screenshots/companion-interactions-v0.2.4.png)
 
 At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or companion to dismiss it. **Idle companion limit** (閒置主精靈上限) keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
 

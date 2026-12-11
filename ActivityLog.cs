@@ -303,7 +303,8 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
     }
 
     private void Emit(AgentPhase phase, string? summary = null, TimeSpan? duration = null) =>
-        notify(new AgentActivity(_id!, claude, phase, _parent, summary, _tokens, duration));
+        notify(new AgentActivity(_id!, claude, phase, _parent, summary, _tokens, duration,
+            _parent == null ? _thread : null));
 
     internal void Interrupt() => End(AgentPhase.Interrupted);
 

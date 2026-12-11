@@ -16,6 +16,7 @@ internal sealed class CompanionOverlay : Wpf.Window
     private bool _dragging;
 
     internal Action<Point>? Dragged { get; set; }
+    internal Action? Dropped { get; set; }
     internal Action? Clicked { get; set; }
     internal bool Held => _pressed.HasValue;
 
@@ -93,7 +94,8 @@ internal sealed class CompanionOverlay : Wpf.Window
     {
         if (!_pressed.HasValue) return;
         ReleaseMouseCapture();
-        if (!_dragging) Clicked?.Invoke();
+        if (_dragging) Dropped?.Invoke();
+        else Clicked?.Invoke();
         e.Handled = true;
     }
 

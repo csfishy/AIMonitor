@@ -152,6 +152,11 @@ internal static class SelfTests
             foreach (CompletionKind kind in Enum.GetValues<CompletionKind>())
                 foreach (double t in new[] { .22, .5, .79 })
                     CheckDrawing(kind.ToString(), dc => art.DrawCelebration(dc, kind, Pose.Success, 122, 248, 128, claude, t));
+            for (int reminder = -1; reminder < 3; reminder++)
+            {
+                int action = reminder;
+                CheckDrawing("Idle reminder", dc => art.DrawIdle(dc, 122, 248, 128, claude, 5.29, action, .38));
+            }
 
             static void CheckDrawing(string name, Action<System.Windows.Media.DrawingContext> draw)
             {
@@ -190,19 +195,39 @@ internal static class SelfTests
         {
             var family = new CompanionFamily(art, false, false, () => UiLanguage.English, () => Point.Empty);
             families.Add(key, family);
-            family.Accept(new AgentActivity(key, false, AgentPhase.Started, key == "child-only" ? "parent" : null));
+            family.Accept(new AgentActivity(key, false, AgentPhase.Started, key == "child-only" ? "parent" : null,
+                ConversationId: key));
         }
         families["waiting"].Accept(new("waiting", false, AgentPhase.Waiting));
         families["child-only"].Accept(new("child-only", false, AgentPhase.Completed, "parent"));
         families["oldest"].Accept(new("oldest", false, AgentPhase.Interrupted));
         families["other"].Accept(new("other", false, AgentPhase.Failed));
-        families["latest"].Accept(new("latest", false, AgentPhase.ReplyEnded));
+        families["latest"].Accept(new("latest", false, AgentPhase.ReplyEnded, ConversationId: "latest"));
         DesktopCompanions.TrimIdle(families, 3);
         Check(families.Count == 6, "The idle limit included active tasks or helpers.");
         DesktopCompanions.TrimIdle(families, 1);
         Check(families.Count == 4 && !families.ContainsKey("oldest") && !families.ContainsKey("other"),
             "The idle limit did not keep the most recently completed result.");
+        var continuation = new AgentActivity("follow-up", false, AgentPhase.Started, ConversationId: "latest");
+        Check(DesktopCompanions.FindPreviousTurn(families, continuation) == "latest"
+            && DesktopCompanions.FindPreviousTurn(families, continuation with { IsClaude = true }) == null
+            && DesktopCompanions.FindPreviousTurn(families, continuation with { ConversationId = null }) == null
+            && DesktopCompanions.FindPreviousTurn(families, continuation with { ConversationId = "active" }) == null,
+            "A continuation matched an unrelated or still-active companion.");
+        families["latest"].Accept(continuation);
+        Check(families["latest"].IdleSince == null
+            && DesktopCompanions.FindPreviousTurn(families, continuation) == null,
+            "A continued companion kept the result from its previous turn.");
         foreach (var family in families.Values) family.Dispose();
+
+        Rectangle area = new(-1000, 0, 1000, 700);
+        Rectangle neighbor = new(-490, 100, 244, 252);
+        Rectangle origin = new(-760, 123, 244, 252);
+        Rectangle expected = new(-734, 100, 244, 252);
+        Check(CompanionPlacement.Adjacent(area, origin.Size, [neighbor], [neighbor], origin, _ => true) == expected
+            && CompanionPlacement.Adjacent(area, origin.Size, [neighbor, expected], [neighbor], origin, _ => true) == null
+            && CompanionPlacement.Adjacent(area, origin.Size, [neighbor], [neighbor], origin, _ => false) == null,
+            "Companion placement missed a nearby slot or overlapped an occupied slot.");
     }
 
     private static void TestAppDataMigration()
