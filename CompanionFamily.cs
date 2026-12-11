@@ -18,6 +18,8 @@ internal sealed class CompanionFamily : IDisposable
     private readonly int _offset = Random.Shared.Next(3200);
     private readonly CompanionWork _work;
     private MeetingPose? _meeting;
+    private static readonly CompletionKind[] Celebrations = Enum.GetValues<CompletionKind>();
+    private CompletionKind? _celebration;
     private long? _idleSince;
     private CompanionOverlay? _window;
     private CompanionFlight? _flight;
@@ -35,8 +37,9 @@ internal sealed class CompanionFamily : IDisposable
     internal bool Moving => _walking != 0 || _flight != null || _goodbye != 0;
     internal bool Held => _window?.Held == true;
     internal long? IdleSince => _goodbye == 0 ? _idleSince : null;
+    private long CelebrationStart => Math.Max(_finished, _arrival + Arrival);
     internal bool CanMeet(long now) => !_greeting && _hasMain
-        && (_finished == 0 || now - _finished >= 1600 && _helpers.Count == 0)
+        && (_finished == 0 || now - CelebrationStart >= 1600 && _helpers.Count == 0)
         && _main.Phase != AgentPhase.Waiting && _steer == 0 && (_wave == 0 || now - _wave >= 670)
         && _arrival != 0 && now - _arrival >= Arrival && !Bounds.IsEmpty && !Moving && !Held;
     internal Action<Point>? Dragged { get; set; }
@@ -72,10 +75,12 @@ internal sealed class CompanionFamily : IDisposable
         {
             _hasMain = true;
             _main = change;
-            if (Terminal(change))
+            if (Terminal(change) && _finished == 0)
             {
                 _idleSince ??= System.Diagnostics.Stopwatch.GetTimestamp();
                 _finished = now;
+                if (change.Phase is AgentPhase.Completed or AgentPhase.ReplyEnded)
+                    _celebration = Celebrations[Random.Shared.Next(Celebrations.Length)];
                 foreach (var assistant in _helpers.Values) assistant.Return(now);
             }
             if (change.Phase == AgentPhase.Steered && _finished == 0)
@@ -236,12 +241,13 @@ internal sealed class CompanionFamily : IDisposable
             if (t == 1) _walking = 0;
         }
 
-        bool settled = _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
+        bool celebrating = _celebration.HasValue && now - CelebrationStart < CompanionArt.CelebrationDuration;
+        bool settled = !celebrating && _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
             && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
         if (!_atRest || !settled || _drawnLanguage != _language()) _window.Redraw();
         _atRest = settled;
         if (settled) return 125;
-        return Moving || now - _arrival < Arrival ? 16 : 40;
+        return celebrating || Moving || now - _arrival < Arrival ? 16 : 40;
     }
 
     private void EndFlight()
@@ -314,7 +320,12 @@ internal sealed class CompanionFamily : IDisposable
         if (reveal > 0)
         {
             double size = 128 * (1 - Math.Pow(1 - reveal, 3)) + Math.Sin(entry * Math.PI) * 5;
-            if (pose is Pose special)
+            long celebrationElapsed = now - CelebrationStart;
+            if (pose is (Pose.Success or Pose.Wave) && _celebration is CompletionKind celebration
+                && _goodbye == 0 && celebrationElapsed is >= 0 and < CompanionArt.CelebrationDuration)
+                _art.DrawCelebration(dc, celebration, pose.Value, Center, Ground, size, _facesLeft,
+                    celebrationElapsed / (double)CompanionArt.CelebrationDuration);
+            else if (pose is Pose special)
                 _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft);
             else if (_meeting is MeetingPose meeting)
                 _art.DrawMeeting(dc, meeting, Center, Ground, size, belowCard: _finished != 0);
@@ -324,8 +335,6 @@ internal sealed class CompanionFamily : IDisposable
                 if (now - _started > 45000 && (now - _started) % 45000 < 1350)
                     _art.Doze(dc, time);
             }
-            if (_finished != 0 && now - _finished < 800 && _goodbye == 0)
-                _art.Sparks(dc, Center, 187, 72, time);
             DrawHelpers(dc, now, time, reveal);
         }
         if (reveal < 1)

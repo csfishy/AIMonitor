@@ -145,6 +145,9 @@ internal static class SelfTests
             foreach (MeetingKind kind in Enum.GetValues<MeetingKind>())
                 foreach (double t in new[] { .33, .48, .67 })
                     CheckDrawing(kind.ToString(), dc => art.DrawMeeting(dc, new(kind, claude, t), 122, 248, 128));
+            foreach (CompletionKind kind in Enum.GetValues<CompletionKind>())
+                foreach (double t in new[] { .22, .5, .79 })
+                    CheckDrawing(kind.ToString(), dc => art.DrawCelebration(dc, kind, Pose.Success, 122, 248, 128, claude, t));
 
             static void CheckDrawing(string name, Action<System.Windows.Media.DrawingContext> draw)
             {

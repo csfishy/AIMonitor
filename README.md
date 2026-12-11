@@ -6,7 +6,7 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**Latest release: v0.2.2.** Adds a Claude Desktop quota fallback when Claude Code quota cannot be refreshed. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.2)
+**Latest release: v0.2.2.** Adds randomized completion celebrations and a Claude Desktop quota fallback. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.2)
 
 See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
 
@@ -61,6 +61,8 @@ Each new companion and helper is assigned one random work animation and keeps it
 ![The mint cloud and orange flame companions showing different work animations](docs/screenshots/companion-work.png)
 
 ![A finished Codex companion sending hearts below a result card with elapsed time](docs/screenshots/companion-result.png)
+
+When a task or chat reply finishes successfully, the main companion plays one randomly chosen celebration: confetti, a burst of stars, floating hearts, or a victory hop. The result card stays visible while the animation plays.
 
 At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or companion to dismiss it. **Idle companion limit** (閒置主精靈上限) keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
 
