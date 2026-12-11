@@ -17,6 +17,7 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     internal Action<Point>? Dragged { get; set; }
     internal Action? Dropped { get; set; }
+    internal Action<System.Windows.Point>? PointerMoved { get; set; }
     internal Action? Clicked { get; set; }
     internal bool Held => _pressed.HasValue;
 
@@ -55,27 +56,44 @@ internal sealed class CompanionOverlay : Wpf.Window
         return 3; // MA_NOACTIVATE
     }
 
-    internal void Present(Rectangle bounds)
+    internal void Present(Rectangle bounds, bool raise = false)
     {
         if (_handle == 0) new WindowInteropHelper(this).EnsureHandle();
         const int noActivate = 0x10, noZOrder = 0x4;
         SetWindowPos(_handle, 0, bounds.Left, bounds.Top, bounds.Width, bounds.Height, noActivate | noZOrder);
         _scene.InvalidateVisual();
         if (!IsVisible) Show();
+        if (raise) Raise();
+    }
+
+    internal void Raise()
+    {
+        const int noActivateNoMoveNoSize = 0x10 | 0x2 | 0x1;
+        if (IsVisible) SetWindowPos(_handle, -1, 0, 0, 0, 0, noActivateNoMoveNoSize);
     }
 
     internal void Redraw() => _scene.InvalidateVisual();
 
     protected override void OnMouseLeftButtonDown(Input.MouseButtonEventArgs e)
     {
-        if (CaptureMouse()) _pressed = CursorPosition();
+        _pressed = CursorPosition();
+        CaptureMouse();
         _dragging = false;
         e.Handled = true;
     }
 
     protected override void OnMouseMove(Input.MouseEventArgs e)
     {
-        if (_pressed is not Point previous || !IsMouseCaptured) return;
+        if (_pressed is not Point previous || !IsMouseCaptured)
+        {
+            if (e.LeftButton == Input.MouseButtonState.Released && PointerMoved is { } moved)
+            {
+                var point = e.GetPosition(_scene);
+                if (_scene.ActualWidth > 0 && _scene.ActualHeight > 0)
+                    moved(new System.Windows.Point(point.X * Width / _scene.ActualWidth, point.Y * Height / _scene.ActualHeight));
+            }
+            return;
+        }
         Point current = CursorPosition();
         Point delta = new(current.X - previous.X, current.Y - previous.Y);
         if (!_dragging && Math.Abs(delta.X) + Math.Abs(delta.Y) < 5) return;
@@ -90,10 +108,17 @@ internal sealed class CompanionOverlay : Wpf.Window
         base.OnLostMouseCapture(e);
     }
 
+    protected override void OnMouseLeave(Input.MouseEventArgs e)
+    {
+        if (!IsMouseCaptured) _pressed = null;
+        base.OnMouseLeave(e);
+    }
+
     protected override void OnMouseLeftButtonUp(Input.MouseButtonEventArgs e)
     {
         if (!_pressed.HasValue) return;
-        ReleaseMouseCapture();
+        _pressed = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
         if (_dragging) Dropped?.Invoke();
         else Clicked?.Invoke();
         e.Handled = true;

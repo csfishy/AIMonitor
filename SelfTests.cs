@@ -75,6 +75,7 @@ internal static class SelfTests
             CompanionMeetingTests.Run();
             TestCompanionSprites();
             TestIdleCompanions();
+            TestCompanionOverlap();
             TestDesktopTasks();
             TestClaudeTasks();
             string tooltip = TrayApplicationContext.FormatTooltip(both, single);
@@ -228,6 +229,32 @@ internal static class SelfTests
             && CompanionPlacement.Adjacent(area, origin.Size, [neighbor, expected], [neighbor], origin, _ => true) == null
             && CompanionPlacement.Adjacent(area, origin.Size, [neighbor], [neighbor], origin, _ => false) == null,
             "Companion placement missed a nearby slot or overlapped an occupied slot.");
+    }
+
+    private static void TestCompanionOverlap()
+    {
+        Rectangle area = new(-1500, 0, 1500, 900);
+        Rectangle first = new(-800, 440, 244, 252);
+        Rectangle second = new(first.X + CompanionLayout.JoinedSpacing, first.Y, 244, 252);
+        Rectangle core = CompanionLayout.BodyCore(first);
+        Check(first.IntersectsWith(second) && !core.IntersectsWith(CompanionLayout.BodyCore(second)),
+            "Shoulder-to-shoulder placement should overlap the windows and leave the body centers reachable.");
+        Check(CompanionPlacement.Adjacent(area, first.Size, [core], [first], second, _ => true,
+                overlapBodies: true) == second,
+            "The snap should settle at shoulder-to-shoulder spacing.");
+        Check(CompanionLayout.BodyCore(new Rectangle(first.X + 30, first.Y, 244, 252)).IntersectsWith(core),
+            "The body overlap guard allowed one companion to cover another.");
+        Rectangle firstBody = CompanionLayout.BodyForReport(first);
+        Rectangle secondBody = CompanionLayout.BodyForReport(second);
+        Rectangle card1 = CompanionLayout.FindReport(area, first, [firstBody, secondBody]);
+        Rectangle card2 = CompanionLayout.FindReport(area, second, [firstBody, secondBody, card1]);
+        Check(!card1.IsEmpty && !card2.IsEmpty && !card1.IntersectsWith(card2)
+            && !card1.IntersectsWith(firstBody) && !card2.IntersectsWith(secondBody),
+            "Overlapping companions must keep separate, unobscured result cards.");
+        Check(CompanionArt.TouchRegion(new System.Windows.Point(122, 150)) == CompanionTouch.Head
+            && CompanionArt.TouchRegion(new System.Windows.Point(122, 217)) == CompanionTouch.Body
+            && CompanionArt.TouchRegion(new System.Windows.Point(35, 155)) == CompanionTouch.None,
+            "Pointer reactions did not distinguish the head, body, and surrounding space.");
     }
 
     private static void TestAppDataMigration()

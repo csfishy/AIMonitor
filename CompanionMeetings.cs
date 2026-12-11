@@ -1,7 +1,8 @@
 namespace CodexUsageTray;
 
 internal enum MeetingKind { Wave, Hearts, HighFive, PaperPlane, CarryBox, OperateMachine, Clean }
-internal readonly record struct MeetingPose(MeetingKind Kind, bool LeftPartner, double Progress);
+internal readonly record struct MeetingPose(MeetingKind Kind, bool LeftPartner, double Progress,
+    double? SeamOffset = null, double GroundOffset = 0);
 
 /// <summary>Matches nearby companions on the UI thread, using one clock for both actors.</summary>
 internal sealed class CompanionMeetings(Random? random = null)
@@ -66,7 +67,12 @@ internal sealed class CompanionMeetings(Random? random = null)
     {
         if (!_actors.TryGetValue(id, out var actor) || actor.Partner == null
             || now < actor.Start || now - actor.Start >= Duration) return null;
-        return new MeetingPose(actor.Kind!.Value, actor.Left, (now - actor.Start) / (double)Duration);
+        MeetingKind kind = actor.Kind!.Value;
+        double progress = (now - actor.Start) / (double)Duration;
+        if (!IsCooperation(kind)) return new MeetingPose(kind, actor.Left, progress);
+        return new MeetingPose(kind, actor.Left, progress,
+            (actor.Partner.X - actor.X) / 2 * CompanionFamily.Width / actor.Bounds.Width,
+            (actor.Partner.Bounds.Bottom - actor.Bounds.Bottom) / 2d * CompanionFamily.Height / actor.Bounds.Height);
     }
 
     private MeetingKind Pick(Actor a, Actor b)
@@ -92,8 +98,9 @@ internal sealed class CompanionMeetings(Random? random = null)
     private static bool SideBySide(Actor a, Actor b)
     {
         double scale = Scale(a, b);
-        int gap = Math.Max(a.Bounds.Left, b.Bounds.Left) - Math.Min(a.Bounds.Right, b.Bounds.Right);
-        return !a.Idle && !b.Idle && gap >= 0 && gap <= 12 * scale
+        double spacing = Math.Abs(a.X - b.X);
+        return !a.Idle && !b.Idle && a.Bounds.Size == b.Bounds.Size
+            && spacing >= CompanionLayout.BodyCoreWidth * scale && spacing <= (CompanionFamily.Width + 12) * scale
             && Math.Abs(a.Bounds.Bottom - b.Bounds.Bottom) <= 10 * scale;
     }
 

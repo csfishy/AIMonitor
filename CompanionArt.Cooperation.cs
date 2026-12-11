@@ -22,7 +22,9 @@ internal sealed partial class CompanionArt
         double move = Math.Min(1, Math.Min(t, 1 - t) * 7);
         double sway = Math.Sin(Math.Tau * t * 3);
         double toward = meeting.LeftPartner ? 1 : -1;
-        double body = center + toward * 53 * move;
+        double seamOffset = meeting.SeamOffset ?? toward * CompanionFamily.Width / 2d;
+        double reach = Math.Clamp(Math.Abs(seamOffset) - 43, 0, 53);
+        double body = center + toward * reach * move;
         bool left = !meeting.LeftPartner;
         if (meeting.Kind == MeetingKind.Clean && meeting.LeftPartner)
             DrawWork(dc, new WorkFrame(WorkKind.Sweep, (long)(t * 2400)), body, ground, size, left, miniature: true);
@@ -32,10 +34,14 @@ internal sealed partial class CompanionArt
 
         if (move <= 0) return;
         dc.PushOpacity(move);
-        // Both windows draw the same prop in the same phase. Each window clips its half.
-        double seam = center + toward * CompanionFamily.Width / 2d;
+        // Overlapping windows each draw only their own half around the shared midpoint.
+        double seam = center + seamOffset;
         double scale = size / 128;
-        dc.PushTransform(new TranslateTransform(seam, ground));
+        Rect half = meeting.LeftPartner
+            ? new Rect(0, 0, seam + .25, CompanionFamily.Height)
+            : new Rect(seam - .25, 0, CompanionFamily.Width - seam + .25, CompanionFamily.Height);
+        dc.PushClip(new RectangleGeometry(half));
+        dc.PushTransform(new TranslateTransform(seam, ground + meeting.GroundOffset));
         dc.PushTransform(new ScaleTransform(scale, scale));
         switch (meeting.Kind)
         {
@@ -77,6 +83,7 @@ internal sealed partial class CompanionArt
                 }
                 break;
         }
+        dc.Pop();
         dc.Pop();
         dc.Pop();
         dc.Pop();

@@ -134,6 +134,7 @@ internal sealed class DesktopCompanions : IDisposable
             _meetings.Update(now, _ready, _idle);
         }
         int interval = 125;
+        bool newBodyWindow = false;
         List<string>? finished = null;
         foreach (var (key, family) in _families)
         {
@@ -151,7 +152,9 @@ internal sealed class DesktopCompanions : IDisposable
             MeetingPose? meeting = _meetings.For(key, now);
             if (now >= _nextReminder && family.TryRemind(now, meeting))
                 _nextReminder = now + 2200;
+            bool visible = family.BodyVisible;
             interval = Math.Min(interval, family.Tick(now, meeting));
+            newBodyWindow |= !visible && family.BodyVisible;
         }
         if (finished != null)
         {
@@ -162,7 +165,37 @@ internal sealed class DesktopCompanions : IDisposable
             }
             _layoutDue = 0;
         }
+        if (!_suspended) ArrangeReports(now, newBodyWindow);
         if (_timer.Interval != interval) _timer.Interval = interval;
+    }
+
+    private void ArrangeReports(long now, bool raise = false)
+    {
+        var reports = _families.Values.Where(family => family.WantsReport(now)).ToArray();
+        if (reports.Length == 0) return;
+        List<Rectangle> occupied = _families.Values
+            .Where(family => !family.CurrentBounds.IsEmpty)
+            .Select(family => CompanionLayout.BodyForReport(family.CurrentBounds)).ToList();
+        if (CompanionPlacement.PopupBounds is Rectangle popup) occupied.Add(popup);
+        foreach (var family in reports.OrderByDescending(family => family.Held)
+            .ThenByDescending(family => !family.ReportBounds.IsEmpty))
+        {
+            Rectangle body = family.CurrentBounds;
+            Screen screen = Screen.FromRectangle(body);
+            Rectangle previous = family.ReportBounds;
+            // Keep a shifted card stable until its owner moves or the space becomes occupied.
+            Rectangle report = family.ReportAnchor == body && !previous.IsEmpty
+                && screen.WorkingArea.Contains(previous) && !occupied.Any(previous.IntersectsWith)
+                ? previous : CompanionLayout.FindReport(screen.WorkingArea, body, occupied);
+            if (!report.IsEmpty)
+            {
+                Rectangle spacing = report;
+                spacing.Inflate(Math.Max(1, report.Width / 40), Math.Max(1, report.Height / 20));
+                occupied.Add(spacing);
+            }
+            family.ShowReport(report);
+            if (raise) family.RaiseReport();
+        }
     }
 
     private List<Rectangle> Occupied(CompanionFamily current)
@@ -172,7 +205,21 @@ internal sealed class DesktopCompanions : IDisposable
         {
             if (family == current || family.Bounds.IsEmpty) continue;
             result.Add(family.Bounds);
+            if (!family.ReportBounds.IsEmpty) result.Add(family.ReportBounds);
             if (family.Moving) result.Add(Rectangle.Union(family.CurrentBounds, family.Bounds));
+        }
+        return result;
+    }
+
+    private List<Rectangle> OccupiedBodies(CompanionFamily current)
+    {
+        List<Rectangle> result = [];
+        foreach (var family in _families.Values)
+        {
+            if (family == current || family.Bounds.IsEmpty) continue;
+            Rectangle core = CompanionLayout.BodyCore(family.CurrentBounds);
+            if (family.Moving) core = Rectangle.Union(core, CompanionLayout.BodyCore(family.Bounds));
+            result.Add(core);
         }
         return result;
     }
@@ -188,7 +235,7 @@ internal sealed class DesktopCompanions : IDisposable
 
         var occupied = Occupied(family);
         Point? prefer = valid ? prior.Location : null;
-        Rectangle? neighbor = besideWorker ? FindNeighbor(family, screen, size, occupied, true) : null;
+        Rectangle? neighbor = besideWorker ? FindNeighbor(family, screen, size, true) : null;
         Point destination = neighbor?.Location ?? CompanionPlacement.Find(screen.WorkingArea, size, occupied, prefer);
         if (destination == CompanionPlacement.NoSpace)
         {
@@ -216,13 +263,14 @@ internal sealed class DesktopCompanions : IDisposable
     {
         if (family.Bounds.IsEmpty || family.Moving) return;
         Screen screen = Screen.FromRectangle(family.Bounds);
-        if (FindNeighbor(family, screen, family.Bounds.Size, Occupied(family), false) is Rectangle next
+        if (FindNeighbor(family, screen, family.Bounds.Size, false) is Rectangle next
             && next != family.Bounds)
             family.Place(next, walk: true);
     }
 
-    private Rectangle? FindNeighbor(CompanionFamily family, Screen screen, Size size, List<Rectangle> occupied, bool spawning)
+    private Rectangle? FindNeighbor(CompanionFamily family, Screen screen, Size size, bool spawning)
     {
+        List<Rectangle> occupied = OccupiedBodies(family);
         long now = Environment.TickCount64;
         IEnumerable<CompanionFamily> candidates = _families.Values.Where(other =>
             other != family && !other.Bounds.IsEmpty && !other.Held && !other.Moving
@@ -230,7 +278,7 @@ internal sealed class DesktopCompanions : IDisposable
             && (!spawning || other.IdleSince == null && other.CanMeet(now)));
         if (spawning) candidates = candidates.OrderBy(_ => Random.Shared.Next());
         return CompanionPlacement.Adjacent(screen.WorkingArea, size, occupied,
-            candidates.Select(other => other.Bounds), spawning ? null : family.Bounds, Clear);
+            candidates.Select(other => other.Bounds), spawning ? null : family.Bounds, Clear, overlapBodies: true);
 
         bool Clear(Rectangle target)
         {
@@ -238,7 +286,8 @@ internal sealed class DesktopCompanions : IDisposable
             Rectangle path = Rectangle.Union(family.Bounds, target);
             // A manual drop may already be over another app. Respect the chosen area and
             // keep the short snap clear of other companions and this app's popup.
-            return !CompanionPlacement.CoversPopup(path) && !occupied.Any(path.IntersectsWith);
+            Rectangle bodyPath = Rectangle.Union(CompanionLayout.BodyCore(family.Bounds), CompanionLayout.BodyCore(target));
+            return !CompanionPlacement.CoversPopup(path) && !occupied.Any(bodyPath.IntersectsWith);
         }
     }
 
@@ -253,7 +302,11 @@ internal sealed class DesktopCompanions : IDisposable
         int x = Math.Clamp(current.Left + delta.X, area.Left, area.Right - size.Width);
         int y = Math.Clamp(current.Top + delta.Y, area.Top, area.Bottom - size.Height);
         Rectangle next = new(new Point(x, y), size);
-        if (!Occupied(family).Any(next.IntersectsWith)) family.DragTo(next);
+        if (!OccupiedBodies(family).Any(CompanionLayout.BodyCore(next).IntersectsWith))
+        {
+            family.DragTo(next);
+            ArrangeReports(Environment.TickCount64);
+        }
     }
 
     private static Size PhysicalSize(Screen screen)
