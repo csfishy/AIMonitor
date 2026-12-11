@@ -72,7 +72,7 @@ For regular chats in the Windows ChatGPT and Claude desktop apps, AI Monitor wat
 
 Claude Desktop's Chat and Code tabs can both show a button named **Stop**. AI Monitor treats that short label as a chat signal only when it appears near the visible chat attachment button. Claude Code tasks are tracked separately through local transcripts.
 
-If the Claude quota card reports expired access, open Claude Code in PowerShell and select **Retry**. Claude Code can renew a saved sign-in on startup. If prompted, sign in again. The setup guide uses the native Windows executable path when available.
+When the saved Claude Code access expires, AI Monitor runs `claude -p /usage` in the background, at most every 15 minutes. That local command makes Claude Code renew its own sign-in without calling the model or using quota. If the card still reports expired access, open Claude Code in PowerShell and select **Retry**. If prompted, sign in again. The setup guide uses the native Windows executable path when available.
 
 If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 seconds for a supported English usage label beside the message box in the visible **Claude Desktop → Code** tab. This fallback updates one quota window at a time and retains readings with a known reset time until that time. Weekly history records fallback samples at most once every five minutes. Open Claude Code to restore both quota readings.
 
@@ -81,7 +81,7 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 | Data | Source |
 | --- | --- |
 | Codex quota | The CLI bundled with the registered Codex Desktop installation, or a standalone Codex CLI on PATH. It reads rate limits using your existing ChatGPT sign-in. |
-| Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app uses the access token for Anthropic's quota request and does not modify the credentials file. If that fails, the usage label in the visible Claude desktop Code composer, read through Windows accessibility. |
+| Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app uses the access token for Anthropic's quota request and never writes the credentials file itself; only Claude Code renews it. If that fails, the usage label in the visible Claude desktop Code composer, read through Windows accessibility. |
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
 | Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Separate subagent transcripts are outside these totals. |
 

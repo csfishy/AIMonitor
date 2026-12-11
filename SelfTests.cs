@@ -101,6 +101,10 @@ internal static class SelfTests
 
             if (liveTest)
             {
+                string? claudeCli = ClaudeCliRenewal.FindExecutable();
+                bool renewedCli = claudeCli != null
+                    && await ClaudeCliRenewal.RunAsync(CancellationToken.None).ConfigureAwait(false);
+                Console.WriteLine($"Claude CLI renewal run: {(claudeCli == null ? "CLI not found" : renewedCli ? "completed" : "failed")}.");
                 DesktopUsageReading? desktopUsage = ClaudeDesktopUsageReader.TryRead();
                 Console.WriteLine(desktopUsage == null
                     ? "Claude desktop usage: not shown (open the Code tab to read it)."
@@ -363,6 +367,56 @@ internal static class SelfTests
                     "Expired access did not offer renewal or discarded the last reading.");
             }
             Check(expiredHandler.RequestCount == 0, "The expired credential was sent to Anthropic.");
+
+            // The CLI renews its own sign-in; the reader then reads the new token once.
+            int renewals = 0;
+            ClaudeQuotaFixture renewedHandler = new();
+            using ClaudeUsageReader renewing = new(directory, renewedHandler, async _ =>
+            {
+                renewals++;
+                await File.WriteAllTextAsync(credentials,
+                    $$$"""{"claudeAiOauth":{"accessToken":"fixture","expiresAt":{{{DateTimeOffset.UtcNow.AddHours(8).ToUnixTimeMilliseconds()}}}}}""")
+                    .ConfigureAwait(false);
+                return true;
+            });
+            UsageSnapshot renewed = await renewing.FetchAsync(CancellationToken.None).ConfigureAwait(false);
+            Check(renewals == 1 && renewedHandler.RequestCount == 1 && renewed.Weekly.RemainingPercent == 30,
+                "An expired sign-in was not renewed through the CLI before querying quota.");
+
+            await File.WriteAllTextAsync(credentials, """{"claudeAiOauth":{"accessToken":"fixture","expiresAt":1}}""")
+                .ConfigureAwait(false);
+            await ExpectThrowsAsync<ClaudeUsageException>(() => renewing.FetchAsync(CancellationToken.None),
+                "An expired sign-in was accepted without renewal.").ConfigureAwait(false);
+            Check(renewals == 1, "The CLI was started again within the renewal interval.");
+
+            int failedRenewals = 0;
+            using ClaudeUsageReader notRenewed = new(directory, new ClaudeQuotaFixture(), _ =>
+            {
+                failedRenewals++;
+                return Task.FromResult(false);
+            });
+            try
+            {
+                await notRenewed.FetchAsync(CancellationToken.None).ConfigureAwait(false);
+                throw new InvalidOperationException("A failed renewal was reported as success.");
+            }
+            catch (ClaudeUsageException error)
+            {
+                Check(failedRenewals == 1 && error.Message == ClaudeUsageReader.ExpiredMessage,
+                    "A failed CLI renewal did not keep the renewal instructions.");
+            }
+
+            await File.WriteAllTextAsync(credentials, """{"claudeAiOauth":{"accessToken":"","loginEnded":"time_limit"}}""")
+                .ConfigureAwait(false);
+            int signedOutRenewals = 0;
+            using ClaudeUsageReader signedOut = new(directory, new ClaudeQuotaFixture(), _ =>
+            {
+                signedOutRenewals++;
+                return Task.FromResult(true);
+            });
+            await ExpectThrowsAsync<ClaudeUsageException>(() => signedOut.FetchAsync(CancellationToken.None),
+                "A signed-out CLI was treated as signed in.").ConfigureAwait(false);
+            Check(signedOutRenewals == 0, "The CLI was started although only a new sign-in can help.");
             TestClaudeDesktopUsage();
         }
         finally

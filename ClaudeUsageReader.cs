@@ -6,9 +6,13 @@ using System.Text.Json;
 
 namespace CodexUsageTray;
 
-internal sealed class ClaudeUsageException(string message, bool canKeepPrevious = false) : Exception(message)
+internal sealed class ClaudeUsageException(string message, bool canKeepPrevious = false, bool canRenew = false)
+    : Exception(message)
 {
     internal bool CanKeepPrevious { get; } = canKeepPrevious;
+
+    /// <summary>The Claude Code CLI may fix this by renewing its saved sign-in.</summary>
+    internal bool CanRenew { get; } = canRenew;
 }
 
 internal sealed class ClaudeUsageReader : IDisposable
@@ -16,12 +20,18 @@ internal sealed class ClaudeUsageReader : IDisposable
     private static readonly Uri UsageUri = new("https://api.anthropic.com/api/oauth/usage");
     private const string SignInMessage = "Sign in again in Claude Code, then refresh.";
     internal const string ExpiredMessage = "Open Claude Code to renew access, then retry.";
+    private static readonly TimeSpan RenewalInterval = TimeSpan.FromMinutes(15);
     private readonly HttpClient _http;
     private readonly string _credentialsPath;
+    private readonly Func<CancellationToken, Task<bool>>? _renew;
     private DateTimeOffset _retryAfter;
+    private DateTimeOffset _nextRenewal;
 
-    internal ClaudeUsageReader(string? configDirectory = null, HttpMessageHandler? handler = null)
+    /// <param name="renew">Asks the Claude Code CLI to renew its sign-in; null disables renewal.</param>
+    internal ClaudeUsageReader(string? configDirectory = null, HttpMessageHandler? handler = null,
+        Func<CancellationToken, Task<bool>>? renew = null)
     {
+        _renew = renew;
         configDirectory ??= ClaudeTaskReader.GetConfigDirectory();
         _credentialsPath = Path.Combine(configDirectory, ".credentials.json");
         _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
@@ -37,6 +47,26 @@ internal sealed class ClaudeUsageReader : IDisposable
             throw Throttled();
         }
 
+        try
+        {
+            return await QueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ClaudeUsageException exception) when (exception.CanRenew && _renew != null
+            && DateTimeOffset.UtcNow >= _nextRenewal)
+        {
+            // Let Claude Code renew its own sign-in, then read the new token once.
+            _nextRenewal = DateTimeOffset.UtcNow + RenewalInterval;
+            if (!await _renew(cancellationToken).ConfigureAwait(false))
+            {
+                throw;
+            }
+
+            return await QueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<UsageSnapshot> QueryAsync(CancellationToken cancellationToken)
+    {
         string token = await ReadAccessTokenAsync(cancellationToken).ConfigureAwait(false);
         using HttpRequestMessage request = new(HttpMethod.Get, UsageUri);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -49,7 +79,8 @@ internal sealed class ClaudeUsageReader : IDisposable
                 .ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                throw new ClaudeUsageException(SignInMessage);
+                // The token may have been replaced or revoked before its stated expiry.
+                throw new ClaudeUsageException(SignInMessage, canRenew: true);
             }
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -105,7 +136,7 @@ internal sealed class ClaudeUsageReader : IDisposable
                 && milliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
             {
                 // Keep the last reading until its window resets; only the sign-in needs renewing.
-                throw new ClaudeUsageException(ExpiredMessage, canKeepPrevious: true);
+                throw new ClaudeUsageException(ExpiredMessage, canKeepPrevious: true, canRenew: true);
             }
 
             string accessToken = token.GetString()!;

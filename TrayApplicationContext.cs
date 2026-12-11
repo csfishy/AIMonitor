@@ -3,7 +3,7 @@ namespace CodexUsageTray;
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private readonly CodexRateLimitReader _reader = new();
-    private readonly ClaudeUsageReader _claudeReader = new();
+    private readonly ClaudeUsageReader _claudeReader = new(renew: ClaudeCliRenewal.RunAsync);
     private readonly DesktopTaskReader _taskReader = new();
     private readonly ClaudeTaskReader _claudeTaskReader = new();
     private readonly AlertStateStore _alertStateStore = new();
