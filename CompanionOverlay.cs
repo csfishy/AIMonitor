@@ -17,7 +17,6 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     internal Action<Point>? Dragged { get; set; }
     internal Action? Dropped { get; set; }
-    internal Action<System.Windows.Point>? PointerMoved { get; set; }
     internal Action? Clicked { get; set; }
     internal bool Held => _pressed.HasValue;
 
@@ -84,16 +83,7 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     protected override void OnMouseMove(Input.MouseEventArgs e)
     {
-        if (_pressed is not Point previous || !IsMouseCaptured)
-        {
-            if (e.LeftButton == Input.MouseButtonState.Released && PointerMoved is { } moved)
-            {
-                var point = e.GetPosition(_scene);
-                if (_scene.ActualWidth > 0 && _scene.ActualHeight > 0)
-                    moved(new System.Windows.Point(point.X * Width / _scene.ActualWidth, point.Y * Height / _scene.ActualHeight));
-            }
-            return;
-        }
+        if (_pressed is not Point previous || !IsMouseCaptured) return;
         Point current = CursorPosition();
         Point delta = new(current.X - previous.X, current.Y - previous.Y);
         if (!_dragging && Math.Abs(delta.X) + Math.Abs(delta.Y) < 5) return;

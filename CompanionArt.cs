@@ -85,7 +85,8 @@ internal sealed partial class CompanionArt
         return brush;
     }
 
-    internal void Draw(DrawingContext dc, Pose pose, double center, double ground, double size, bool left = false, bool blink = false)
+    internal void Draw(DrawingContext dc, Pose pose, double center, double ground, double size, bool left = false,
+        bool blink = false, Vector? gaze = null, double gazeStrength = 0)
     {
         if (left) dc.PushTransform(new ScaleTransform(-1, 1, center, 0));
         BitmapSource sprite = _frames[(int)pose];
@@ -103,6 +104,7 @@ internal sealed partial class CompanionArt
             dc.Pop();
         }
         if (pose == Pose.Success && blink) DrawClosedEyes(dc, x, y, scale);
+        if (gaze is Vector direction) DrawGazeEyes(dc, pose, x, y, scale, direction, gazeStrength);
         if (left) dc.Pop();
     }
 

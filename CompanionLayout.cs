@@ -10,6 +10,15 @@ internal static class CompanionLayout
     internal static Rectangle BodyCore(Rectangle window) =>
         Map(window, (CompanionFamily.Width - BodyCoreWidth) / 2, 146, BodyCoreWidth, 96);
 
+    internal static bool AreTogether(Rectangle a, Rectangle b)
+    {
+        if (a.IsEmpty || b.IsEmpty) return false;
+        double scale = (a.Width + b.Width) / (2d * CompanionFamily.Width);
+        double dx = Math.Abs((a.Left + a.Width / 2d) - (b.Left + b.Width / 2d));
+        double dy = Math.Abs(a.Bottom - b.Bottom);
+        return dx <= 138 * scale && dy <= 56 * scale;
+    }
+
     // Also leave room for the head and the reaching poses when placing a result card.
     internal static Rectangle BodyForReport(Rectangle window) => Map(window, 8, 106, 228, 146);
 
