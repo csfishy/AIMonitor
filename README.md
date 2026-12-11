@@ -12,6 +12,14 @@ See [Desktop companions](#desktop-companions) to enable task animations and resu
 
 The release is a portable, self-contained Windows x64 executable. It includes the .NET Desktop Runtime and requires no installer. Windows 11 x64 is recommended. See Microsoft's [.NET 10 Windows requirements](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) for supported Windows editions.
 
+## Desktop companion demo
+
+Watch a companion fly out of the Windows notification area, get to work, show the task result and token usage, and return to the tray when dismissed.
+
+<a href="https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/ai-monitor-desktop-companions-demo.mp4"><img src="docs/screenshots/desktop-companions-demo.jpg" width="240" alt="Watch the 25-second AI Monitor desktop companion demo"></a>
+
+[Download the 25-second demo video (MP4)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/ai-monitor-desktop-companions-demo.mp4) · Traditional Chinese captions
+
 ## Get started
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
