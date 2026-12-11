@@ -225,7 +225,11 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
                 Interrupt();
                 return;
             }
+            // Slash commands such as /usage or /model are recorded as a user row but often get
+            // no assistant reply, so starting a turn on them would leave a companion forever.
             if (text?.StartsWith("<local-command-", StringComparison.Ordinal) == true ||
+                text?.StartsWith("<command-name>", StringComparison.Ordinal) == true ||
+                text?.StartsWith("<command-message>", StringComparison.Ordinal) == true ||
                 text?.StartsWith("<task-notification", StringComparison.Ordinal) == true ||
                 text?.StartsWith("<system-reminder", StringComparison.Ordinal) == true ||
                 (text == null && !HasBlock(content, "image"))) return;
@@ -264,6 +268,15 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
         }
         if (Flag(row, "isApiErrorMessage") || Text(message, "stop_reason") is "refusal" or "max_tokens")
             End(AgentPhase.Failed);
+        else if (claudeChild && Handback(content) is JsonElement handback)
+        {
+            // Current Claude Code subagents never stop with end_turn: they finish by calling
+            // SubagentHandback, whose message is the report delivered to the main session.
+            TimeSpan? duration = _claudeStarted is DateTimeOffset start
+                && DateTimeOffset.TryParse(Text(row, "timestamp"), out var finish) && finish >= start
+                ? finish - start : null;
+            End(AgentPhase.Completed, DesktopTaskReader.PromptPreview(Text(Get(handback, "input"), "message")), duration);
+        }
         else if (Text(message, "stop_reason") is "end_turn" or "stop_sequence")
         {
             // Claude may repeat the same terminal stop reason on a thinking block and its
@@ -313,6 +326,14 @@ internal sealed class ActivityLog(bool claude, bool claudeChild, DateTimeOffset 
             foreach (JsonElement block in content.EnumerateArray())
                 if (Text(block, "type") == "text" && DesktopTaskReader.PromptPreview(Text(block, "text")) is string text)
                     return text;
+        return null;
+    }
+
+    private static JsonElement? Handback(JsonElement content)
+    {
+        if (content.ValueKind != JsonValueKind.Array) return null;
+        foreach (JsonElement block in content.EnumerateArray())
+            if (Text(block, "type") == "tool_use" && Text(block, "name") == "SubagentHandback") return block;
         return null;
     }
 

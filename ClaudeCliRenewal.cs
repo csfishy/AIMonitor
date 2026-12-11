@@ -40,7 +40,9 @@ internal static class ClaudeCliRenewal
             start.ArgumentList.Add("/c");
             start.ArgumentList.Add(executable);
         }
-        foreach (string argument in new[] { "-p", "/usage", "--output-format", "json" })
+        // Without --no-session-persistence every run leaves a transcript under projects,
+        // which the live activity monitor would read as a new Claude task.
+        foreach (string argument in new[] { "-p", "/usage", "--output-format", "json", "--no-session-persistence" })
             start.ArgumentList.Add(argument);
 
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

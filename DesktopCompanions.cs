@@ -52,7 +52,9 @@ internal sealed class DesktopCompanions : IDisposable
         }
         if (!_families.TryGetValue(key, out var family))
         {
-            if (change.Phase != AgentPhase.Started) return;
+            // A helper is drawn beside its main companion. If that family was already dismissed
+            // or trimmed, a window of its own would stand apart and never see the main finish.
+            if (change.Phase != AgentPhase.Started || change.ParentId != null) return;
             if (!_art.TryGetValue(change.IsClaude, out var art))
                 _art[change.IsClaude] = art = new CompanionArt(change.IsClaude);
             family = new CompanionFamily(art, change.IsClaude, greeting, _language, () => CompanionPlacement.TrayOrigin(_icon));

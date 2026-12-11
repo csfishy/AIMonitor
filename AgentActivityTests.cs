@@ -91,6 +91,36 @@ internal static class AgentActivityTests
             && events[4].ParentId == events[0].Id && events[5].Summary == "ok" &&
             events[6] is { IsClaude: true, Phase: AgentPhase.Completed, Summary: "done", Tokens: 41 },
             "Claude subagent, tool result, steering or completion was misattributed.");
+
+        // Current Claude Code subagents finish through SubagentHandback, never with end_turn.
+        events.Clear();
+        Dictionary<string, string> handbackParents = [];
+        ActivityLog main = new(true, false, enabled, 0, events.Add, handbackParents);
+        Feed(main, """
+            {"type":"user","uuid":"p","sessionId":"h","message":{"content":"count files"}}
+            {"type":"assistant","uuid":"q","sessionId":"h","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"Agent"}]}}
+            """);
+        ActivityLog handback = new(true, true, enabled, 0, events.Add, handbackParents);
+        Feed(handback, """
+            {"type":"user","uuid":"h0","isSidechain":true,"sessionId":"h","agentId":"x","message":{"content":"Count the files."}}
+            {"type":"assistant","uuid":"h1","isSidechain":true,"sessionId":"h","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"Glob"}]}}
+            {"type":"user","uuid":"h2","isSidechain":true,"sessionId":"h","toolUseResult":{},"message":{"content":[{"type":"tool_result"}]}}
+            {"type":"assistant","uuid":"h3","isSidechain":true,"sessionId":"h","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"SubagentHandback","input":{"message":"39 C# files"}}]}}
+            {"type":"user","uuid":"h4","isSidechain":true,"sessionId":"h","toolUseResult":{},"message":{"content":[{"type":"tool_result"}]}}
+            """);
+        AgentActivity[] helper = events.Where(e => e.ParentId != null).ToArray();
+        Check(helper.Length == 4 && helper[0].Phase == AgentPhase.Started && helper[0].ParentId == events[0].Id
+            && helper[^1] is { Phase: AgentPhase.Completed, Summary: "39 C# files" },
+            "A Claude subagent that handed back its report was not completed.");
+
+        // A slash command such as /usage gets no assistant reply and must not leave a companion.
+        events.Clear();
+        ActivityLog command = new(true, false, enabled, 0, events.Add, []);
+        Feed(command, """
+            {"type":"user","uuid":"caveat","isMeta":true,"sessionId":"u","message":{"content":"<local-command-caveat>The command below was run directly</local-command-caveat>"}}
+            {"type":"user","uuid":"cmd","sessionId":"u","message":{"content":"<command-name>/usage</command-name>\n<command-message>usage</command-message>"}}
+            """);
+        Check(events.Count == 0, "A slash command without a reply started a Claude companion.");
     }
 
     private static void Feed(ActivityLog log, string content) =>
