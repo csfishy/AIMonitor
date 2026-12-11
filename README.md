@@ -6,7 +6,7 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**Latest release: v0.2.2.** Adds randomized completion celebrations and a Claude Desktop quota fallback. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.2)
+**Latest release: v0.2.3.** Automatically checks for Claude Desktop quota while Claude Code quota is unavailable. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.3)
 
 See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
 
@@ -74,7 +74,7 @@ Claude Desktop's Chat and Code tabs can both show a button named **Stop**. AI Mo
 
 If the Claude quota card reports expired access, open Claude Code in PowerShell and select **Retry**. Claude Code can renew a saved sign-in on startup. If prompted, sign in again. The setup guide uses the native Windows executable path when available.
 
-If Claude Code quota cannot be refreshed, AI Monitor can read a supported English usage label beside the message box in the visible **Claude Desktop → Code** tab. This fallback updates one window at a time. AI Monitor can retain the previous reading for the other window until its known reset time. Open Claude Code to restore both quota readings.
+If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 seconds for a supported English usage label beside the message box in the visible **Claude Desktop → Code** tab. This fallback updates one quota window at a time and retains readings with a known reset time until that time. Weekly history records fallback samples at most once every five minutes. Open Claude Code to restore both quota readings.
 
 ## Data sources and privacy
 

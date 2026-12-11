@@ -317,6 +317,14 @@ internal static class SelfTests
             && ClaudeDesktopUsageReader.Parse("Usage: 24-hour: 20%", now) == null
             && ClaudeDesktopUsageReader.Parse("Model: Opus 5.5 Medium", now) == null,
             "An unrelated button was read as desktop usage.");
+
+        DesktopUsageReading withoutReset = new(true, new(LimitState.Available, 42, null));
+        var withReset = withoutReset with { Reading = withoutReset.Reading with { ResetsAt = now.AddMinutes(1) } };
+        Check(TrayApplicationContext.CanUseDesktopReading(withoutReset, true, now)
+            && !TrayApplicationContext.CanUseDesktopReading(withoutReset, false, now)
+            && TrayApplicationContext.CanUseDesktopReading(withReset, false, now)
+            && !TrayApplicationContext.CanUseDesktopReading(withReset, false, now.AddMinutes(1)),
+            "The desktop fallback lost a fresh reading or kept an unverified reading after a reset.");
     }
 
     private static async Task TestClaudeQuotaAsync()

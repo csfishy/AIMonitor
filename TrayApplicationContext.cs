@@ -25,6 +25,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private DesktopUsageReading? _lastDesktopUsage;
     private DateTimeOffset _lastDesktopUsageAt;
     private bool _readingDesktopUsage;
+    private string? _claudeApiError;
     private UsageSnapshot _snapshot = UsageSnapshot.Initial();
     private UsageSnapshot _claudeSnapshot = UsageSnapshot.Initial();
     private Icon? _renderedIcon;
@@ -276,6 +277,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         try
         {
             _claudeSnapshot = await _claudeReader.FetchAsync(token);
+            _claudeApiError = null;
+            _lastDesktopUsage = null;
             _claudeHistoryStore.Record(_claudeSnapshot.Weekly, _claudeSnapshot.RefreshedAt);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -284,6 +287,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         catch (ClaudeUsageException exception)
         {
             if (token.IsCancellationRequested) return;
+            _claudeApiError = exception.Message;
             DateTimeOffset now = DateTimeOffset.Now;
             if (exception.CanKeepPrevious)
             {
@@ -300,8 +304,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
             }
 
             // The desktop app shows one quota window without needing the CLI sign-in.
-            await ReadDesktopUsageAsync();
-            if (!token.IsCancellationRequested) ApplyDesktopUsage();
+            bool sampled = await ReadDesktopUsageAsync();
+            if (!token.IsCancellationRequested) ApplyDesktopUsage(sampled);
         }
         finally
         {
@@ -317,11 +321,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
     /// <summary>Samples the desktop label while the API is failing, and shows it at once.</summary>
     private async Task SampleDesktopUsageAsync()
     {
-        if (_refreshingClaude || _claudeSnapshot.ErrorMessage is null || _shutdown.IsCancellationRequested)
+        if (_refreshingClaude || _readingDesktopUsage || _claudeApiError is null || _shutdown.IsCancellationRequested)
             return;
-        if (await ReadDesktopUsageAsync() && !_refreshingClaude && !_shutdown.IsCancellationRequested)
+        DateTimeOffset attempt = _lastClaudeAttempt;
+        bool sampled = await ReadDesktopUsageAsync();
+        if (attempt == _lastClaudeAttempt && !_refreshingClaude && !_shutdown.IsCancellationRequested)
         {
-            ApplyDesktopUsage();
+            UsageSnapshot previous = _claudeSnapshot;
+            ApplyDesktopUsage(sampled);
+            if (_claudeSnapshot == previous) return;
             _popup.UpdateClaudeSnapshot(_claudeSnapshot, refreshing: false, _claudeHistoryStore.Points);
             UpdateTray();
         }
@@ -332,11 +340,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (_readingDesktopUsage) return false;
         _readingDesktopUsage = true;
+        DateTimeOffset attempt = _lastClaudeAttempt;
         try
         {
             DesktopUsageReading? reading = await Task.Run(ClaudeDesktopUsageReader.TryRead);
-            if (reading == null) return false;
+            if (_shutdown.IsCancellationRequested || attempt != _lastClaudeAttempt)
+                return false;
             DateTimeOffset now = DateTimeOffset.Now;
+            if (reading == null || !CanUseDesktopReading(reading, sampled: true, now))
+                return false;
             // Sample the label often but keep history at the API's five-minute pace.
             if (reading.Weekly && (_claudeHistoryStore.Points.Count == 0
                 || now - _claudeHistoryStore.Points[^1].RecordedAt >= TimeSpan.FromMinutes(5)))
@@ -352,29 +364,27 @@ internal sealed class TrayApplicationContext : ApplicationContext
     }
 
     /// <summary>Shows the last desktop reading, until the window it describes resets.</summary>
-    private void ApplyDesktopUsage()
+    private void ApplyDesktopUsage(bool sampled)
     {
         DateTimeOffset now = DateTimeOffset.Now;
-        if (_lastDesktopUsage is not DesktopUsageReading desktop) return;
-        if (RemoveExpiredWindow(desktop.Reading, now).State != LimitState.Available)
+        DesktopUsageReading? desktop = _lastDesktopUsage;
+        if (!CanUseDesktopReading(desktop, sampled, now))
         {
             _lastDesktopUsage = null;
-            return;
+            desktop = null;
         }
-
         _claudeSnapshot = _claudeSnapshot with
         {
-            FiveHour = desktop.Weekly ? Kept(_claudeSnapshot.FiveHour) : desktop.Reading,
-            Weekly = desktop.Weekly ? desktop.Reading : Kept(_claudeSnapshot.Weekly),
-            RefreshedAt = _lastDesktopUsageAt,
-            ErrorMessage = ClaudeDesktopUsageReader.FallbackMessage,
+            FiveHour = desktop is { Weekly: false } ? desktop.Reading : RemoveExpiredWindow(_claudeSnapshot.FiveHour, now),
+            Weekly = desktop is { Weekly: true } ? desktop.Reading : RemoveExpiredWindow(_claudeSnapshot.Weekly, now),
+            RefreshedAt = desktop != null ? _lastDesktopUsageAt : _claudeSnapshot.RefreshedAt,
+            ErrorMessage = desktop != null ? ClaudeDesktopUsageReader.FallbackMessage : _claudeApiError,
         };
-
-        LimitReading Kept(LimitReading reading) =>
-            reading.State == LimitState.Available
-                ? RemoveExpiredWindow(reading, now)
-                : new LimitReading(LimitState.Unavailable, null, null);
     }
+
+    internal static bool CanUseDesktopReading(DesktopUsageReading? desktop, bool sampled, DateTimeOffset now) =>
+        desktop is { Reading.State: LimitState.Available }
+        && (desktop.Reading.ResetsAt is DateTimeOffset reset ? reset > now : sampled);
 
     private static LimitReading RemoveExpiredWindow(LimitReading reading, DateTimeOffset now) =>
         reading.ResetsAt is DateTimeOffset reset && reset > now
