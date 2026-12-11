@@ -16,7 +16,7 @@ internal sealed partial class CompanionArt
     private static readonly Pen Straw = new(WoodLight, 5);
     private static readonly Pen Metal = new(Brushes.LightSteelBlue, 4);
 
-    private void DrawCooperation(DrawingContext dc, MeetingPose meeting, double center, double ground, double size)
+    private void DrawCooperation(DrawingContext dc, MeetingPose meeting, double center, double ground, double size, bool blink)
     {
         double t = meeting.Progress;
         double move = Math.Min(1, Math.Min(t, 1 - t) * 7);
@@ -27,10 +27,10 @@ internal sealed partial class CompanionArt
         double body = center + toward * reach * move;
         bool left = !meeting.LeftPartner;
         if (meeting.Kind == MeetingKind.Clean && meeting.LeftPartner)
-            DrawWork(dc, new WorkFrame(WorkKind.Sweep, (long)(t * 2400)), body, ground, size, left, miniature: true);
+            DrawWork(dc, new WorkFrame(WorkKind.Sweep, (long)(t * 2400)), body, ground, size, left, miniature: true, blink: blink);
         else
             Draw(dc, meeting.Kind == MeetingKind.CarryBox ? Pose.Carry : Pose.Wave,
-                body, ground - Math.Abs(sway) * 4 * move, size, left);
+                body, ground - Math.Abs(sway) * 4 * move, size, left, blink: blink);
 
         if (move <= 0) return;
         dc.PushOpacity(move);

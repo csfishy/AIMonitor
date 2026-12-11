@@ -17,11 +17,11 @@ internal sealed partial class CompanionArt
 
     // Local origin is the doll's feet. Positive X always points at its partner.
     internal void DrawMeeting(DrawingContext dc, MeetingPose meeting, double center, double ground, double size,
-        bool belowCard = false)
+        bool belowCard = false, bool blink = false)
     {
         if (CompanionMeetings.IsCooperation(meeting.Kind))
         {
-            DrawCooperation(dc, meeting, center, ground, size);
+            DrawCooperation(dc, meeting, center, ground, size, blink);
             return;
         }
         double t = meeting.Progress;
@@ -35,7 +35,7 @@ internal sealed partial class CompanionArt
                 double beat = Math.Clamp((t - (first ? 0 : .21)) / .79, 0, 1);
                 double bounce = Math.Abs(Math.Sin(beat * Math.PI * 3));
                 double sway = Math.Sin(beat * Math.PI * 6);
-                DrawGreeting(dc, 5 * bounce, (belowCard ? 6 : 15) * bounce, 7 * sway);
+                DrawGreeting(dc, 5 * bounce, (belowCard ? 6 : 15) * bounce, 7 * sway, blink);
                 for (int i = 0; i < 3; i++)
                 {
                     double echo = beat * 3 - i;
@@ -52,7 +52,7 @@ internal sealed partial class CompanionArt
                 break;
             case MeetingKind.Hearts:
                 double bob = Math.Sin(t * Math.PI * 3);
-                DrawGreeting(dc, 3 * bob, 8 * Math.Abs(bob), -5 * bob);
+                DrawGreeting(dc, 3 * bob, 8 * Math.Abs(bob), -5 * bob, blink);
                 for (int i = 0; i < 3; i++)
                 {
                     double rise = (t - .14 * i - (first ? 0 : .1)) / .61;
@@ -74,30 +74,30 @@ internal sealed partial class CompanionArt
                 }
                 break;
             case MeetingKind.HighFive:
-                DrawHighFive(dc, t);
+                DrawHighFive(dc, t, blink);
                 break;
             case MeetingKind.PaperPlane:
-                DrawPlaneExchange(dc, first, t);
+                DrawPlaneExchange(dc, first, t, blink);
                 break;
         }
         dc.Pop();
         dc.Pop();
     }
 
-    private void DrawGreeting(DrawingContext dc, double x, double lift, double lean)
+    private void DrawGreeting(DrawingContext dc, double x, double lift, double lean, bool blink)
     {
         dc.PushTransform(new RotateTransform(lean, x, -lift - 36));
-        Draw(dc, Pose.Wave, x, -lift, 128);
+        Draw(dc, Pose.Wave, x, -lift, 128, blink: blink);
         dc.Pop();
     }
 
-    private void DrawHighFive(DrawingContext dc, double t)
+    private void DrawHighFive(DrawingContext dc, double t, bool blink)
     {
         // The sideways reach peaks only at the top of the leap, clear of helpers below.
         double leap = Math.Max(0, 1 - Math.Pow((t - .48) / .32, 2));
         double reach = leap * leap;
         double landing = Math.Sin(Math.Clamp((t - .8) / .2, 0, 1) * Math.PI);
-        DrawGreeting(dc, 53 * reach - 4 * landing, 70 * leap + 7 * landing, 9 * reach - 5 * landing);
+        DrawGreeting(dc, 53 * reach - 4 * landing, 70 * leap + 7 * landing, 9 * reach - 5 * landing, blink);
 
         double impact = (t - .4) / .34;
         if (impact is <= 0 or >= 1) return;
@@ -132,14 +132,14 @@ internal sealed partial class CompanionArt
         dc.Pop();
     }
 
-    private void DrawPlaneExchange(DrawingContext dc, bool sender, double t)
+    private void DrawPlaneExchange(DrawingContext dc, bool sender, double t, bool blink)
     {
         double flight = (t - .2) / .58;
         double hop = Math.Max(0, 1 - Math.Pow((t - (sender ? .23 : .78)) / .14, 2));
         if (sender ? flight < 0 : flight >= 1)
-            Draw(dc, Pose.Paper, 0, -9 * hop, 128);
+            Draw(dc, Pose.Paper, 0, -9 * hop, 128, blink: blink);
         else
-            DrawGreeting(dc, 4 * hop, 12 * hop, -6 * hop);
+            DrawGreeting(dc, 4 * hop, 12 * hop, -6 * hop, blink);
 
         // The windows can be separated by a gap. Shrink the plane into a little
         // cloud on one side and out of its twin on the other, without clipping it.

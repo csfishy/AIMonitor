@@ -25,7 +25,7 @@ internal sealed partial class CompanionArt
 
     // All effects use local coordinates, with the feet at (0, 0) and props to the right.
     internal void DrawWork(DrawingContext dc, WorkFrame frame, double center, double ground, double size,
-        bool left, bool miniature = false)
+        bool left, bool miniature = false, bool blink = false)
     {
         long ms = frame.Elapsed;
         double t = ms / 1000d;
@@ -36,7 +36,7 @@ internal sealed partial class CompanionArt
         {
             case WorkKind.Original:
                 Pose pose = (ms + 650) % 3530 < 135 ? Pose.Blink : ms % 400 < 200 ? Pose.Work : Pose.Tap;
-                Draw(dc, pose, 0, -breath, 128);
+                Draw(dc, pose, 0, -breath, 128, blink: blink);
                 break;
             case WorkKind.Desktop:
                 // A short reading pause between bursts of typing.
@@ -113,8 +113,11 @@ internal sealed partial class CompanionArt
         dc.Pop();
         dc.Pop();
 
-        void Tile(BitmapSource image, double x, double y) =>
+        void Tile(BitmapSource image, double x, double y)
+        {
             dc.DrawImage(image, new Rect(x - 64, y - 128, 128, 128));
+            if (blink) DrawClosedEyes(dc, image, x - 64, y - 128, 128d / image.PixelWidth);
+        }
 
         void Glint(double x, double y, double radius)
         {

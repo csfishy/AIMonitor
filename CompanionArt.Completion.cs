@@ -11,7 +11,7 @@ internal sealed partial class CompanionArt
     internal const int CelebrationDuration = 1450;
 
     internal void DrawCelebration(DrawingContext dc, CompletionKind kind, Pose pose, double center,
-        double ground, double size, bool facesLeft, double progress)
+        double ground, double size, bool facesLeft, double progress, bool blink = false)
     {
         double fade = Math.Sin(Math.PI * progress);
         double lift = kind == CompletionKind.VictoryHop
@@ -19,7 +19,7 @@ internal sealed partial class CompanionArt
             : 7 * fade;
         dc.PushClip(new RectangleGeometry(new Rect(0, 116, CompanionFamily.Width, CompanionFamily.Height - 116)));
         // Reduce the jump scale slightly so the doll stays fully below the result card.
-        Draw(dc, pose, center, ground - lift, size - lift * .8, facesLeft);
+        Draw(dc, pose, center, ground - lift, size - lift * .8, facesLeft, blink: blink);
         dc.PushTransform(new TranslateTransform(center, ground));
         dc.PushTransform(new ScaleTransform(size / 128, size / 128));
         switch (kind)

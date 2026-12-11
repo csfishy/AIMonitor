@@ -18,6 +18,8 @@ internal sealed class CompanionOverlay : Wpf.Window
     internal Action<Point>? Dragged { get; set; }
     internal Action? Dropped { get; set; }
     internal Action? Clicked { get; set; }
+    internal Func<Drawing, Wpf.Point, Wpf.Rect?>? SpriteAt { get; init; }
+    internal Action<Wpf.Rect?>? SpriteHovered { get; init; }
     internal bool Held => _pressed.HasValue;
 
     internal CompanionOverlay(int width, int height, Action<DrawingContext> draw, bool passThrough = false)
@@ -75,6 +77,7 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     protected override void OnMouseLeftButtonDown(Input.MouseButtonEventArgs e)
     {
+        SpriteHovered?.Invoke(null);
         _pressed = CursorPosition();
         CaptureMouse();
         _dragging = false;
@@ -83,7 +86,11 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     protected override void OnMouseMove(Input.MouseEventArgs e)
     {
-        if (_pressed is not Point previous || !IsMouseCaptured) return;
+        if (_pressed is not Point previous || !IsMouseCaptured)
+        {
+            UpdateHover(e);
+            return;
+        }
         Point current = CursorPosition();
         Point delta = new(current.X - previous.X, current.Y - previous.Y);
         if (!_dragging && Math.Abs(delta.X) + Math.Abs(delta.Y) < 5) return;
@@ -100,8 +107,28 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     protected override void OnMouseLeave(Input.MouseEventArgs e)
     {
+        SpriteHovered?.Invoke(null);
         if (!IsMouseCaptured) _pressed = null;
         base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseEnter(Input.MouseEventArgs e)
+    {
+        base.OnMouseEnter(e);
+        if (!Held) UpdateHover(e);
+    }
+
+    private void UpdateHover(Input.MouseEventArgs e)
+    {
+        if (SpriteAt == null || SpriteHovered == null || _scene.ActualWidth <= 0 || _scene.ActualHeight <= 0) return;
+        var drawing = VisualTreeHelper.GetDrawing(_scene);
+        var hit = drawing == null ? null : SpriteAt(drawing, e.GetPosition(_scene));
+        if (hit is Wpf.Rect bounds)
+        {
+            bounds.Scale(_scene.LogicalWidth / _scene.ActualWidth, _scene.LogicalHeight / _scene.ActualHeight);
+            hit = bounds;
+        }
+        SpriteHovered(hit);
     }
 
     protected override void OnMouseLeftButtonUp(Input.MouseButtonEventArgs e)
@@ -118,6 +145,8 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     private sealed class Scene(int width, int height, Action<DrawingContext> draw) : Wpf.FrameworkElement
     {
+        internal int LogicalWidth => width;
+        internal int LogicalHeight => height;
         protected override void OnRender(DrawingContext drawingContext)
         {
             drawingContext.PushTransform(new ScaleTransform(ActualWidth / width, ActualHeight / height));

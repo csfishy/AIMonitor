@@ -135,8 +135,6 @@ internal sealed class DesktopCompanions : IDisposable
         }
         int interval = 125;
         bool newBodyWindow = false;
-        Point pointer = Cursor.Position;
-        CompanionFamily? looking = _suspended ? null : CompanionUnderPointer(now, pointer);
         List<string>? finished = null;
         foreach (var (key, family) in _families)
         {
@@ -155,7 +153,6 @@ internal sealed class DesktopCompanions : IDisposable
             if (now >= _nextReminder && family.TryRemind(now, meeting))
                 _nextReminder = now + 2200;
             bool visible = family.BodyVisible;
-            family.TrackPointer(now, meeting == null && family == looking ? pointer : null);
             interval = Math.Min(interval, family.Tick(now, meeting));
             newBodyWindow |= !visible && family.BodyVisible;
         }
@@ -170,24 +167,6 @@ internal sealed class DesktopCompanions : IDisposable
         }
         if (!_suspended) ArrangeReports(now, newBodyWindow);
         if (_timer.Interval != interval) _timer.Interval = interval;
-    }
-
-    private CompanionFamily? CompanionUnderPointer(long now, Point pointer)
-    {
-        if (_families.Values.Any(family => family.Held || family.ReportBounds.Contains(pointer))
-            || CompanionPlacement.PopupBounds?.Contains(pointer) == true)
-            return null;
-        CompanionFamily? closest = null;
-        double best = 1;
-        foreach (var (key, family) in _families)
-        {
-            if (!family.CanGaze(now) || _meetings.For(key, now).HasValue) continue;
-            double distance = CompanionGaze.Distance(family.CurrentBounds, pointer);
-            if (distance >= best) continue;
-            closest = family;
-            best = distance;
-        }
-        return closest;
     }
 
     private void ArrangeReports(long now, bool raise = false)

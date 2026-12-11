@@ -137,6 +137,7 @@ internal static class SelfTests
 
     private static void TestCompanionSprites()
     {
+        CompanionBlinkTests.CheckHoverTiming();
         Check(CompanionArt.ResultExcerpt("**Fixed** the problem in [UI](C:/repo/File.cs). Validation passed.", new UiText(UiLanguage.English))
             == "Fixed the problem in UI.", "Companion reports should display readable result text.");
         foreach (bool claude in new[] { false, true })
@@ -153,8 +154,7 @@ internal static class SelfTests
             foreach (CompletionKind kind in Enum.GetValues<CompletionKind>())
                 foreach (double t in new[] { .22, .5, .79 })
                     CheckDrawing(kind.ToString(), dc => art.DrawCelebration(dc, kind, Pose.Success, 122, 248, 128, claude, t));
-            CheckDrawing("Curious gaze", dc => art.DrawCurious(dc, Pose.Success, 122, 248, 128, claude,
-                new System.Windows.Vector(1, -.75), 1));
+            CompanionBlinkTests.Run(art, claude);
             for (int reminder = -1; reminder < 3; reminder++)
             {
                 int action = reminder;
@@ -256,13 +256,6 @@ internal static class SelfTests
         Check(CompanionLayout.AreTogether(first, second)
             && !CompanionLayout.AreTogether(first, new Rectangle(first.X + 180, first.Y, 244, 252)),
             "A nearby pair would be split up or a distant companion would be pinned.");
-        Point upRight = new(first.Left + 171, first.Top + 125);
-        Point downLeft = new(first.Left + 76, first.Top + 210);
-        var rightGaze = CompanionGaze.Direction(first, upRight);
-        var leftGaze = CompanionGaze.Direction(first, downLeft);
-        Check(CompanionGaze.Distance(first, upRight) < 1 && CompanionGaze.Distance(first, new Point(0, 0)) > 1
-            && rightGaze.X > 0 && rightGaze.Y < 0 && leftGaze.X < 0 && leftGaze.Y > 0,
-            "Gaze did not track the pointer in the expected directions.");
     }
 
     private static void TestAppDataMigration()

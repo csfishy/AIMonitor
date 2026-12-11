@@ -41,6 +41,7 @@ internal sealed partial class CompanionArt
         _workFrames = LoadFrames(name + "Work", [0, 418, 836, 1254], [0, 418, 836, 1254]);
         _hobbyFrames = LoadFrames(name + "Hobbies", [0, 418, 836, 1254], [0, 418, 836, 1254]);
         _claude = claude;
+        RegisterBlinks();
 
         Color tint = claude ? Color.FromRgb(255, 164, 100) : Color.FromRgb(92, 226, 198);
         _accent = Solid(tint);
@@ -86,7 +87,7 @@ internal sealed partial class CompanionArt
     }
 
     internal void Draw(DrawingContext dc, Pose pose, double center, double ground, double size, bool left = false,
-        bool blink = false, Vector? gaze = null, double gazeStrength = 0)
+        bool blink = false)
     {
         if (left) dc.PushTransform(new ScaleTransform(-1, 1, center, 0));
         BitmapSource sprite = _frames[(int)pose];
@@ -103,8 +104,7 @@ internal sealed partial class CompanionArt
             dc.DrawImage(_check, area);
             dc.Pop();
         }
-        if (pose == Pose.Success && blink) DrawClosedEyes(dc, x, y, scale);
-        if (gaze is Vector direction) DrawGazeEyes(dc, pose, x, y, scale, direction, gazeStrength);
+        if (blink) DrawClosedEyes(dc, sprite, x, y, scale);
         if (left) dc.Pop();
     }
 

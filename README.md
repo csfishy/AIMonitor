@@ -6,7 +6,7 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**Latest release v0.2.6** keeps nearby companions together and lets them follow your pointer with their eyes and head. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.6)
+**Latest release v0.2.7** adds a blink when you hover over a desktop companion or mini helper. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.7)
 
 See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
 
@@ -64,9 +64,11 @@ Each new companion and helper is assigned one random work animation and keeps it
 
 When a task or chat reply finishes successfully, the main companion plays a random celebration, then idles with its checkmark card. The checkmark stays upright when the companion faces left. The result bubble stays in place during the idle motion and during two silent reminders, around 45 seconds and two minutes after completion.
 
-Drop a companion close to another to bring them shoulder to shoulder when there is room. Their bodies can overlap slightly while their clickable result cards find separate spots above or nearby. Nearby pairs stay together during automatic window avoidance. New companions also have a 25% chance of looking for a free spot beside a working companion. Active side-by-side companions sometimes carry a box, run a machine or clean together, then return to their own work. Move the pointer nearby and the closest available companion follows it with its eyes and head before returning to work or idle.
+Move the pointer onto Moku, Poka or a mini helper to see it blink once. Its eyes reopen after about 160 milliseconds as its current animation continues. When two companions overlap, the one directly under the pointer responds.
 
-![Two companions stand shoulder to shoulder under separate result cards and look toward the pointer.](docs/screenshots/companion-gaze-v0.2.6.png)
+![Moku and Poka in the same poses with their eyes open and during a hover blink.](docs/screenshots/companion-hover-blink.png)
+
+Drop a companion close to another to bring them shoulder to shoulder when there is room. Their bodies can overlap slightly while their clickable result cards find separate spots above or nearby. Nearby pairs stay together during automatic window avoidance. New companions also have a 25% chance of looking for a free spot beside a working companion. Active side-by-side companions sometimes carry a box, run a machine or clean together, then return to their own work.
 
 A new Codex or Claude Code turn with the same conversation ID reuses the companion if it is still on screen. The companion keeps its work animation, clears the old result and shows the new result when the turn finishes.
 

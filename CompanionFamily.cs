@@ -24,10 +24,9 @@ internal sealed class CompanionFamily : IDisposable
     private int _reminders;
     private long _reminderStarted;
     private long _idleDrawDue;
-    private long _gazeAt;
-    private System.Windows.Vector _gaze;
-    private double _gazeStrength;
-    private bool _gazeAnimating;
+    private readonly HoverBlink _mainBlink = new();
+    private HoverBlink? _hovered;
+    private bool _drewClosedEyes;
     private int _firstReminder;
     private DrawingGroup? _report;
     private (AgentActivity, UiLanguage, int, double?) _reportKey;
@@ -142,6 +141,8 @@ internal sealed class CompanionFamily : IDisposable
             _arrival = 0;
             _window = new CompanionOverlay(Width, Height, Draw)
             {
+                SpriteHovered = OnSpriteHovered,
+                SpriteAt = _art.SpriteAt,
                 Clicked = Click,
                 Dragged = delta => Dragged?.Invoke(delta),
                 Dropped = () => Dropped?.Invoke()
@@ -206,31 +207,26 @@ internal sealed class CompanionFamily : IDisposable
         else _wave = now;
     }
 
-    internal bool CanGaze(long now) => BodyVisible && CanMeet(now) && (_finished == 0 || Successful);
-
-    internal void TrackPointer(long now, Point? pointer)
+    private void OnSpriteHovered(System.Windows.Rect? sprite)
     {
-        if (pointer == null && _gazeStrength == 0)
+        HoverBlink? target = null;
+        if (sprite is { } bounds && !Held && _goodbye == 0)
         {
-            _gazeAnimating = false;
-            return;
+            var center = new System.Windows.Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+            target = _mainBlink;
+            foreach (var helper in _helpers.Values)
+            {
+                if (!helper.DrawnBounds.Contains(center) || bounds.Height > helper.DrawnBounds.Height * 1.2) continue;
+                target = helper.Blink;
+                break;
+            }
         }
-        bool eligible = CanGaze(now) && !_meeting.HasValue;
-        var target = eligible && pointer is Point p ? CompanionGaze.Direction(CurrentBounds, p) : default;
-        double strength = eligible && pointer.HasValue ? 1 : 0;
-        double follow = CompanionGaze.Follow(_gazeAt == 0 ? 16 : now - _gazeAt);
-        _gazeAt = now;
-        _gazeAnimating = (target - _gaze).LengthSquared > .0004 || Math.Abs(strength - _gazeStrength) > .02;
-        if (!_gazeAnimating) return;
-        _gaze += (target - _gaze) * follow;
-        _gazeStrength += (strength - _gazeStrength) * follow;
-        if (_gazeStrength < .025 && strength == 0)
-        {
-            _gazeStrength = 0;
-            _gaze = default;
-            _gazeAt = 0;
-        }
-        _idleDrawDue = now;
+        if (target == _hovered) return;
+        long now = Environment.TickCount64;
+        _hovered?.SetHovered(false, now);
+        _hovered = target;
+        target?.SetHovered(true, now);
+        _window?.Redraw();
     }
 
     private void Dismiss(long now)
@@ -324,11 +320,12 @@ internal sealed class CompanionFamily : IDisposable
         bool settled = !celebrating && _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
             && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
         bool idleFrame = settled && Successful && now >= _idleDrawDue;
-        if (idleFrame) _idleDrawDue = now + (Reminding(now) || _gazeAnimating ? 16 : 108);
-        if (!_atRest || !settled || idleFrame) _window.Redraw();
+        if (idleFrame) _idleDrawDue = now + (Reminding(now) ? 16 : 108);
+        if (!_atRest || !settled || idleFrame || _drewClosedEyes != (_hovered?.IsClosed(now) == true))
+            _window.Redraw();
         _atRest = settled;
-        if (settled) return Reminding(now) || _gazeAnimating ? 16 : 125;
-        return celebrating || Moving || _gazeAnimating || now - _arrival < Arrival ? 16 : 40;
+        if (settled) return Reminding(now) ? 16 : _drewClosedEyes ? 40 : 125;
+        return celebrating || Moving || now - _arrival < Arrival ? 16 : 40;
     }
 
     private void EndFlight()
@@ -339,6 +336,7 @@ internal sealed class CompanionFamily : IDisposable
 
     internal void Defer()
     {
+        OnSpriteHovered(null);
         EndFlight();
         _walking = 0;
         _window?.Close();
@@ -353,6 +351,9 @@ internal sealed class CompanionFamily : IDisposable
     private void Draw(DrawingContext dc)
     {
         long now = _frame;
+        long blinkTime = Environment.TickCount64;
+        bool blink = _mainBlink.IsClosed(blinkTime);
+        _drewClosedEyes = _hovered?.IsClosed(blinkTime) == true;
         double time = (now + _offset) / 1000d;
         double entry = Math.Clamp((now - _arrival) / (double)Arrival, 0, 1);
         double exit = _goodbye == 0 ? 0 : Math.Clamp((now - _goodbye - 320) / 270d, 0, 1);
@@ -401,25 +402,22 @@ internal sealed class CompanionFamily : IDisposable
             if (pose is (Pose.Success or Pose.Wave) && _celebration is CompletionKind celebration
                 && _goodbye == 0 && celebrationElapsed is >= 0 and < CompanionArt.CelebrationDuration)
                 _art.DrawCelebration(dc, celebration, pose.Value, Center, Ground, size, _facesLeft,
-                    celebrationElapsed / (double)CompanionArt.CelebrationDuration);
-            else if (_gazeStrength > .025 && _meeting == null && CanGaze(now))
-                _art.DrawCurious(dc, Successful ? Pose.Success : Pose.Wave, Center, Ground, size, _facesLeft,
-                    _gaze, _gazeStrength);
+                    celebrationElapsed / (double)CompanionArt.CelebrationDuration, blink);
             else if (pose == Pose.Success && Successful)
                 _art.DrawIdle(dc, Center, Ground, size, _facesLeft, time,
                     Reminding(now) ? (_firstReminder + _reminders - 1) % 3 : -1,
-                    (now - _reminderStarted) / 1550d);
+                    (now - _reminderStarted) / 1550d, blink);
             else if (pose is Pose special)
-                _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft);
+                _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft, blink);
             else if (_meeting is MeetingPose meeting)
-                _art.DrawMeeting(dc, meeting, Center, Ground, size, belowCard: _finished != 0);
+                _art.DrawMeeting(dc, meeting, Center, Ground, size, belowCard: _finished != 0, blink: blink);
             else
             {
-                _art.DrawWork(dc, _work.At(now), Center, Ground, size, _facesLeft);
+                _art.DrawWork(dc, _work.At(now), Center, Ground, size, _facesLeft, blink: blink);
                 if (now - _started > 45000 && (now - _started) % 45000 < 1350)
                     _art.Doze(dc, time);
             }
-            DrawHelpers(dc, now, time, reveal);
+            DrawHelpers(dc, now, time, reveal, blinkTime);
         }
         if (reveal < 1)
         {
@@ -479,7 +477,7 @@ internal sealed class CompanionFamily : IDisposable
         dc.DrawDrawing(_report);
     }
 
-    private void DrawHelpers(DrawingContext dc, long now, double time, double reveal)
+    private void DrawHelpers(DrawingContext dc, long now, double time, double reveal, long blinkTime)
     {
         int rows = (_helpers.Count + 1) / 2;
         if (rows == 0) return;
@@ -496,10 +494,13 @@ internal sealed class CompanionFamily : IDisposable
             double scale = Math.Min(reveal, intro) * (1 - leave);
             x += (Center - x) * leave;
             double bottom = ground - Math.Abs(Math.Sin(beat)) * 3;
+            double height = size * scale;
+            helper.DrawnBounds = new(x - height / 2, bottom - height, height, height);
+            bool blink = helper.Blink.IsClosed(blinkTime);
             if (helper.PoseAt(now, _walking != 0 || Held) is Pose pose)
-                _art.Draw(dc, pose, x, bottom, size * scale, _facesLeft);
+                _art.Draw(dc, pose, x, bottom, height, _facesLeft, blink);
             else
-                _art.DrawWork(dc, helper.Work.At(now), x, bottom, size * scale, _facesLeft, miniature: true);
+                _art.DrawWork(dc, helper.Work.At(now), x, bottom, height, _facesLeft, miniature: true, blink: blink);
             if (intro < 1 || leave > 0) _art.Sparks(dc, x, ground - size / 2, size / 2, time);
             index++;
         }
@@ -507,6 +508,8 @@ internal sealed class CompanionFamily : IDisposable
 
     private sealed class Helper(long started)
     {
+        internal HoverBlink Blink { get; } = new();
+        internal System.Windows.Rect DrawnBounds { get; set; } = System.Windows.Rect.Empty;
         private long _returnAt, _paperUntil;
         private AgentPhase _phase;
         internal CompanionWork Work { get; } = new(started);
