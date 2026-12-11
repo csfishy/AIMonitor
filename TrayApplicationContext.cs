@@ -275,9 +275,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
         catch (ClaudeUsageException exception)
         {
+            if (token.IsCancellationRequested) return;
+            DateTimeOffset now = DateTimeOffset.Now;
             if (exception.CanKeepPrevious)
             {
-                DateTimeOffset now = DateTimeOffset.Now;
                 _claudeSnapshot = _claudeSnapshot with
                 {
                     FiveHour = RemoveExpiredWindow(_claudeSnapshot.FiveHour, now),
@@ -288,6 +289,26 @@ internal sealed class TrayApplicationContext : ApplicationContext
             else
             {
                 _claudeSnapshot = UsageSnapshot.Error(exception.Message);
+            }
+
+            // The desktop app shows one quota window without needing the CLI sign-in.
+            DesktopUsageReading? desktop = await Task.Run(ClaudeDesktopUsageReader.TryRead);
+            if (desktop != null && !token.IsCancellationRequested)
+            {
+                now = DateTimeOffset.Now;
+                _claudeSnapshot = _claudeSnapshot with
+                {
+                    FiveHour = desktop.Weekly ? Kept(_claudeSnapshot.FiveHour) : desktop.Reading,
+                    Weekly = desktop.Weekly ? desktop.Reading : Kept(_claudeSnapshot.Weekly),
+                    RefreshedAt = now,
+                    ErrorMessage = ClaudeDesktopUsageReader.FallbackMessage,
+                };
+                if (desktop.Weekly) _claudeHistoryStore.Record(desktop.Reading, now);
+
+                LimitReading Kept(LimitReading reading) =>
+                    reading.State == LimitState.Available
+                        ? RemoveExpiredWindow(reading, now)
+                        : new LimitReading(LimitState.Unavailable, null, null);
             }
         }
         finally
@@ -302,9 +323,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     }
 
     private static LimitReading RemoveExpiredWindow(LimitReading reading, DateTimeOffset now) =>
-        reading.ResetsAt is DateTimeOffset reset && reset <= now
-            ? new LimitReading(LimitState.Unavailable, null, null)
-            : reading;
+        reading.ResetsAt is DateTimeOffset reset && reset > now
+            ? reading
+            : new LimitReading(LimitState.Unavailable, null, null);
 
     private string T(string english, string chinese) => new UiText(_popup.Language).Pick(english, chinese);
 

@@ -101,6 +101,11 @@ internal static class SelfTests
 
             if (liveTest)
             {
+                DesktopUsageReading? desktopUsage = ClaudeDesktopUsageReader.TryRead();
+                Console.WriteLine(desktopUsage == null
+                    ? "Claude desktop usage: not shown (open the Code tab to read it)."
+                    : $"Claude desktop usage: {(desktopUsage.Weekly ? "weekly" : "5-hour")} "
+                        + $"{desktopUsage.Reading.RemainingPercent}% left, resets {desktopUsage.Reading.ResetsAt?.ToLocalTime():MM/dd HH:mm}.");
                 DesktopTaskScan claudeLocal = new ClaudeTaskReader().Scan(CancellationToken.None);
                 Console.WriteLine($"Claude Code records: {claudeLocal.Tasks.Count} completed, "
                     + $"{claudeLocal.Tasks.Count(task => task.Total.HasValue)} measured.");
@@ -282,6 +287,35 @@ internal static class SelfTests
             && missing.GetPixel(5, 8) == upper, "An unavailable Claude quota changed the Codex bar.");
     }
 
+    private static void TestClaudeDesktopUsage()
+    {
+        // Thursday 2026-12-10 23:00 local.
+        DateTimeOffset now = new(new DateTime(2026, 12, 10, 23, 0, 0),
+            TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 10, 23, 0, 0)));
+        DesktopUsageReading? weekly = ClaudeDesktopUsageReader.Parse(
+            "Usage: Weekly · all models: 31%, Resets Sun 11:00 AM", now);
+        Check(weekly is { Weekly: true, Reading: { State: LimitState.Available, RemainingPercent: 69 } }
+            && weekly.Reading.ResetsAt?.ToLocalTime().DateTime == new DateTime(2026, 12, 13, 11, 0, 0),
+            "The desktop weekly usage label was not read as used percentage with its next reset.");
+
+        DesktopUsageReading? session = ClaudeDesktopUsageReader.Parse("Usage: 5-hour: 12.5%, Resets 2:30 PM", now);
+        Check(session is { Weekly: false, Reading.RemainingPercent: 87 }
+            && session.Reading.ResetsAt?.ToLocalTime().DateTime == new DateTime(2026, 12, 11, 14, 30, 0),
+            "The desktop five-hour usage label or a time-only reset was misread.");
+
+        DesktopUsageReading? sameDay = ClaudeDesktopUsageReader.Parse("Usage: Weekly: 5%, Resets Thu 11:30 PM", now);
+        Check(sameDay?.Reading.ResetsAt?.ToLocalTime().DateTime == new DateTime(2026, 12, 10, 23, 30, 0)
+            && ClaudeDesktopUsageReader.Parse("Usage: Weekly: 150%", now) is { Reading: { RemainingPercent: 0, ResetsAt: null } },
+            "A same-day weekday reset or a missing reset was misread.");
+
+        Check(ClaudeDesktopUsageReader.Parse("Usage", now) == null
+            && ClaudeDesktopUsageReader.Parse("Usage: Opus: 20%", now) == null
+            && ClaudeDesktopUsageReader.Parse("Usage: Weekly · Sonnet: 20%", now) == null
+            && ClaudeDesktopUsageReader.Parse("Usage: 24-hour: 20%", now) == null
+            && ClaudeDesktopUsageReader.Parse("Model: Opus 5.5 Medium", now) == null,
+            "An unrelated button was read as desktop usage.");
+    }
+
     private static async Task TestClaudeQuotaAsync()
     {
         string directory = Path.Combine(Path.GetTempPath(), $"CodexMonitor-Claude-{Guid.NewGuid():N}");
@@ -314,9 +348,11 @@ internal static class SelfTests
             }
             catch (ClaudeUsageException error)
             {
-                Check(error.Message == ClaudeUsageReader.ExpiredMessage, "Expired access did not offer renewal.");
+                Check(error.Message == ClaudeUsageReader.ExpiredMessage && error.CanKeepPrevious,
+                    "Expired access did not offer renewal or discarded the last reading.");
             }
             Check(expiredHandler.RequestCount == 0, "The expired credential was sent to Anthropic.");
+            TestClaudeDesktopUsage();
         }
         finally
         {

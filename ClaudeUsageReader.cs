@@ -104,7 +104,8 @@ internal sealed class ClaudeUsageReader : IDisposable
             if (expiry.ValueKind == JsonValueKind.Number && expiry.TryGetInt64(out long milliseconds)
                 && milliseconds <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
             {
-                throw new ClaudeUsageException(ExpiredMessage);
+                // Keep the last reading until its window resets; only the sign-in needs renewing.
+                throw new ClaudeUsageException(ExpiredMessage, canKeepPrevious: true);
             }
 
             string accessToken = token.GetString()!;

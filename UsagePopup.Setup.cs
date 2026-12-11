@@ -67,7 +67,7 @@ internal sealed partial class UsagePopup
     {
         if (provider == UsageProvider.Codex) return Words.Chinese ? CodexSetupChinese : CodexSetup;
         SetupInstructions guide = Words.Chinese ? ClaudeSetupChinese : ClaudeSetup;
-        if (_claudeSnapshot.ErrorMessage != ClaudeUsageReader.ExpiredMessage)
+        if (_claudeSnapshot.ErrorMessage is not (ClaudeUsageReader.ExpiredMessage or ClaudeDesktopUsageReader.FallbackMessage))
             return guide with { Command = _claudeCommand + " auth login" };
 
         return guide with

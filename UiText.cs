@@ -30,6 +30,7 @@ internal readonly record struct UiText(UiLanguage Language)
         {
             "Sign in again in Claude Code, then refresh." => "請在 Claude Code 重新登入，再更新額度。",
             ClaudeUsageReader.ExpiredMessage => "授權已到期，請開啟 Claude Code 更新授權，再按「重試」。",
+            ClaudeDesktopUsageReader.FallbackMessage => "取自 Claude 桌面版。開啟 Claude Code 可更新完整額度。",
             "Sign in to Claude Code to show Claude quota." => "請先登入 Claude Code，即可查看 Claude 額度。",
             "Claude Code sign-in could not be read. Try refreshing." => "無法讀取 Claude Code 的登入資訊，請重試。",
             "Claude did not report subscription quota." => "Claude 未提供訂閱額度資訊。",
