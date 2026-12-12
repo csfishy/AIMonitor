@@ -14,11 +14,11 @@ The release is a portable, self-contained Windows x64 executable. It includes th
 
 ## Desktop companion demo
 
-Watch a companion fly out of the Windows notification area, get to work, show the task result and token usage, and return to the tray when dismissed.
+**Beyond the Desk** is a 36-second, single-shot animated short featuring Poka and Moku, the AI Monitor desktop companions.
 
-https://github.com/user-attachments/assets/acf04fd8-f027-490c-a344-9b9fc920b4a3
+https://github.com/user-attachments/assets/83b815fb-abd3-4cd5-bf89-0e42dfa42993
 
-[Download the 25-second demo video (MP4)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/ai-monitor-desktop-companions-demo.mp4) · Traditional Chinese captions
+[Download Beyond the Desk (1080p MP4)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.7/AI-Monitor-Beyond-the-Desk.mp4)
 
 ## Get started
 
