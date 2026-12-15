@@ -108,16 +108,20 @@ int selfTest() {
           !nav::exactDocument(L"https://example.com/" + wide(guid), guid), "Exact document verification");
     nav::Target missing;
     check(!nav::sameWindow(missing) && nav::focusOriginal(missing) == nav::Result::Failed, "Stale window");
-    pets::Pet stub;
-    stub.finished = ms();
-    for (auto r : {nav::Result::Requested, nav::Result::Focused, nav::Result::Failed}) {
+    for (auto r : {nav::Result::Requested, nav::Result::Focused, nav::Result::Confirmed}) {
+        pets::Pet stub;
+        pets::receive(stub, r, false);
+        check(!stub.exitAt, "Working pet stays visible");
+        stub.finished = ms();
+        pets::receive(stub, r, false);
+        check(!stub.exitAt, "Completion during navigation keeps new result");
         pets::receive(stub, r, true);
-        check(!stub.exitAt && !stub.notice.empty(), "Keep unverified result");
+        check(stub.exitAt != 0, "Completed pet returns to tray");
     }
-    pets::receive(stub, nav::Result::Confirmed, false);
-    check(!stub.exitAt, "Completion during navigation keeps new result");
-    pets::receive(stub, nav::Result::Confirmed, true);
-    check(stub.exitAt != 0, "Confirmed result dismissed");
+    pets::Pet failed;
+    failed.finished = ms();
+    pets::receive(failed, nav::Result::Failed, true);
+    check(!failed.exitAt && !failed.notice.empty(), "Keep failed result for retry");
     pets::Pet disabled;
     disabled.finished = ms();
     disabled.e.target.kind = nav::Kind::Codex;

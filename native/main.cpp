@@ -357,10 +357,9 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 auto p = pets::findId("sample-A");
                 test(p && !p->navigating && !p->exitAt && !p->notice.empty(), "Failed open keeps card");
                 if (p) {
-                    auto hit = MAKELPARAM(p->px(219), p->px(21));
-                    SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
-                    SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
-                    test(p->exitAt && p->request == 2, "Close after failed navigation");
+                    pets::receive(*p, nav::Result::Requested, true);
+                    test(p->exitAt && !IsWindowVisible(p->card) && IsWindowVisible(p->body),
+                         "Accepted retry hides result and starts return flight");
                 }
             }
             if (step++ == 18) {

@@ -57,7 +57,7 @@ Result open(const Target &t, bool finished) {
         switch (t.kind) {
         case Kind::ClaudeCode: case Kind::ClaudeChat: r = openClaude(t, finished); break;
         case Kind::ChatGPT: r = openChatGPT(t); break;
-        case Kind::Codex: r = openCodex(t); break;
+        case Kind::Codex: r = openCodex(t, finished); break;
         default: break;
         }
     } catch (...) {}

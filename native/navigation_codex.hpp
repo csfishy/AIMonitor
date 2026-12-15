@@ -71,7 +71,7 @@ BOOL CALLBACK matchCodexWindow(HWND w, LPARAM data) {
     windows.active = GetForegroundWindow() == w && !IsIconic(w);
     return !windows.active;
 }
-Result openCodex(const Target &t) {
+Result openCodex(const Target &t, bool finished) {
     if (testing || demo || !uuid(t.session) || t.kind != Kind::Codex) return Result::Failed;
     const W uri = L"codex://threads/" + wide(t.session);
     W app = packaged(L"app/ChatGPT.exe");
@@ -100,6 +100,9 @@ Result openCodex(const Target &t) {
             triedFocus = true;
             foreground = focusOriginal(windows.candidate) == Result::Focused;
         }
+        // Finished pets return as soon as the launch is accepted and the host is visible.
+        if (finished && foreground)
+            return Result::Requested;
         if (foreground && (k == 1 || k == 5 || k == 9) && codexDocument(app, t.session))
             return Result::Confirmed;
     }

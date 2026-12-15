@@ -387,7 +387,7 @@ void feedback(Pet &p, W text) {
 void receive(Pet &p, nav::Result result, bool wasFinished) {
     p.navigating = false;
     p.busyUntil = 0;
-    if (result == nav::Result::Confirmed && p.finished && wasFinished) {
+    if (result != nav::Result::Failed && p.finished && wasFinished) {
         p.leave();
         return;
     }
