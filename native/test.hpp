@@ -88,6 +88,16 @@ int selfTest() {
           "Claude metadata");
     check(nav::testClaude(), "Claude routing");
     S guid = "12345678-1234-1234-1234-123456789abc";
+    const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
+    check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() == unified,
+          "Normalize package path before process comparison");
+    const W legacy = LR"(C:\Program Files\OpenAI.Codex\app\Codex.exe)";
+    check(nav::codexCommand(unified, guid) == L"\"" + unified + L"\" --single-argument codex://threads/" + wide(guid),
+          "Unified ChatGPT protocol arguments");
+    check(nav::codexCommand(legacy, guid) == L"\"" + legacy + L"\" codex://threads/" + wide(guid),
+          "Legacy Codex protocol arguments");
+    check(nav::codexCommand(unified, guid + " --new").empty() && nav::codexCommand(L"other.exe", guid).empty(),
+          "Reject malformed navigation targets");
     check(nav::allowedUri(L"codex://threads/" + wide(guid)) &&
           nav::allowedUri(L"claude://code/continue?session=local_" + wide(guid)) &&
           !nav::allowedUri(L"codex://threads/" + wide(guid) + L"?new=1") &&

@@ -35,22 +35,74 @@ bool codexDocument(const W &app, const S &session) {
     VariantClear(&v);
     return match;
 }
+// The unified Codex package ships both ChatGPT.exe and a small Codex.exe stub.
+// Follow the Windows protocol argument convention for the unified desktop host.
+W codexCommand(const W &app, const S &session) {
+    if (app.empty() || !uuid(session)) return {};
+    const W name = lower(PathFindFileNameW(app.c_str()));
+    if (name != L"chatgpt.exe" && name != L"codex.exe") return {};
+    const W prefix = name == L"chatgpt.exe" ? L" --single-argument " : L" ";
+    return L"\"" + app + L"\"" + prefix + L"codex://threads/" + wide(session);
+}
+struct CodexWindows {
+    W path;
+    Target candidate{};
+    int count = 0;
+    bool active = false;
+};
+BOOL CALLBACK matchCodexWindow(HWND w, LPARAM data) {
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER) || (GetWindowLongPtrW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+        return TRUE;
+    wchar_t cls[64]{};
+    GetClassNameW(w, cls, 64);
+    if (wcscmp(cls, L"Chrome_WidgetWin_1")) return TRUE;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+    wchar_t path[2048]{};
+    DWORD n = 2048;
+    auto &windows = *reinterpret_cast<CodexWindows *>(data);
+    if (!process.h || !QueryFullProcessImageNameW(process.h, 0, path, &n) || lower(path) != windows.path)
+        return TRUE;
+    ++windows.count;
+    windows.candidate.window = w;
+    windows.candidate.pid = pid;
+    windows.candidate.created = processStart(pid);
+    windows.active = GetForegroundWindow() == w && !IsIconic(w);
+    return !windows.active;
+}
 Result openCodex(const Target &t) {
-    if (!uuid(t.session) || t.kind != Kind::Codex) return Result::Failed;
-    W uri = L"codex://threads/" + wide(t.session);
-    auto cli = packaged();
-    if (cli.empty()) return launchUri(uri);
-    W app = (fs::path(cli).parent_path().parent_path() / L"Codex.exe").wstring();
-    W cmd = L"\"" + app + L"\" \"" + uri + L"\"";
+    if (testing || demo || !uuid(t.session) || t.kind != Kind::Codex) return Result::Failed;
+    const W uri = L"codex://threads/" + wide(t.session);
+    W app = packaged(L"app/ChatGPT.exe");
+    if (app.empty()) app = packaged(L"app/Codex.exe");
+    if (app.empty()) return launchUri(uri);
+    W cmd = codexCommand(app, t.session);
+    if (cmd.empty()) return Result::Failed;
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
+    bool accepted = false;
     if (CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
-    } else if (launchUri(uri) == Result::Failed) return Result::Failed;
-    for (int k = 0; k < 4; ++k) {
-        Sleep(300);
-        if (codexDocument(app, t.session)) return Result::Confirmed;
+        Handle process(pi.hProcess), primary(pi.hThread);
+        DWORD code = 0;
+        accepted = WaitForSingleObject(process.h, 350) == WAIT_TIMEOUT ||
+                   (GetExitCodeProcess(process.h, &code) && code == 0);
     }
-    return Result::Requested;
+    if (!accepted && launchUri(uri) == Result::Failed) return Result::Failed;
+    bool triedFocus = false, foreground = false;
+    for (int k = 0; k < 10; ++k) {
+        Sleep(200);
+        CodexWindows windows{lower(app)};
+        EnumWindows(matchCodexWindow, reinterpret_cast<LPARAM>(&windows));
+        foreground = windows.active;
+        // Let the app select the destination first. Never guess between multiple windows.
+        if (!foreground && !triedFocus && windows.count == 1 && k >= 2) {
+            triedFocus = true;
+            foreground = focusOriginal(windows.candidate) == Result::Focused;
+        }
+        if (foreground && (k == 1 || k == 5 || k == 9) && codexDocument(app, t.session))
+            return Result::Confirmed;
+    }
+    return foreground ? Result::Requested : Result::Failed;
 }
-}
+} // namespace nav

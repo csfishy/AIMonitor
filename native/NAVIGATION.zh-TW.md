@@ -1,6 +1,8 @@
-# AI Monitor v0.3.2-preview.1 對話導航測試
+# AI Monitor v0.3.2-preview.2 對話導航測試
 
-這是本機測試版，未發布至 GitHub。請先從系統匣結束其他版本，再執行 `AIMonitor-0.3.2-preview.1-win-x64.exe`。測試版沿用原生版的設定與額度歷史，請保留原本的 v0.3.1 執行檔。若要切回，先結束測試版，再開啟 v0.3.1。
+這是本機測試版，未發布至 GitHub。請先從系統匣結束其他版本，再執行 `AIMonitor-0.3.2-preview.2-win-x64.exe`。測試版沿用原生版的設定與額度歷史，請保留原本的 v0.3.1 執行檔。若要切回，先結束測試版，再開啟 v0.3.1。
+
+本版修正整合版 ChatGPT 的 Codex 導航。系統同時有 ChatGPT.exe 與 Codex.exe 時，優先使用 Codex 套件內的 ChatGPT.exe，依其通訊協定傳入原始對話 ID。若前景視窗沒有提供可驗證的網址，仍會保留結果卡。
 
 ## 如何使用
 

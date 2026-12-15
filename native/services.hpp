@@ -61,7 +61,7 @@ W locate(W file) {
     DWORD n = SearchPathW(path.c_str(), file.c_str(), nullptr, 32768, buf, nullptr);
     return n && n < 32768 ? buf : L"";
 }
-W packaged() {
+W packaged(const wchar_t *relative = L"app/resources/codex.exe") {
     UINT32 n = 0, len = 0;
     constexpr auto fam = L"OpenAI.Codex_2p2nqsd0c76g0";
     if (GetPackagesByPackageFamily(fam, &n, nullptr, &len, nullptr) != ERROR_INSUFFICIENT_BUFFER)
@@ -76,7 +76,9 @@ W packaged() {
             continue;
         vector<wchar_t> p(size);
         if (!GetPackagePathByFullName(name, &size, p.data())) {
-            auto file = fs::path(p.data()) / L"app/resources/codex.exe";
+            auto file = fs::path(p.data()) / relative;
+            // Win32 process paths use backslashes even when the package lookup used '/'.
+            file.make_preferred();
             error_code ec;
             if (fs::exists(file, ec))
                 return file.wstring();
