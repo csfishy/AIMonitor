@@ -92,6 +92,7 @@ enum Pose {
     Worried,
     Wave
 };
+Sprite carried;
 struct Art {
     Sprite atlas[3];
     int who = 0;
@@ -254,7 +255,10 @@ struct Art {
     }
 } arts[2];
 void loadArt() {
-    if (!arts[0].atlas[0].w)
+    if (!arts[0].atlas[0].w) {
         for (int i = 0; i < 2; i++)
             arts[i].init(i);
+        carried.load(107, 18);
+        vector<DWORD>().swap(carried.pixels);
+    }
 }

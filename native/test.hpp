@@ -168,6 +168,24 @@ int selfTest() {
             arts[row % 2].job(j, 2100, 75 + j * 150, 148 + row * 150, 138, row > 1, row > 1);
     sheet.finish();
     saveFile(L"sprites.png", sheet.png());
+    check(carried.w == 1536 && carried.h == 1024 && carried.bitmap, "Both pickup sprite rows loaded");
+    check(pets::Lift::pose(0) == 1 && pets::Lift::pose(180) == 0 && pets::Lift::pose(470) == 2 &&
+          pets::Lift::pose(1500) == 1, "Alternate little kicks and rest");
+    pets::Lift lift;
+    POINT start{400, 500};
+    lift.pick(1000, start);
+    POINT grip = lift.follow(start, {510, 410}, 110, 0, 1.5f);
+    check(grip.x == 510 && grip.y == 410 + 143, "Grip tracks pointer at 150% DPI");
+    lift.swing(1032, 480, 1.f);
+    check(lift.angle > 0 && lift.angle <= 21, "Feet trail rightward pull");
+    lift.swing(1064, 100, 1.f);
+    check(lift.angle < 0 && lift.angle >= -21, "Reverse drag caps swing");
+    for (LL t = 1096; t < 3064; t += 32)
+        lift.swing(t, 100, 1.f);
+    check(abs(lift.angle) < .02f, "Swing settles at rest");
+    lift.release(3100);
+    check(!lift.held && lift.squash(3260) > 0 && lift.squash(3390) < 0 &&
+          !lift.landing(3500) && !lift.squash(3500), "Landing compresses then recovers");
     activity({0, Begin, "a", {}, "session"});
     auto p = pets::findId("a");
     activity({0, Abort, "a", {}, "copied-session"});

@@ -200,7 +200,7 @@ struct Sprite {
             BitmapProperties(PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
         verify(rt->CreateBitmap(SizeU(w, h), pixels.data(), w * 4, props, &bitmap));
     }
-    void load(int id) {
+    void load(int id, unsigned alphaFloor = 0) {
         auto resource = res(id);
         ComPtr<IWICStream> stream;
         verify(wic->CreateStream(&stream));
@@ -219,6 +219,11 @@ struct Sprite {
         h = y;
         pixels.resize(w * h);
         verify(cv->CopyPixels(nullptr, w * 4, w * h * 4, (BYTE *)pixels.data()));
+        // A layered window receives mouse hits even on almost invisible pixels.
+        if (alphaFloor)
+            for (auto &pixel : pixels)
+                if ((pixel >> 24) < alphaFloor)
+                    pixel = 0;
         upload();
     }
     void paint(BoxF dst, BoxF src, float a = 1) {

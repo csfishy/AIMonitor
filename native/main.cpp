@@ -289,11 +289,27 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     }
                     p->walk = p->last = 0;
                     test(stable, "42 movement frames reuse one owned window without cards");
+                    const int job = p->job;
+                    SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
+                    test(p->lift.pressed && !p->lift.held, "Press alone keeps normal click");
+                    p->press.x -= 12;
+                    SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
+                    pets::frame(*p, ms());
+                    test(p->lift.held && p->body == initial && companionWindows() == count, "Lift reuses body");
+                    SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                    test(!p->lift.held && p->lift.landing(ms()) && p->job == job, "Release resumes same job");
+                    test(p->moved && !p->request && !p->hello && !p->exitAt, "Drag does not open a conversation");
+                    SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
+                    p->lift.pressed -= 300;
+                    pets::tick(ms());
+                    test(p->lift.held && !p->moved, "Long press lifts in place");
+                    SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                    test(!p->lift.held && !p->request && !p->hello, "Long press suppresses click");
                     SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
                     p->press.x -= 12;
                     SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
-                    SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
-                    test(p->moved && !p->request && !p->hello && !p->exitAt, "Drag does not open a conversation");
+                    ReleaseCapture();
+                    test(!p->drag && !p->lift.held && !p->lift.pressed && !p->request, "Capture loss releases pet");
                 }
             }
             // Demo navigation is blocked in nav::open. Exercise actual click dispatch and
@@ -305,6 +321,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 if (root && mini) {
                     root->e.target.kind = nav::Kind::Codex;
                     SendMessageW(mini->body, WM_LBUTTONDOWN, 0, 0);
+                    test(!mini->lift.pressed, "Helper stays attached");
                     SendMessageW(mini->body, WM_LBUTTONUP, 0, 0);
                     test(root->request == 1 && mini->request == 0 && !root->exitAt, "Helper routes to working parent");
                 }
@@ -323,6 +340,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     if (p && p->card) {
                         auto hit = i ? MAKELPARAM(p->px(219), p->px(21)) : MAKELPARAM(p->px(60), p->px(58));
                         SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
+                        test(!p->lift.pressed && !p->lift.held, "Card and close button cannot lift");
                         test(p->pressedClose == bool(i), "Close hit region");
                         SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
                         if (i) test(p->exitAt > 0 && !p->request, "X dismisses without navigation");

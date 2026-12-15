@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+#include "lift.hpp"
 namespace pets {
 const wchar_t klass[] = L"AiNative.Companion";
 struct Pet {
@@ -12,12 +14,15 @@ struct Pet {
     int job = rnd(7), party = rnd(4), reminder = 0, meeting = 0, side = 1;
     float z = 1;
     POINT at{}, origin{}, press{}, start{};
+    Lift lift;
     LL activeAt = ms(), born = ms(), finished = 0, guide = 0, exitAt = 0, walk = 0, hello = 0, met = 0,
        nextMeet = 0, alarm = 0, nextAlarm = 0, last = 0;
     LL child = 0;
     bool mini = false, pinned = false, drag = false, moved = false, closed = false, dirty = true, expired = false;
     int px(float v) const { return int(round(v * z)); }
     RECT bounds(POINT p) const {
+        if (lift.held)
+            return {p.x - px(89), p.y - px(146), p.x + px(89), p.y};
         int a = px(mini ? 31 : 49);
         return {p.x - a, p.y - px(mini ? 68 : 125), p.x + a, p.y};
     }
@@ -28,6 +33,7 @@ struct Pet {
         if (exitAt)
             return;
         exitAt = ms();
+        lift = {};
         if (!mini)
             audio.play(Return);
         if (card)
@@ -51,11 +57,14 @@ HWND window(Pet *p) {
     return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST, klass,
                            L"", WS_POPUP, 0, 0, 0, 0, host, nullptr, inst, p);
 }
+void boundTo(Pet &p, POINT q, RECT r, float scale) {
+    p.z = scale;
+    int w = p.px(p.mini ? 36 : p.lift.held ? 89 : 62);
+    int h = p.px(p.mini ? 75 : p.lift.held ? 146 : 140);
+    p.at = {clamp(q.x, r.left + w, r.right - w), clamp(q.y, r.top + h, r.bottom - 4)};
+}
 void bound(Pet &p, POINT q) {
-    RECT r = workArea(q);
-    p.z = dpiAt(q);
-    int w = p.px(p.mini ? 36 : 62);
-    p.at = {clamp(q.x, r.left + w, r.right - w), clamp(q.y, r.top + p.px(p.mini ? 75 : 140), r.bottom - 4)};
+    boundTo(p, q, workArea(q), dpiAt(q));
 }
 void snap(Pet &p) {
     for (auto &o : pool)
@@ -229,7 +238,10 @@ void frame(Pet &p, LL now) {
     auto r = workArea(q);
     bool left = q.x > (r.left + r.right) / 2;
     bool shut = p.closed || (age % 4310 < 135);
-    bool fly = age < 780 && !p.mini && !p.exitAt && !p.finished;
+    bool landing = p.lift.landing(now);
+    bool suspended = p.lift.held || (landing && now - p.lift.dropped < Lift::impact);
+    bool arriving = !p.lift.held && !p.lift.dropped && !p.exitAt && !p.finished;
+    bool fly = arriving && age < 780 && !p.mini;
     if (p.exitAt && back >= 1370) {
         p.expired = true;
         return;
@@ -238,6 +250,8 @@ void frame(Pet &p, LL now) {
         q = between(p.origin, q, age / 780.f, p.px(120));
     if (back > 590)
         q = between(p.at, anchor(), (back - 590) / 780.f, p.px(117));
+    if (p.lift.held)
+        q.y = max(q.y, r.top + p.px(146));
     if (p.walk && now - p.walk < 820)
         q = between(p.origin, p.at, (now - p.walk) / 820.f);
     // Keep the user's preferred position intact while the tray panel is open.
@@ -250,12 +264,19 @@ void frame(Pet &p, LL now) {
             q.y = popup.top - p.px(10);
     }
     i.begin(p.px(244), p.px(252), p.z);
-    if (fly || back > 590) {
+    if (suspended) {
+        p.lift.paint(g, now, q, p.z, x, y);
+    } else if (fly || back > 590) {
         float a = fly ? age / 780.f : 1 - (back - 590) / 780.f;
         mist(p.e.who, x, y - 49, 10 + a * 36, sec);
         star(x, y - 48, 6 + 6 * a);
     } else {
-        if (age < 1310 && !p.finished && !p.exitAt) {
+        optional<Transform> settle;
+        if (landing) {
+            float squash = p.lift.squash(now);
+            settle.emplace(Mat::Scale(1 + squash, 1 - squash, {x, y}));
+        }
+        if (arriving && age < 1310) {
             float f = min(1.f, p.mini ? age / 440.f : (age - 780) / 530.f);
             size *= max(0.f, 1 - (1 - f) * (1 - f) + .09f * sinf(f * 3.14f));
             mist(p.e.who, x, y - size * .44f, 38 * (1 - f), sec);
@@ -347,7 +368,7 @@ void frame(Pet &p, LL now) {
                 audio.work(p.e.who, p.job, age);
         }
     }
-    if (!p.finished && !p.exitAt && !p.notice.empty()) {
+    if (!suspended && !p.finished && !p.exitAt && !p.notice.empty()) {
         rect(4, 73, 236, 30, 12, 0xfffcf2, 1, 0x27ab9e, 1);
         label(p.notice, 9, 73, 226, 30, 0x235b70, 11, true, 1);
     }
@@ -425,6 +446,20 @@ void activate(Pet &p) {
         });
     }).detach();
 }
+void pickUp(Pet &p, LL now) {
+    p.lift.pick(now, p.start);
+    p.walk = 0;
+    p.at = p.start;
+    p.last = nextLayout = 0;
+}
+void putDown(Pet &p) {
+    p.drag = false;
+    if (p.lift.held) {
+        p.closed = WindowFromPoint(cursor()) == p.body;
+        p.last = nextLayout = 0;
+    }
+    p.lift.release(ms());
+}
 void tick(LL now) {
     if (pool.empty())
         return;
@@ -446,6 +481,8 @@ void tick(LL now) {
     }
     for (auto &o : pool) {
         auto &p = *o;
+        if (!p.lift.held && p.lift.longPress(now))
+            pickUp(p, now);
         if (p.busyUntil && now >= p.busyUntil) {
             p.busyUntil = 0;
             feedback(p, tr(L"Unable to verify conversation", L"無法確認是否開啟對話"));
@@ -482,6 +519,8 @@ void tick(LL now) {
             for (auto &k : pool)
                 if (p.isNear(*k)) {
                     paired = true;
+                    if (k->drag || k->lift.landing(now) || p.lift.landing(now))
+                        continue;
                     if (now > p.nextMeet && now > k->nextMeet && now - p.born > 2400 && now - k->born > 2400) {
                         p.met = k->met = now;
                         p.meeting = k->meeting = (p.finished || k->finished) ? (rnd(2) ? 0 : 6) : rnd(7);
@@ -490,7 +529,8 @@ void tick(LL now) {
                         p.nextMeet = k->nextMeet = now + 11000 + rnd(7000);
                     }
                 }
-            if (check && !paired && !p.pinned && !p.finished && now - p.born > 2400 && occupied(p.bounds(p.at))) {
+            if (check && !paired && !p.lift.landing(now) && !p.pinned && !p.finished &&
+                now - p.born > 2400 && occupied(p.bounds(p.at))) {
                 POINT old = p.at;
                 place(p, old, false);
                 if (occupied(p.bounds(p.at)))
@@ -503,7 +543,7 @@ void tick(LL now) {
         }
         bool idle =
             p.finished && now - p.finished > 1450 && now - p.alarm > 3000 && now - p.met > 2400 && !p.exitAt;
-        if (!p.drag && now - p.last < (idle ? 125 : pool.size() > 15 ? 48 : 32))
+        if (!p.drag && !p.lift.landing(now) && now - p.last < (idle ? 125 : pool.size() > 15 ? 48 : 32))
             continue;
         frame(p, now);
     }
@@ -536,7 +576,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             p.moved = false;
             p.press = q;
             p.start = p.at;
-            p.walk = 0;
+            if (w == p.body && !p.mini) {
+                p.lift.pressed = ms();
+                // A walking pet's destination may be far from its visible position.
+                RECT visible{};
+                if (GetWindowRect(w, &visible) && !IsRectEmpty(&visible))
+                    p.start = {visible.left + p.px(122), visible.top + p.px(246)};
+            }
         }
         return 0;
     case WM_MOUSEMOVE: {
@@ -546,10 +592,19 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             int dx = q.x - p.press.x, dy = q.y - p.press.y;
             if (abs(dx) + abs(dy) > 4)
                 p.moved = true;
-            if (p.moved && !p.mini && !p.pressedClose) {
+            if (p.moved && !p.mini && !p.pressedClose && !p.exitAt) {
+                if (p.lift.pressed && !p.lift.held)
+                    pickUp(p, ms());
                 p.pinned = true;
-                bound(p, {p.start.x + dx, p.start.y + dy});
-                p.dirty = true;
+                p.walk = 0;
+                float oldScale = p.z;
+                if (p.lift.held) {
+                    float z = dpiAt(q);
+                    boundTo(p, p.lift.follow(p.start, q, dx, dy, z), workArea(q), z);
+                } else
+                    bound(p, {p.start.x + dx, p.start.y + dy});
+                if (p.z != oldScale)
+                    p.dirty = true;
                 nextLayout = 0;
             }
         }
@@ -565,11 +620,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return 0;
     case WM_LBUTTONUP:
         if (p.drag) {
-            p.drag = false;
+            bool lifted = p.lift.held || p.lift.longPress(ms());
+            putDown(p);
             ReleaseCapture();
-            if (p.moved || abs(q.x - p.press.x) + abs(q.y - p.press.y) > 4) {
+            if (lifted || p.moved || abs(q.x - p.press.x) + abs(q.y - p.press.y) > 4) {
                 if (p.moved && !p.mini && !p.pressedClose) {
                     snap(p);
+                    p.dirty = true;
                     nextLayout = 0;
                 }
             } else if (p.pressedClose || close) {
@@ -579,8 +636,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             } else activate(p);
         }
         return 0;
+    case WM_CANCELMODE:
+        if (GetCapture() == w)
+            ReleaseCapture();
+        return 0;
     case WM_CAPTURECHANGED:
-        p.drag = false;
+        if (p.drag)
+            putDown(p);
         return 0;
     }
     return DefWindowProcW(w, m, a, b);

@@ -25,3 +25,7 @@ TOP ROW: Three frames of the watering can and sprout pose from TOP RIGHT of refe
 MIDDLE ROW: Three frames of writing with blue quill pose from MIDDLE RIGHT of reference. Same seated focused doll writing with a beautiful blue feather quill on same cream letter in front. 1: LEFT paw (on viewer left) touches nib to paper. 2: left paw moves quill to RIGHT as it writes a wavy line. 3: clearly lifts quill off page to admire its work with happy smile. Paper stays fixed, only paws, quill angle, expression change.
 BOTTOM ROW: Three frames of the chef in BOTTOM RIGHT of reference. Same seated doll in a cute white chef hat, round pink mixing bowl of yellow batter and whisk. 1: whisk on viewer LEFT side of bowl. 2: whisk in CENTER of bowl, happy eyes shut. 3: whisk on RIGHT side of bowl stirring up a little swirl of batter. Pink mixing bowl remains in same position, only whisk, arm and eyes change.
 THREE rows with THREE complete sprites per row. Clean silhouettes suitable for cutting the PNG into nine transparent sprites.
+
+## Carried.png
+
+Use Moku.png and Poka.png as references for a transparent 1536 × 1024 sheet with three 512 × 512 poses per row. Keep the original round, fuzzy plush proportions. Moku on top and Poka below, both facing slightly right. Show each gently lifted by an invisible grip at the scruff with a mildly startled expression, shiny eyes, rosy cheeks and a tiny open mouth. Alternate raised feet with a paws-tucked pose in the middle. Keep the head and body aligned across the three poses. No hands, straps, props, lettering, floor or background.

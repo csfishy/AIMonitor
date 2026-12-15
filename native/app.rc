@@ -6,6 +6,7 @@
 104 RCDATA "companions\\PokaWork.png"
 105 RCDATA "companions\\MokuHobbies.png"
 106 RCDATA "companions\\PokaHobbies.png"
+107 RCDATA "companions\\Carried.png"
 201 RCDATA "audio\\Flight.wav"
 202 RCDATA "audio\\Return.wav"
 203 RCDATA "audio\\Guidance.wav"
@@ -34,8 +35,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "AI Monitor Native"
    VALUE "ProductName", "AI Monitor"
-   VALUE "FileVersion", "0.3.2-preview.2"
-   VALUE "ProductVersion", "0.3.2-preview.2"
+   VALUE "FileVersion", "0.3.2-preview.3"
+   VALUE "ProductVersion", "0.3.2-preview.3"
   END
  END
  BLOCK "VarFileInfo"
