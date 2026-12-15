@@ -6,7 +6,7 @@ struct Lift {
     LL pressed = 0, held = 0, dropped = 0, last = 0;
     float angle = 0, speed = 0, travel = 0, height = 0;
     long lastX = 0;
-    bool left = false;
+    bool left = false, impactPending = false;
 
     static constexpr int gripHeight = 95, impact = 112, duration = 384;
     bool longPress(LL now) const { return pressed && now - pressed >= 260; }
@@ -14,6 +14,7 @@ struct Lift {
     void pick(LL now, POINT start) {
         held = last = now;
         dropped = 0;
+        impactPending = false;
         lastX = start.x;
         angle = travel = height = 0;
         auto r = workArea(start);
@@ -29,8 +30,10 @@ struct Lift {
                 pointer.y + lroundf((start.y + dy - pointer.y) * (1 - f) + gripHeight * z * f)};
     }
     void release(LL now) {
-        if (held)
+        if (held) {
             dropped = now;
+            impactPending = true;
+        }
         pressed = held = 0;
     }
     void swing(LL now, long x, float z) {

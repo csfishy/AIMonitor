@@ -240,6 +240,11 @@ void frame(Pet &p, LL now) {
     bool shut = p.closed || (age % 4310 < 135);
     bool landing = p.lift.landing(now);
     bool suspended = p.lift.held || (landing && now - p.lift.dropped < Lift::impact);
+    if (p.lift.impactPending && !suspended) {
+        p.lift.impactPending = false;
+        if (landing)
+            audio.play(audio.pickupCue());
+    }
     bool arriving = !p.lift.held && !p.lift.dropped && !p.exitAt && !p.finished;
     bool fly = arriving && age < 780 && !p.mini;
     if (p.exitAt && back >= 1370) {
@@ -448,7 +453,6 @@ void activate(Pet &p) {
 }
 void pickUp(Pet &p, LL now) {
     p.lift.pick(now, p.start);
-    audio.play(audio.pickupCue());
     p.walk = 0;
     p.at = p.start;
     p.last = nextLayout = 0;
@@ -579,6 +583,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             p.start = p.at;
             if (w == p.body && !p.mini) {
                 p.lift.pressed = ms();
+                p.lift.impactPending = false;
+                audio.play(audio.pickupCue());
                 // A walking pet's destination may be far from its visible position.
                 RECT visible{};
                 if (GetWindowRect(w, &visible) && !IsRectEmpty(&visible))

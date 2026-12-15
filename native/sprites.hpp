@@ -42,7 +42,8 @@ struct Audio {
                 cue == HelperPop ? 3 : cue >= Hop ? 2 : 1;
         if (p == 1 && now < workAt)
             return;
-        if (now < until && p <= priority && !((cue == Return || pickup) && priority == 5 && until - now < 620))
+        // A quick drop can land before the 156 ms press sound has finished.
+        if (!pickup && now < until && p <= priority && !(cue == Return && priority == 5 && until - now < 620))
             return;
         Resource r = res(201 + cue);
         PlaySoundW((LPCWSTR)r.data, nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
