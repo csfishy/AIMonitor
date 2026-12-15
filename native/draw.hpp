@@ -73,7 +73,9 @@ struct Surface {
         SIZE size{w, h};
         POINT at{x, y}, origin{};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(target, nullptr, &at, &size, dc, &origin, 0, &blend, ULW_ALPHA);
+        // Never show an unpainted popup if the compositor rejects a frame.
+        if (!target || !UpdateLayeredWindow(target, nullptr, &at, &size, dc, &origin, 0, &blend, ULW_ALPHA))
+            return;
         if (!IsWindowVisible(target)) {
             ShowWindow(target, SW_SHOWNOACTIVATE);
             if (panel && IsWindowVisible(panel))

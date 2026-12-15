@@ -31,6 +31,9 @@ map<S, S> parents;
 struct Reader {
     bool claude = false, child = false, desktop = false, active = false, partial = false, live = false,
          direct = false;
+    // Only the first header identifies the file. Forks embed copied session headers.
+    bool liveHeader = false;
+    LL liveSince = 0;
     S threadId, shape, msg, pending;
     W result;
     LL started = 0;
@@ -47,8 +50,9 @@ struct Reader {
     void start(S id, S parent, LL at, bool mid = false) {
         if (active && turn.id == id)
             return;
+        // Only explicit interruption events produce a Stopped card.
         if (active)
-            send(Abort);
+            send(Detach);
         turn = {id, parent};
         partial = mid;
         started = at;
@@ -81,6 +85,11 @@ struct Reader {
     void codex(const J &r, const S &type, LL at) {
         auto &p = field(r, "payload");
         if (type == "session_meta") {
+            if (live && liveHeader)
+                return;
+            liveHeader = live;
+            if (live && p.contains("forked_from_id") && !field(p, "forked_from_id").is_null())
+                liveSince = max(liveSince, at > 2 ? at - 2 : 0LL);
             threadId = str(p, "id");
             desktop = lower(wide(str(p, "originator"))) == L"codex desktop";
             auto &sub = field(field(p, "source"), "subagent");
@@ -90,6 +99,9 @@ struct Reader {
             return;
         }
         if (!desktop)
+            return;
+        // Reject foreign work before it can change turn state or token baselines.
+        if (live && !threadId.empty() && str(p, "thread_id", threadId) != threadId)
             return;
         S raw = str(p, "turn_id"), id = raw.empty() ? "" : "cx:" + raw,
           root = str(p, "root_turn_id", str(field(p, "turn_attribution"), "root_turn_id"));
@@ -132,11 +144,13 @@ struct Reader {
             if (id.empty() || (child && parent.empty()) ||
                 str(field(p, "turn_attribution"), "turn_trigger") == "guardian_review")
                 return;
-            start(id, parent, val(p, "started_at", at));
+            // Copied starts can have fresh envelope timestamps but retain the old started_at.
+            LL originalStart = val(p, "started_at", at);
+            if (live && originalStart > 0 && originalStart < liveSince)
+                return;
+            start(id, parent, originalStart);
             return;
         }
-        if (!threadId.empty() && str(p, "thread_id", threadId) != threadId)
-            return;
         if (live && !active && !child && !id.empty() && k == "item_completed" &&
             (it == "CommandExecution" || it == "FileChange" || it == "Reasoning" || it == "McpToolCall" ||
              it == "SubAgentActivity"))
@@ -457,8 +471,10 @@ struct Reader {
             anthropic(r, k, at);
         else if (tasks)
             rollout(r, k, at);
-        else
+        else {
+            liveSince = max(liveSince, minAt);
             codex(r, k, at);
+        }
     }
 };
 template <class F> void walk(fs::path dir, F fn) {
@@ -660,7 +676,7 @@ struct Watch {
         if (size == t.offset)
             return;
         if (size < t.offset) {
-            t.reader.send(Abort);
+            t.reader.send(Detach);
             t = Tail{};
         }
         ifstream f(p, ios::binary);

@@ -248,6 +248,17 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(!ui::history, "Tasks");
                 ShowWindow(panel, SW_HIDE);
             }
+            auto companionWindows = [] {
+                int count = 0;
+                EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM data) -> BOOL {
+                    wchar_t name[64]{};
+                    GetClassNameW(w, name, 64);
+                    if (W(name) == pets::klass)
+                        ++*reinterpret_cast<int *>(data);
+                    return TRUE;
+                }, reinterpret_cast<LPARAM>(&count));
+                return count;
+            };
             if (step == 5) {
                 auto p = pets::findId("sample-A");
                 test(p && IsWindowVisible(p->body), "Body");
@@ -256,6 +267,23 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     test(p->closed, "Eyes");
                     SendMessageW(p->body, WM_MOUSELEAVE, 0, 0);
                     test(!p->closed, "Leave");
+                    HWND initial = p->body;
+                    const int count = companionWindows();
+                    const POINT target = p->at;
+                    p->walk = ms();
+                    p->origin = {target.x - p->px(80), target.y - p->px(12)};
+                    bool stable = count == 2 && GetWindow(initial, GW_OWNER) == host &&
+                                  (GetWindowLongPtrW(initial, GWL_EXSTYLE) & WS_EX_TOOLWINDOW);
+                    for (int t = 0; t <= 820; t += 20) {
+                        pets::frame(*p, p->walk + t);
+                        RECT r{};
+                        auto q = pets::between(p->origin, target, t / 820.f);
+                        stable &= p->body == initial && !p->card && companionWindows() == count &&
+                                  GetWindowRect(initial, &r) && r.left == q.x - p->px(122) &&
+                                  r.top == q.y - p->px(246);
+                    }
+                    p->walk = p->last = 0;
+                    test(stable, "42 movement frames reuse one owned window without cards");
                 }
             }
             if (step == 9) {
@@ -278,7 +306,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(!intersects(r[0], r[1]), "Layout");
             }
             if (step++ == 16) {
-                test(pets::pool.empty(), "Cleanup");
+                test(pets::pool.empty() && companionWindows() == 0, "No leftover companion windows");
                 log << (ok ? "PASS" : "FAIL") << endl;
                 DestroyWindow(host);
             }

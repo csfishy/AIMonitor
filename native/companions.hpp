@@ -45,7 +45,7 @@ Pet *findId(const S &id) {
 }
 HWND window(Pet *p) {
     return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST, klass,
-                           L"AI Monitor", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, p);
+                           L"", WS_POPUP, 0, 0, 0, 0, host, nullptr, inst, p);
 }
 void bound(Pet &p, POINT q) {
     RECT r = workArea(q);
@@ -202,6 +202,8 @@ void notes() {
             RECT wr;
             if (!p.card)
                 p.card = window(&p);
+            if (!p.card)
+                continue;
             if (!GetWindowRect(p.card, &wr) || !EqualRect(&wr, &best) || !IsWindowVisible(p.card) || changed)
                 p.note.present(p.card, best.left, best.top);
         }
@@ -521,8 +523,13 @@ void event(Event e) {
         if (!p) {
             p = pool.emplace_back(make_unique<Pet>()).get();
             p->mini = mini;
-            if (!testing)
+            if (!testing) {
                 p->body = window(p);
+                if (!p->body) {
+                    pool.pop_back();
+                    return;
+                }
+            }
             p->origin = anchor();
             if (mini)
                 bound(*p, parent->at);
@@ -547,6 +554,10 @@ void event(Event e) {
         return;
     }
     if (!p)
+        return;
+    // A copied turn ID in a different rollout cannot finish or steer this pet.
+    if (p->e.who != e.who || (!p->e.conversation.empty() && !e.conversation.empty() &&
+                               p->e.conversation != e.conversation))
         return;
     if (p->finished) {
         if (e.phase == Done && e.tokens >= 0) {

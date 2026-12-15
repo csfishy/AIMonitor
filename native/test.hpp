@@ -43,6 +43,37 @@ int selfTest() {
               events.back().phase == Done && events.back().summary == L"answer" &&
               events.back().duration == 3000 && events.back().tokens == 15,
           "Codex live events");
+    // A thread_spawn log contains a fresh header, the parent's replayed header and
+    // prior turns, including a synthetic abort for the still-running parent.
+    events.clear();
+    logs::Reader fork;
+    fork.live = true;
+    fork.emit = codex.emit;
+    for (auto line : {
+        R"({"type":"session_meta","payload":{"id":"helper","originator":"Codex Desktop","source":{"subagent":{"thread_spawn":{"parent_thread_id":"main"}}}}})",
+        R"({"type":"session_meta","payload":{"id":"main","originator":"Codex Desktop","source":"vscode"}})",
+        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"past","root_turn_id":"past","started_at":10}})",
+        R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"past","root_turn_id":"past"}})",
+        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"active","root_turn_id":"active","started_at":200}})",
+        R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"active","root_turn_id":"active","reason":"interrupted"}})",
+        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"mini","root_turn_id":"active","started_at":205}})"})
+        fork.line(line, 100);
+    for (const auto &event : events)
+        report << "fork " << event.id << " " << (event.phase == Abort ? "ABORT" : event.phase == Begin ? "BEGIN" : "OTHER") << endl;
+    check(events.size() == 1 && events[0].id == "cx:mini" && events[0].parent == "cx:active" &&
+          events[0].conversation == "helper" && events[0].phase == Begin, "Fork only starts its own helper");
+    events.clear();
+    fork.line(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"mini"}})");
+    check(events.size() == 1 && events[0].phase == Done && events[0].id == "cx:mini", "Helper completion");
+    events.clear();
+    codex.line(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"old","started_at":44}})", 100);
+    codex.line(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"wrong","thread_id":"other"}})");
+    check(events.empty(), "Ignore copied starts and foreign threads");
+    codex.line(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"live","started_at":300}})");
+    codex.line(R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"live","thread_id":"other"}})");
+    check(codex.active && events.size() == 1, "Foreign abort ignored");
+    codex.line(R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"live","thread_id":"desktop"}})");
+    check(!codex.active && events.size() == 2 && events.back().phase == Abort, "Explicit stop preserved");
     events.clear();
     claude.line(R"({"type":"user","uuid":"u","sessionId":"thread","message":{"content":"sample"}})");
     claude.line(
@@ -96,6 +127,8 @@ int selfTest() {
     saveFile(L"sprites.png", sheet.png());
     activity({0, Begin, "a", {}, "session"});
     auto p = pets::findId("a");
+    activity({0, Abort, "a", {}, "copied-session"});
+    check(!p->finished && !p->card, "Foreign stop cannot create a result card");
     int job = p->job;
     activity({0, Guide, "a"});
     check(p->guide && p->job == job, "Steering");
