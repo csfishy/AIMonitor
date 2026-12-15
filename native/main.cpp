@@ -290,11 +290,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     p->walk = p->last = 0;
                     test(stable, "42 movement frames reuse one owned window without cards");
                     const int job = p->job;
+                    const int initialTone = audio.nextPickup;
                     SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
                     test(p->lift.pressed && !p->lift.held, "Press alone keeps normal click");
                     p->press.x -= 12;
                     SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
                     pets::frame(*p, ms());
+                    int afterPickup = audio.nextPickup;
+                    SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
+                    test(initialTone != afterPickup && afterPickup == audio.nextPickup, "One tone per drag");
                     test(p->lift.held && p->body == initial && companionWindows() == count, "Lift reuses body");
                     SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
                     test(!p->lift.held && p->lift.landing(ms()) && p->job == job, "Release resumes same job");
@@ -302,6 +306,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
                     p->lift.pressed -= 300;
                     pets::tick(ms());
+                    test(audio.nextPickup != afterPickup, "Long press triggers pickup tone");
                     test(p->lift.held && !p->moved, "Long press lifts in place");
                     SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
                     test(!p->lift.held && !p->request && !p->hello, "Long press suppresses click");

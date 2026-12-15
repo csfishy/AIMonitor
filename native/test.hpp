@@ -162,7 +162,11 @@ int selfTest() {
     ui::draw();
     check(updates::hash("abc") == "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
           "SHA256");
-    for (int i = 0; i < 16; i++)
+    Audio sequence;
+    for (int i = Pickup1; i <= Pickup5; ++i)
+        check(sequence.pickupCue() == i && res(201 + i).size == 44 + 3744 * 2, "Pickup tone and duration");
+    check(sequence.pickupCue() == Pickup1, "Pickup tones cycle");
+    for (int i = 0; i < SoundCount; i++)
         check(res(201 + i).size > 44, "PCM");
     loadArt();
     Surface sheet;

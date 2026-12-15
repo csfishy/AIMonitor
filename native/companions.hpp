@@ -448,6 +448,7 @@ void activate(Pet &p) {
 }
 void pickUp(Pet &p, LL now) {
     p.lift.pick(now, p.start);
+    audio.play(audio.pickupCue());
     p.walk = 0;
     p.at = p.start;
     p.last = nextLayout = 0;

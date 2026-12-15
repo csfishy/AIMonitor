@@ -15,10 +15,17 @@ enum Sound {
     Completed,
     Hop,
     Sway,
-    Shuffle
+    Shuffle,
+    Pickup1, Pickup2, Pickup3, Pickup4, Pickup5,
+    SoundCount
 };
 struct Audio {
-    int priority = 0;
+    int priority = 0, nextPickup = Pickup1;
+    int pickupCue() {
+        int cue = nextPickup;
+        nextPickup = cue == Pickup5 ? Pickup1 : cue + 1;
+        return cue;
+    }
     LL until = 0, workAt = 0;
     void stop() {
         if (priority)
@@ -30,10 +37,12 @@ struct Audio {
         if (!pref.sound || !pref.pets || testing)
             return;
         LL now = ms();
-        int p = cue == Completed ? 5 : cue <= Guidance ? 4 : cue == HelperPop ? 3 : cue >= Hop ? 2 : 1;
+        bool pickup = cue >= Pickup1 && cue <= Pickup5;
+        int p = cue == Completed ? 5 : (cue <= Guidance || pickup) ? 4 :
+                cue == HelperPop ? 3 : cue >= Hop ? 2 : 1;
         if (p == 1 && now < workAt)
             return;
-        if (now < until && p <= priority && !(cue == Return && priority == 5 && until - now < 620))
+        if (now < until && p <= priority && !((cue == Return || pickup) && priority == 5 && until - now < 620))
             return;
         Resource r = res(201 + cue);
         PlaySoundW((LPCWSTR)r.data, nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);

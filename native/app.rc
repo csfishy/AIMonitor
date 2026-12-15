@@ -23,9 +23,14 @@
 214 RCDATA "audio\\Hop.wav"
 215 RCDATA "audio\\Sway.wav"
 216 RCDATA "audio\\Shuffle.wav"
+217 RCDATA "audio\\Pickup1.wav"
+218 RCDATA "audio\\Pickup2.wav"
+219 RCDATA "audio\\Pickup3.wav"
+220 RCDATA "audio\\Pickup4.wav"
+221 RCDATA "audio\\Pickup5.wav"
 1 VERSIONINFO
- FILEVERSION 0,3,2,0
- PRODUCTVERSION 0,3,2,0
+ FILEVERSION 0,3,3,0
+ PRODUCTVERSION 0,3,3,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -35,8 +40,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "AI Monitor Native"
    VALUE "ProductName", "AI Monitor"
-   VALUE "FileVersion", "0.3.2"
-   VALUE "ProductVersion", "0.3.2"
+   VALUE "FileVersion", "0.3.3-preview.1"
+   VALUE "ProductVersion", "0.3.3-preview.1"
   END
  END
  BLOCK "VarFileInfo"
