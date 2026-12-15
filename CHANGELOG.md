@@ -1,5 +1,11 @@
 # AI Monitor
 
+## [v0.3.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.3) · 2026-12-15
+
+- Press a main companion to hear a pop. After a drag or long press, a second pop plays on the first landing frame.
+- Five pitches rotate. A quick click plays only the first pop and still opens the conversation when enabled. Moving the pointer during a drag adds no extra sounds.
+- Use **Companion sounds** to mute the effects without stopping the animations.
+
 ## [v0.3.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.2) · 2026-12-15
 
 - Click a companion or result card to open the associated conversation. Finished companions fly back to the tray after the app accepts the request or the original window comes forward. Failed attempts keep the result card available.

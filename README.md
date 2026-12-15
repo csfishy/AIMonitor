@@ -6,13 +6,13 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.3.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.2) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**[v0.3.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.3) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
 
-**New in v0.3.2** · Click a companion to return to its conversation. Hold or drag Moku and Poka to see them tuck in their paws, kick their feet and swing as you move.
+**New in v0.3.3** · Press Moku or Poka for a little pop. Pick them up and let go to hear a second pop as their feet touch down. Five pitches rotate with each interaction. A quick click plays only the first pop and can still open the conversation.
 
 ![Moku and Poka wiggle when picked up and bounce back to work](docs/screenshots/companion-lift.gif)
 
-The single executable is about **15.1 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and all 16 sounds.
+The single executable is about **15.2 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and 21 sound clips.
 
 **Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch Moku and Poka start work, welcome a helper and show their results. Demo mode uses sample data and leaves your settings unchanged.
 
@@ -44,7 +44,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.3.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.3.3 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## System tray
 
@@ -82,7 +82,7 @@ Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate 
 
 **Desktop companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. Choose **Preview companions** from the tray menu to meet the mint cloud (Codex) and orange flame (Claude Code).
 
-You’ll hear a soft whoosh when a companion flies out and a little pop when a mini helper appears. Listen for occasional keystrokes, pencil strokes and other sounds that match their work. A chime signals success. Each reminder motion has its own sound. A soft descending chime follows the flight back to the system tray. Companions share one channel so completion chimes take priority. You can mute them at any time without stopping the animations. [Preview all 16 sounds (WAV)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.8/AI-Monitor-Sounds.wav)
+You’ll hear a soft whoosh when a companion flies out and a little pop when a mini helper appears. Listen for occasional keystrokes, pencil strokes and other sounds that match their work. A chime signals success. Each reminder motion has its own sound. A soft descending chime follows the flight back to the system tray. Pickup and landing sounds can interrupt other sounds on the shared audio channel. Dragging does not repeat the sound. You can mute them at any time without stopping the animations. [Preview the original 16 sounds (WAV)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.8/AI-Monitor-Sounds.wav)
 
 Each new local task gets a companion. Linked subagents appear beside it as smaller helpers. Drag a group to move it. The companions look for space away from other windows and use the sides of the screen when space is limited. When you send additional guidance during a turn, a paper plane flies in with a short two-note chime. Mini helpers also chime when they receive guidance.
 

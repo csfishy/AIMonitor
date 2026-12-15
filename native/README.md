@@ -1,8 +1,10 @@
-# AI Monitor 原生 C++ 版 v0.3.2
+# AI Monitor 原生 C++ 版 v0.3.3
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
 
 點一下完工精靈或結果卡，就能請求開啟對話。系統接受請求或喚回視窗後，精靈會揮手飛回系統匣。若開啟失敗，結果卡會留下來讓你重試。只想收起精靈，請按 ×。一般聊天只能切回原視窗，未必能切回指定對話。[查看各模式的支援範圍](NAVIGATION.zh-TW.md)
+
+啟用「精靈音效」後，按下主精靈就會聽到一聲「啵」，拎起再放手，落地時還會響一聲。五種音高輪流播放，短按只響一次。
 
 長按或拖曳主精靈，牠會縮起小手，兩腳交替輕踢，放開後輕輕彈回原本的動作。
 

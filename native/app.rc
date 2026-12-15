@@ -40,8 +40,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "AI Monitor Native"
    VALUE "ProductName", "AI Monitor"
-   VALUE "FileVersion", "0.3.3-preview.2"
-   VALUE "ProductVersion", "0.3.3-preview.2"
+   VALUE "FileVersion", "0.3.3"
+   VALUE "ProductVersion", "0.3.3"
   END
  END
  BLOCK "VarFileInfo"
