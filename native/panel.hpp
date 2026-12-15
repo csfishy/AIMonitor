@@ -21,6 +21,7 @@ enum Action {
     Opacity,
     Companions,
     SoundSwitch,
+    OpenConversation,
     Idle,
     Confirm,
     Docs,
@@ -262,15 +263,17 @@ void settings() {
     button(English, 284, 145, 82, 29, L"English", !zh());
     button(Chinese, 372, 145, 82, 29, L"繁體中文", zh());
     slider(Opacity, 205, tr(L"Panel opacity", L"面板不透明度"), 20, 100, contrast ? 100 : pref.alpha);
-    for (int i = 0; i < 2; i++) {
-        float y = 241 + i * 52.f;
-        auto id = i ? SoundSwitch : Companions;
-        bool on = i ? pref.sound : pref.pets;
-        W title = i ? tr(L"Companion sounds", L"精靈音效") : tr(L"Desktop companions", L"啟用桌面互動");
+    for (int i = 0; i < 3; i++) {
+        float y = 237 + i * 49.f;
+        auto id = i == 2 ? OpenConversation : i ? SoundSwitch : Companions;
+        bool on = i == 2 ? pref.navigate : i ? pref.sound : pref.pets;
+        W title = i == 2 ? tr(L"Open conversation on click", L"點擊精靈開啟對話")
+                          : i ? tr(L"Companion sounds", L"精靈音效") : tr(L"Desktop companions", L"啟用桌面互動");
         if (hover == id)
             rect(92, y, 368, 48, 6, p.selected);
         label(title, 98, y + 4, 304, 20, p.ink, 13, true);
         label(
+            i == 2 ? tr(L"Click a companion or result. × only dismisses.", L"點精靈或結果卡回到對話，按 × 只收起精靈。") :
             i ? (!pref.pets && pref.sound
                      ? tr(L"Enable desktop companions to hear sounds.", L"啟用桌面互動後，精靈才會播放音效。")
                      : tr(L"Cues for arrival, work, finish and reminders.", L"飛出、工作、完工或提醒時播放音效。"))
@@ -280,14 +283,14 @@ void settings() {
         dot(on ? 444.f : 426.f, y + 24, 7, on ? p.surface : p.muted);
         target(id, box(92, y, 368, 48), title);
     }
-    slider(Idle, 375, tr(L"Idle companion limit (1–30)", L"閒置主精靈上限（1 ~ 30 隻）"), 1, 30, pref.limit);
+    slider(Idle, 411, tr(L"Idle companion limit (1–30)", L"閒置主精靈上限（1 ~ 30 隻）"), 1, 30, pref.limit);
     label(tr(L"At task start or finish, close the oldest extras first.",
              L"任務開始或結束時，超過上限就先收起最早完成的精靈。"),
-          98, 405, 352, 17, p.muted, 11);
+          98, 440, 352, 17, p.muted, 11);
     if (saveError || contrast)
         label(saveError ? tr(L"Settings could not be saved.", L"無法儲存設定。")
                         : tr(L"Windows high contrast uses an opaque panel.", L"高對比模式使用不透明面板。"),
-              98, 427, 348, 17, p.warn, 11);
+              98, 465, 270, 17, p.warn, 11);
 }
 W command() {
     if (dialog == 2)
@@ -373,12 +376,12 @@ void draw() {
     if (dialog) {
         targets.clear();
         rect(1, 1, 550, 564, 12, 0, .7f);
-        rect(82, 69, 388, 428, 11, p.field, 1, p.accent, 1);
+        rect(82, 69, 388, dialog == 1 ? 448 : 428, 11, p.field, 1, p.accent, 1);
         if (dialog == 1)
             settings();
         else
             help();
-        button(Confirm, 379, 452, 75, 30, tr(L"Done", L"完成"));
+        button(Confirm, 379, dialog == 1 ? 469 : 452, 75, 30, tr(L"Done", L"完成"));
     }
     screen.finish();
 }

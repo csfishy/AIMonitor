@@ -7,6 +7,7 @@
 #include "check.hpp"
 #include "draw.hpp"
 #include "chat.hpp"
+#include "navigation.hpp"
 #include "sprites.hpp"
 #include "panel.hpp"
 #include "input.hpp"
@@ -239,7 +240,11 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(ui::dialog == 1, "Settings");
                 click(325, 160);
                 test(!zh(), "Language");
-                click(409, 468);
+                bool oldNavigation = pref.navigate;
+                click(433, 359);
+                test(pref.navigate != oldNavigation, "Navigation toggle");
+                click(433, 359);
+                click(409, 484);
                 click(425, 95);
                 test(ui::which == 1, "Claude");
                 click(145, 223);
@@ -284,6 +289,24 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     }
                     p->walk = p->last = 0;
                     test(stable, "42 movement frames reuse one owned window without cards");
+                    SendMessageW(p->body, WM_LBUTTONDOWN, 0, 0);
+                    p->press.x -= 12;
+                    SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
+                    SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                    test(p->moved && !p->request && !p->hello && !p->exitAt, "Drag does not open a conversation");
+                }
+            }
+            // Demo navigation is blocked in nav::open. Exercise actual click dispatch and
+            // the asynchronous failure path without launching any external application.
+            if (step == 8) {
+                auto root = pets::findId("sample-A");
+                auto mini = pets::findId("sample-child");
+                test(root && mini, "Live parent and helper");
+                if (root && mini) {
+                    root->e.target.kind = nav::Kind::Codex;
+                    SendMessageW(mini->body, WM_LBUTTONDOWN, 0, 0);
+                    SendMessageW(mini->body, WM_LBUTTONUP, 0, 0);
+                    test(root->request == 1 && mini->request == 0 && !root->exitAt, "Helper routes to working parent");
                 }
             }
             if (step == 9) {
@@ -298,14 +321,31 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     auto p = pets::findId(i ? "sample-B" : "sample-A");
                     test(p && p->card && IsWindowVisible(p->card) && GetWindowRect(p->card, &r[i]), "Result");
                     if (p && p->card) {
-                        SendMessageW(p->card, WM_LBUTTONDOWN, 0, 0);
-                        SendMessageW(p->card, WM_LBUTTONUP, 0, 0);
-                        test(p->exitAt > 0, "Dismiss");
+                        auto hit = i ? MAKELPARAM(p->px(219), p->px(21)) : MAKELPARAM(p->px(60), p->px(58));
+                        SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
+                        test(p->pressedClose == bool(i), "Close hit region");
+                        SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
+                        if (i) test(p->exitAt > 0 && !p->request, "X dismisses without navigation");
+                        else {
+                            SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
+                            SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
+                            test(p->request == 2 && !p->exitAt, "Result dispatches only once on double click");
+                        }
                     }
                 }
                 test(!intersects(r[0], r[1]), "Layout");
             }
-            if (step++ == 16) {
+            if (step == 13) {
+                auto p = pets::findId("sample-A");
+                test(p && !p->navigating && !p->exitAt && !p->notice.empty(), "Failed open keeps card");
+                if (p) {
+                    auto hit = MAKELPARAM(p->px(219), p->px(21));
+                    SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
+                    SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
+                    test(p->exitAt && p->request == 2, "Close after failed navigation");
+                }
+            }
+            if (step++ == 18) {
                 test(pets::pool.empty() && companionWindows() == 0, "No leftover companion windows");
                 log << (ok ? "PASS" : "FAIL") << endl;
                 DestroyWindow(host);

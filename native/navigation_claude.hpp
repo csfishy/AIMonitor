@@ -26,7 +26,7 @@ inline LL unixMs(ULONGLONG ft) {
 // A registry file written by the process must postdate its creation; a reused PID starts later.
 inline bool startMatches(ULONGLONG created, LL startedMs) {
     LL c = unixMs(created);
-    return c > 0 && startedMs > 0 && c <= startedMs + 1000;
+    return c > 0 && startedMs > 0 && c - 1000 <= startedMs;
 }
 inline DWORD stemPid(const fs::path &p) {
     W s = p.stem().wstring();
@@ -41,25 +41,16 @@ inline DWORD stemPid(const fs::path &p) {
 inline bool entryMatch(const J &j, DWORD pid, string_view session) {
     return j.is_object() && pid && uuid(session) && val(j, "pid") == LL(pid) && sameId(str(j, "sessionId"), session);
 }
-// Exactly one distinct local_<uuid> value in the entry; ambiguity yields nothing.
+// Do not infer a host ID from arbitrary strings in the registry entry.
 inline S hostFrom(const J &j) {
-    if (!j.is_object()) return {};
-    S found;
-    for (auto it = j.begin(); it != j.end(); ++it) {
-        if (!it->is_string()) continue;
-        S s = it->get<S>();
-        if (!hostOk(s)) continue;
-        if (!found.empty() && !sameId(found, s)) return {};
-        found = s;
-    }
-    return found;
+    const auto id = str(j, "hostSessionId");
+    return hostOk(id) ? id : S{};
 }
 inline bool desktopEntry(const S &e) {
     S l = e;
     for (auto &c : l) c = (char)tolower((unsigned char)c);
     return l.find("desktop") != S::npos;
 }
-inline bool singleSession(const W &cls) { return cls == L"ConsoleWindowClass"; }
 inline W plain(W p) {
     if (p.size() >= 7 && p.compare(0, 4, L"\\\\?\\") == 0 && p[5] == L':') p.erase(0, 4);
     return p;
@@ -95,28 +86,32 @@ inline Life probe(DWORD pid, ULONGLONG created, LL startedMs) {
     return startMatches(c, startedMs) ? Life::Alive : Life::Exited;
 }
 
-// Returns false on directory errors (caller fails closed). Missing directory is not an error.
+// Returns false on directory errors (caller fails closed). A missing directory cannot prove that no CLI is running.
 template <class F> bool scan(F f) {
-    if (claudeRoot.empty()) return true;
+    if (claudeRoot.empty()) return false;
     error_code ec;
     fs::path dir = claudeRoot / L"sessions";
-    if (!fs::exists(dir, ec)) return !ec;
+    if (!fs::exists(dir, ec)) return false;
     fs::directory_iterator it(dir, ec), end;
     if (ec) return false;
     for (int n = 0; !ec && it != end && n < 1024; it.increment(ec), ++n) {
         error_code e2;
         const fs::path &p = it->path();
-        if (p.extension() != L".json" || !it->is_regular_file(e2) || e2) continue;
-        if (DWORD pid = stemPid(p)) f(pid, loadJson(p));
+        if (p.extension() != L".json") continue;
+        if (!it->is_regular_file(e2) || e2) return false;
+        if (DWORD pid = stemPid(p)) {
+            if (it->file_size(e2) > 1024 * 1024 || e2) return false;
+            f(pid, loadJson(p));
+        }
     }
-    return !ec;
+    return !ec && it == end;
 }
 inline bool otherActive(const S &session) {
     bool active = false;
     bool ok = scan([&](DWORD pid, const J &j) {
         if (active) return;
         if (!j.is_object()) { if (probe(pid, 0, 0) != Life::Exited) active = true; return; }
-        if (entryMatch(j, pid, session) && probe(pid, 0, val(j, "startedAt")) != Life::Exited) active = true;
+        if (sameId(str(j, "sessionId"), session) && probe(pid, 0, val(j,"startedAt")) != Life::Exited) active = true;
     });
     return !ok || active;
 }
@@ -165,6 +160,10 @@ inline void findTerminal(Target &t, DWORD cli, ULONGLONG cliStart) {
         if (n > 1) return;
         if (w) {
             if (processStart(cur) != start) return;
+            wchar_t cls[80]{};
+            GetClassNameW(w, cls, 80);
+            if (W(cls) != L"ConsoleWindowClass" && it->name != L"windowsterminal.exe" && it->name != L"windowsterminalpreview.exe" &&
+                it->name != L"conhost.exe" && it->name != L"wezterm-gui.exe" && it->name != L"alacritty.exe") return;
             t.window = w; t.pid = cur; t.created = start;
             return;
         }
@@ -176,13 +175,17 @@ inline void findTerminal(Target &t, DWORD cli, ULONGLONG cliStart) {
 }
 inline Result focusTerminal(const Target &t) {
     if (!t.window || !t.pid || !t.created || !IsWindow(t.window)) return Result::Failed;
-    Result r = clamp(focusOriginal(t));
-    if (r != Result::Focused) return r == Result::Requested ? r : Result::Failed;
-    wchar_t c[64]{};
-    GetClassNameW(t.window, c, 64);
-    return singleSession(c) ? Result::Focused : Result::Requested;
+    return clamp(focusOriginal(t));
 }
+// The new CLI may take several seconds to create its registry entry. Retain a real
+// process handle across clicks from different companions, independent of PID reuse.
 inline Result resume(const Target &t) {
+    static mutex resumeLock;
+    static map<W, unique_ptr<Handle>> spawned;
+    lock_guard guard(resumeLock);
+    erase_if(spawned, [](const auto &it) { return WaitForSingleObject(it.second->h, 0) == WAIT_OBJECT_0; });
+    W key = lower(wide(t.session));
+    if (spawned.contains(key) || otherActive(t.session)) return Result::Failed;
     if (!uuid(t.session) || !fixedDrive(t.cwd) || home.empty()) return Result::Failed;
     error_code ec;
     if (!fs::is_directory(fs::path(t.cwd), ec) || ec) return Result::Failed;
@@ -203,7 +206,8 @@ inline Result resume(const Target &t) {
     if (!CreateProcessW(es.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr,
                         t.cwd.c_str(), &si, &pi))
         return Result::Failed;
-    Handle a(pi.hProcess), b(pi.hThread);
+    Handle b(pi.hThread);
+    spawned.emplace(key, make_unique<Handle>(pi.hProcess));
     return Result::Requested;
 }
 } // namespace cl
@@ -214,38 +218,62 @@ inline void captureClaude(Target &t) {
     S host, cwd, entry;
     LL started = 0;
     int n = 0;
-    cl::scan([&](DWORD p, const J &j) {
+    bool complete = cl::scan([&](DWORD p, const J &j) {
         if (!cl::entryMatch(j, p, t.session)) return;
         LL s = val(j, "startedAt");
         if (cl::probe(p, 0, s) != cl::Life::Alive) return;
         ++n; pid = p; started = s;
         host = cl::hostFrom(j); cwd = str(j, "cwd"); entry = str(j, "entrypoint");
     });
-    if (n != 1) return;
-    ULONGLONG c = processStart(pid);
+    if (!complete || n != 1) return;
+    Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
+    FILETIME start{}, stop{}, kernel{}, user{};
+    if (!process.h || WaitForSingleObject(process.h, 0) != WAIT_TIMEOUT ||
+        !GetProcessTimes(process.h, &start, &stop, &kernel, &user)) return;
+    ULONGLONG c = (ULONGLONG(start.dwHighDateTime) << 32) | start.dwLowDateTime;
     if (!cl::startMatches(c, started)) return;
+    wchar_t path[2048]{};
+    DWORD length = 2048;
+    if (!process.h || !QueryFullProcessImageNameW(process.h, 0, path, &length)) return;
+    W filename = lower(PathFindFileNameW(path));
+    if (!cl::hostOk(host) && filename != L"claude.exe") return;
     t.cliPid = pid;
     t.cliCreated = c;
-    if (t.cwd.empty() && !cwd.empty()) t.cwd = wide(cwd);
+    if (t.cwd.empty() && cl::cwdShape(wide(cwd))) t.cwd = wide(cwd);
+    if (!cl::hostOk(host) && cl::cwdShape(t.cwd) && cl::cwdShape(wide(cwd)) && !cl::sameId(utf(t.cwd), cwd)) {
+        error_code ec;
+        if (!fs::equivalent(fs::path(t.cwd), fs::path(wide(cwd)), ec) || ec) t.cwd.clear();
+    }
+    if (!cl::cwdShape(wide(cwd))) t.cwd.clear();
     if (t.entry.empty()) t.entry = entry;
     if (cl::hostOk(host)) {
         if (!cl::hostOk(t.hostSession)) t.hostSession = host;
         return;
     }
-    if (!t.window && !cl::desktopEntry(t.entry)) cl::findTerminal(t, pid, c);
+    if (t.entry == "cli" && entry == "cli") cl::findTerminal(t, pid, c);
+    else { t.cliPid = 0; t.cliCreated = 0; }
 }
 
 inline Result openClaude(const Target &t, bool finished) {
-    if (t.kind == Kind::ClaudeChat) return cl::clamp(focusOriginal(t));
+    if (t.kind == Kind::ClaudeChat) {
+        Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, t.pid));
+        wchar_t path[2048]{};
+        DWORD length = 2048;
+        if (!h.h || !QueryFullProcessImageNameW(h.h, 0, path, &length) ||
+            lower(PathFindFileNameW(path)) != L"claude.exe") return Result::Failed;
+        return cl::clamp(focusOriginal(t));
+    }
     if (t.kind != Kind::ClaudeCode || !uuid(t.session)) return Result::Failed;
     if (cl::hostOk(t.hostSession)) {
         Result r = launchUri(cl::continueUri(t.hostSession));
         return r == Result::Requested ? r : Result::Failed;
     }
-    if (cl::desktopEntry(t.entry)) return Result::Failed;
-    if (cl::probe(t.cliPid, t.cliCreated, 0) != cl::Life::Exited || !t.cliCreated) return cl::focusTerminal(t);
-    if (!finished) return cl::focusTerminal(t);
-    if (cl::otherActive(t.session)) return Result::Failed;
+    if (t.entry != "cli") return Result::Failed;
+    if (!t.cliPid || !t.cliCreated) return Result::Failed;
+    auto state = cl::probe(t.cliPid, t.cliCreated, 0);
+    if (state == cl::Life::Alive) return cl::focusTerminal(t);
+    if (state != cl::Life::Exited) return Result::Failed;
+    if (!finished) return Result::Failed;
     return cl::resume(t);
 }
 
@@ -266,13 +294,10 @@ inline bool testClaude() {
     J e = {{"pid", 1234}, {"sessionId", U}, {"startedAt", 1}};
     check(cl::entryMatch(e, 1234, u) && !cl::entryMatch(e, 1235, u) && !cl::entryMatch(e, 1234, u2));
     check(!cl::entryMatch(J(), 1234, u) && !cl::entryMatch(e, 1234, "bad"));
-    check(cl::hostFrom(J{{"a", "local_" + u}, {"b", 3}}) == "local_" + u);
-    check(cl::hostFrom(J{{"a", "local_" + u}, {"b", "local_" + U}}) == "local_" + u);
-    check(cl::hostFrom(J{{"a", "local_" + u}, {"b", "local_" + u2}}).empty());
-    check(cl::hostFrom(J{{"a", "local_x"}}).empty() && cl::hostFrom(J::array()).empty());
+    check(cl::hostFrom(J{{"hostSessionId", "local_" + u}, {"name", "local_" + u2}}) == "local_" + u);
+    check(cl::hostFrom(J{{"name", "local_" + u}}).empty());
+    check(cl::hostFrom(J{{"hostSessionId", "local_bad"}}).empty());
     check(cl::desktopEntry("claude-desktop") && cl::desktopEntry("Desktop") && !cl::desktopEntry("cli"));
-    check(cl::singleSession(L"ConsoleWindowClass") && !cl::singleSession(L"CASCADIA_HOSTING_WINDOW_CLASS") &&
-          !cl::singleSession(L"Chrome_WidgetWin_1"));
     check(cl::cwdShape(L"C:\\x") && cl::cwdShape(L"d:/y") && !cl::cwdShape(L"\\\\srv\\share") &&
           !cl::cwdShape(L"\\\\?\\C:\\x") && !cl::cwdShape(L"x\\y") && !cl::cwdShape(L"C:x") &&
           !cl::cwdShape(L"C:\\a\"b") && !cl::cwdShape(L""));

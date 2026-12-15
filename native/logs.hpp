@@ -35,7 +35,8 @@ struct Reader {
     bool liveHeader = false;
     LL liveSince = 0;
     S threadId, shape, msg, pending;
-    W result;
+    W result, originalDirectory;
+    S entrypoint;
     LL started = 0;
     Tokens last, baseline;
     TaskRow turn;
@@ -44,8 +45,16 @@ struct Reader {
     Tasks *tasks = nullptr;
     function<void(Event)> emit;
     void send(Phase p, W text = {}, LL dur = -1) {
-        if (live && active && emit)
-            emit({claude, p, turn.id, turn.parent, threadId, text, turn.known ? turn.used.total : -1, dur});
+        if (!live || !active || !emit)
+            return;
+        Event e{claude, p, turn.id, turn.parent, threadId, text, turn.known ? turn.used.total : -1, dur};
+        if (p == Begin && !child && turn.parent.empty()) {
+            e.target.kind = claude ? nav::Kind::ClaudeCode : nav::Kind::Codex;
+            e.target.session = threadId;
+            e.target.cwd = originalDirectory;
+            e.target.entry = entrypoint;
+        }
+        emit(move(e));
     }
     void start(S id, S parent, LL at, bool mid = false) {
         if (active && turn.id == id)
@@ -206,6 +215,10 @@ struct Reader {
         if (uuid.empty() || (!child && flag(r, "isSidechain")))
             return;
         threadId = str(r, "sessionId", threadId);
+        if (live && !child) {
+            if (originalDirectory.empty()) originalDirectory = wide(str(r, "cwd"));
+            if (entrypoint.empty()) entrypoint = str(r, "entrypoint");
+        }
         auto &m = field(r, "message");
         auto &c = field(m, "content");
         S parent = str(r, "parentUuid"), group;

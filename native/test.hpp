@@ -43,6 +43,8 @@ int selfTest() {
               events.back().phase == Done && events.back().summary == L"answer" &&
               events.back().duration == 3000 && events.back().tokens == 15,
           "Codex live events");
+    check(events.front().target.kind == nav::Kind::Codex && events.front().target.session == "desktop",
+          "Codex uses conversation instead of turn ID");
     // A thread_spawn log contains a fresh header, the parent's replayed header and
     // prior turns, including a synthetic abort for the still-running parent.
     events.clear();
@@ -75,12 +77,44 @@ int selfTest() {
     codex.line(R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"live","thread_id":"desktop"}})");
     check(!codex.active && events.size() == 2 && events.back().phase == Abort, "Explicit stop preserved");
     events.clear();
-    claude.line(R"({"type":"user","uuid":"u","sessionId":"thread","message":{"content":"sample"}})");
+    claude.line(R"({"type":"user","uuid":"u","sessionId":"thread","entrypoint":"claude-desktop","cwd":"D:/Demo","message":{"content":"sample"}})");
     claude.line(
         R"({"type":"assistant","uuid":"v","parentUuid":"u","sessionId":"thread","message":{"id":"m","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":24,"output_tokens":5,"cache_read_input_tokens":8},"stop_reason":"end_turn"}})");
     check(events.size() == 2 && events.front().phase == Begin && events.back().phase == Done &&
               events.back().tokens == 37,
           "Claude live events");
+    check(events.front().target.kind == nav::Kind::ClaudeCode && events.front().target.session == "thread" &&
+          events.front().target.entry == "claude-desktop" && events.front().target.cwd == L"D:/Demo",
+          "Claude metadata");
+    check(nav::testClaude(), "Claude routing");
+    S guid = "12345678-1234-1234-1234-123456789abc";
+    check(nav::allowedUri(L"codex://threads/" + wide(guid)) &&
+          nav::allowedUri(L"claude://code/continue?session=local_" + wide(guid)) &&
+          !nav::allowedUri(L"codex://threads/" + wide(guid) + L"?new=1") &&
+          !nav::allowedUri(L"claude://resume?session=" + wide(guid)) && !nav::uuid("bad"),
+          "Deep link validation");
+    check(nav::exactDocument(L"app://-/local/" + wide(guid), guid) &&
+          !nav::exactDocument(L"app://-/local/other?next=" + wide(guid), guid) &&
+          !nav::exactDocument(L"https://example.com/" + wide(guid), guid), "Exact document verification");
+    nav::Target missing;
+    check(!nav::sameWindow(missing) && nav::focusOriginal(missing) == nav::Result::Failed, "Stale window");
+    pets::Pet stub;
+    stub.finished = ms();
+    for (auto r : {nav::Result::Requested, nav::Result::Focused, nav::Result::Failed}) {
+        pets::receive(stub, r, true);
+        check(!stub.exitAt && !stub.notice.empty(), "Keep unverified result");
+    }
+    pets::receive(stub, nav::Result::Confirmed, false);
+    check(!stub.exitAt, "Completion during navigation keeps new result");
+    pets::receive(stub, nav::Result::Confirmed, true);
+    check(stub.exitAt != 0, "Confirmed result dismissed");
+    pets::Pet disabled;
+    disabled.finished = ms();
+    disabled.e.target.kind = nav::Kind::Codex;
+    pref.navigate = false;
+    pets::activate(disabled);
+    check(disabled.exitAt && !disabled.request, "Opt out preserves click to dismiss");
+    pref.navigate = true;
     check(
         codexQuota(
             parse(

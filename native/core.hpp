@@ -203,7 +203,7 @@ S iso(LL t) {
     return utf(date(t, L"%Y-%m-%dT%H:%M:%SZ", true));
 }
 struct Prefs {
-    bool light = true, pets = true, sound = true, autoCheck = true;
+    bool light = true, pets = true, sound = true, navigate = true, autoCheck = true;
     int alpha = 75, lang = 0, limit = 10;
     S notified;
 };
@@ -221,6 +221,7 @@ bool savePrefs() {
                                                           {"Language", pref.lang},
                                                           {"DesktopCompanions", pref.pets},
                                                           {"CompanionSounds", pref.sound},
+                                                          {"OpenConversation", pref.navigate},
                                                           {"IdleCompanionLimit", pref.limit}}
                                                             .dump()) &&
            saveFile(storage / L"updates.json",
@@ -274,6 +275,7 @@ void initData() {
     pref.alpha = clamp(int(val(j, "Opacity", 75)), 20, 100);
     pref.lang = clamp(int(val(j, "Language")), 0, 2);
     pref.pets = flag(j, "DesktopCompanions", true);
+    pref.navigate = flag(j, "OpenConversation", true);
     pref.sound = flag(j, "CompanionSounds", true);
     pref.limit = clamp(int(val(j, "IdleCompanionLimit", 10)), 1, 30);
     auto u = loadJson(storage / L"updates.json");
@@ -317,12 +319,14 @@ enum Phase {
     ChatEnd,
     Detach
 };
+#include "navigation_target.hpp"
 struct Event {
     int who;
     Phase phase;
     S id, parent, conversation;
     W summary;
     LL tokens = -1, duration = -1;
+    nav::Target target;
 };
 void activity(Event e);
 void refreshPanel();

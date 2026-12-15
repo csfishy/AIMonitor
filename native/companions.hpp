@@ -5,6 +5,10 @@ struct Pet {
     HWND body{}, card{};
     Surface img, note;
     Event e{};
+    LL noticeUntil = 0, busyUntil = 0, nextClick = 0;
+    unsigned long long generation = 0, request = 0;
+    bool pressedClose = false, navigating = false;
+    W notice;
     int job = rnd(7), party = rnd(4), reminder = 0, meeting = 0, side = 1;
     float z = 1;
     POINT at{}, origin{}, press{}, start{};
@@ -150,7 +154,8 @@ void result(Pet &p) {
     W info = elapsed(e.duration);
     if (e.tokens >= 0)
         info += L"  ·  " + num(e.tokens + p.child) + L" tokens";
-    label(info, 17, 75, 211, 21, 0x526372, 12, true);
+    if (!p.notice.empty()) label(p.notice, 15, 74, 216, 22, 0x235b70, 11, true);
+    else label(info, 17, 75, 211, 21, 0x526372, 12, true);
     i.finish();
     p.dirty = false;
 }
@@ -342,12 +347,84 @@ void frame(Pet &p, LL now) {
                 audio.work(p.e.who, p.job, age);
         }
     }
+    if (!p.finished && !p.exitAt && !p.notice.empty()) {
+        rect(4, 73, 236, 30, 12, 0xfffcf2, 1, 0x27ab9e, 1);
+        label(p.notice, 9, 73, 226, 30, 0x235b70, 11, true, 1);
+    }
     i.finish();
     p.last = now;
     if (!testing)
         i.present(p.body, q.x - p.px(122), q.y - p.px(246));
 }
 LL nextLayout = 0, nextCheck = 0;
+void feedback(Pet &p, W text) {
+    p.notice = move(text);
+    p.noticeUntil = ms() + 3500;
+    p.dirty = true;
+    p.last = nextLayout = 0;
+}
+void receive(Pet &p, nav::Result result, bool wasFinished) {
+    p.navigating = false;
+    p.busyUntil = 0;
+    if (result == nav::Result::Confirmed && p.finished && wasFinished) {
+        p.leave();
+        return;
+    }
+    switch (result) {
+    case nav::Result::Confirmed:
+        feedback(p, tr(L"Conversation opened", L"已開啟對話")); break;
+    case nav::Result::Requested:
+        feedback(p, tr(L"Request sent · Check the chat", L"已送出開啟請求，請確認對話")); break;
+    case nav::Result::Focused:
+        feedback(p, tr(L"Window only · Check the chat", L"已切換視窗，請確認對話")); break;
+    default:
+        feedback(p, tr(L"Couldn’t open · Try again", L"無法開啟對話，請稍後再試")); break;
+    }
+}
+void capture(Pet &p) {
+    if (p.mini || testing || demo || p.e.target.kind != nav::Kind::ClaudeCode) return;
+    thread([id=p.e.id, generation=p.generation, target=p.e.target]() mutable {
+        try {
+            nav::captureClaude(target);
+            post([id, generation, target=move(target)] {
+                auto pet = findId(id);
+                if (pet && pet->generation == generation && !pet->request) pet->e.target = target;
+            });
+        } catch (...) {}
+    }).detach();
+}
+void activate(Pet &p) {
+    if (!pref.navigate || (p.e.id.starts_with("sample-") && p.e.target.kind == nav::Kind::None)) {
+        if (p.finished) p.leave();
+        else p.hello = ms();
+        return;
+    }
+    if (p.e.target.kind == nav::Kind::None) {
+        feedback(p, tr(L"No conversation available", L"找不到對應的對話"));
+        return;
+    }
+    if (p.navigating || p.nextClick > ms() || p.exitAt) return;
+    p.navigating = true;
+    p.nextClick = ms() + 1200;
+    p.busyUntil = ms() + 8000;
+    feedback(p, tr(L"Opening conversation…", L"正在開啟對話…"));
+    thread([id=p.e.id, generation=p.generation, request=++p.request,
+            target=p.e.target, done=bool(p.finished)]() mutable {
+        auto result = nav::Result::Failed;
+        try {
+            if (!testing && !demo && target.kind == nav::Kind::ClaudeCode && target.hostSession.empty() && !target.cliPid)
+                nav::captureClaude(target);
+            result = nav::open(target, done);
+        } catch (...) {}
+        post([id, generation, request, done, result, target=move(target)] {
+            auto pet = findId(id);
+            if (pet && pet->generation == generation && pet->request == request) {
+                pet->e.target = target;
+                receive(*pet, result, done && pet->busyUntil && pref.navigate);
+            }
+        });
+    }).detach();
+}
 void tick(LL now) {
     if (pool.empty())
         return;
@@ -369,6 +446,16 @@ void tick(LL now) {
     }
     for (auto &o : pool) {
         auto &p = *o;
+        if (p.busyUntil && now >= p.busyUntil) {
+            p.busyUntil = 0;
+            feedback(p, tr(L"Unable to verify conversation", L"無法確認是否開啟對話"));
+        }
+        if (p.noticeUntil && now >= p.noticeUntil) {
+            p.notice.clear();
+            p.noticeUntil = 0;
+            p.dirty = true;
+            nextLayout = 0;
+        }
         if (p.mini && !p.exitAt) {
             auto root = findId(p.e.parent);
             if (!root)
@@ -436,11 +523,14 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return DefWindowProcW(w, m, a, b);
     auto &p = *ptr;
     auto q = cursor();
+    const bool close = w == p.card && GET_X_LPARAM(b) >= p.px(203) && GET_X_LPARAM(b) < p.px(237) &&
+                       GET_Y_LPARAM(b) >= p.px(5) && GET_Y_LPARAM(b) < p.px(38);
     switch (m) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_LBUTTONDOWN:
-        if (!p.mini && !p.exitAt) {
+        if (!p.exitAt) {
+            p.pressedClose = close;
             SetCapture(w);
             p.drag = true;
             p.moved = false;
@@ -456,7 +546,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             int dx = q.x - p.press.x, dy = q.y - p.press.y;
             if (abs(dx) + abs(dy) > 4)
                 p.moved = true;
-            if (p.moved) {
+            if (p.moved && !p.mini && !p.pressedClose) {
                 p.pinned = true;
                 bound(p, {p.start.x + dx, p.start.y + dy});
                 p.dirty = true;
@@ -477,13 +567,16 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (p.drag) {
             p.drag = false;
             ReleaseCapture();
-            if (p.moved) {
-                snap(p);
-                nextLayout = 0;
-            } else if (p.finished)
-                p.leave();
-            else
-                p.hello = ms();
+            if (p.moved || abs(q.x - p.press.x) + abs(q.y - p.press.y) > 4) {
+                if (p.moved && !p.mini && !p.pressedClose) {
+                    snap(p);
+                    nextLayout = 0;
+                }
+            } else if (p.pressedClose || close) {
+                if (p.pressedClose && close) p.leave();
+            } else if (p.mini) {
+                if (auto parent = findId(p.e.parent); parent && pref.navigate) activate(*parent);
+            } else activate(p);
         }
         return 0;
     case WM_CAPTURECHANGED:
@@ -545,7 +638,14 @@ void event(Event e) {
             p->born = now - 1350;
             p->hello = now;
         }
+        static unsigned long long generation = 0;
+        p->generation = ++generation;
+        p->navigating = false;
+        p->request = 0;
+        p->busyUntil = p->noticeUntil = p->nextClick = 0;
+        p->notice.clear();
         p->e = e;
+        capture(*p);
         p->activeAt = now;
         if (!testing)
             SetTimer(host, 2, 32, nullptr);
@@ -589,6 +689,7 @@ void event(Event e) {
         p->leave();
         return;
     }
+    if (!p->navigating) { p->notice.clear(); p->noticeUntil = 0; }
     p->e.phase = e.phase;
     p->e.tokens = e.tokens;
     p->e.summary = e.summary;

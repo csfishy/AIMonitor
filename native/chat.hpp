@@ -213,7 +213,13 @@ void monitor() {
                 if (s.id.empty()) {
                     s.start = now;
                     s.id = "chat:" + to_string((uintptr_t)w) + ":" + to_string(now);
-                    emit({who, Begin, s.id});
+                    Event start{who, Begin, s.id};
+                    auto &target = start.target;
+                    target.kind = who ? nav::Kind::ClaudeChat : nav::Kind::ChatGPT;
+                    target.window = w;
+                    GetWindowThreadProcessId(w, &target.pid);
+                    target.created = nav::processStart(target.pid);
+                    emit(move(start));
                 }
             } else if (!s.id.empty()) {
                 if (!s.idle)

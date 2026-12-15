@@ -128,6 +128,9 @@ void act(Action id) {
         pref.pets = !pref.pets;
         togglePets();
         break;
+    case OpenConversation:
+        pref.navigate = !pref.navigate;
+        break;
     case SoundSwitch:
         pref.sound = !pref.sound;
         if (!pref.sound)
