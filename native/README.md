@@ -1,6 +1,8 @@
-# AI Monitor 原生 C++ 版 v0.3.0
+# AI Monitor 原生 C++ 版 v0.3.1
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
+
+本版修正了 Codex 啟動子任務時，主精靈誤顯示「已停止」及舊結果卡重複出現的問題。精靈視窗會在第一幀繪製成功後才顯示。
 
 首次從 v0.2.8 或更舊版本升級時，請先在舊版關閉「開機時自動啟動」並結束程式。啟動新版後，可從系統匣右鍵選單重新啟用。供早期測試版更新的 `AIMonitor-native.exe` 與正式單檔內容相同，擇一執行即可。
 

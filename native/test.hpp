@@ -89,12 +89,11 @@ int selfTest() {
                 .left == 20,
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
-    check(updates::decode(parse(R"({"tag_name":"v0.3.0","assets":[{"name":"AIMonitor-win-x64.exe","size":122}]})"))
-              .tag.empty(),
-          "Ignore current release");
     J asset = {{"name","AIMonitor-win-x64.exe"}, {"size",122}, {"digest","sha256:" + S(64,'0')}};
-    J future = {{"tag_name","v0.3.1"},{"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.3.1", "Accept next Windows x64 release");
+    J current = {{"tag_name","v0.3.1"},{"assets", J::array({asset})}};
+    check(updates::decode(current).tag.empty(), "Ignore current release");
+    J future = {{"tag_name","v0.3.2"},{"assets", J::array({asset})}};
+    check(updates::decode(future).tag == "v0.3.2", "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();

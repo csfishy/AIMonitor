@@ -6,7 +6,9 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.3.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.0) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**[v0.3.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.1) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+
+**Fixed in v0.3.1** — Starting a Codex helper no longer makes the parent task appear stopped or brings back old result cards. Companion windows stay hidden until their first frame is ready.
 
 The single executable is about **12.9 MiB**. It runs without a .NET installation or an installer. The native renderer uses the original six companion sprite sheets and all 16 sounds.
 
@@ -40,7 +42,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.3.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.3.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## System tray
 
