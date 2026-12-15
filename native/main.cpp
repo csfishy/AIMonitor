@@ -1,0 +1,406 @@
+#pragma comment(                                                                                                  \
+    linker,                                                                                                       \
+    "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#include "core.hpp"
+#include "logs.hpp"
+#include "services.hpp"
+#include "check.hpp"
+#include "draw.hpp"
+#include "chat.hpp"
+#include "sprites.hpp"
+#include "panel.hpp"
+#include "input.hpp"
+#include "companions.hpp"
+#include "updates.hpp"
+#include "test.hpp"
+NOTIFYICONDATAW icon{sizeof(icon)};
+UINT created = RegisterWindowMessageW(L"TaskbarCreated");
+bool installed = false;
+POINT anchor() {
+    NOTIFYICONIDENTIFIER id{sizeof(id), host, 1};
+    RECT r{};
+    if (SUCCEEDED(Shell_NotifyIconGetRect(&id, &r)))
+        return {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    auto area = workArea(cursor());
+    return {area.right - 36, area.bottom - 1};
+}
+void refreshTray() {
+    if (testing || !host)
+        return;
+    Surface img;
+    img.begin(32, 32);
+    W tip = demo ? L"AI Monitor · Demo" : L"AI Monitor";
+    for (int j = 0; j < 2; j++) {
+        auto &q = quotas[j];
+        float y = 4 + 14.f * j;
+        rect(2, y, 28, 10, 0, 0x878f9e);
+        rect(4, y + 2, 24, 6, 0, 0x2a313e);
+        auto &v = q.period[q.period[1].left >= 0];
+        if (v.left > 0)
+            rect(4, y + 2, max(2.f, round(24 * v.left / 100.f)), 6, 0, j ? 0xfa9d6b : 0x42d8b8);
+        else if (!v.left) {
+        } else
+            for (int k = 0; k < 4; k++)
+                rect(5 + k * 6.f, y + 4, 4, 2, 1, 0xc2c6cc);
+        tip += L"\n" + ui::provider(j);
+        for (int k = 0; k < 2; k++) {
+            auto &l = q.period[k];
+            tip += k ? tr(L"  W ", L"  週 ") : L" 5h ";
+            tip += l.left < 0 ? L"—" : to_wstring(l.left) + L"%";
+            if (l.reset > 0)
+                tip += L" " + date(l.reset, k ? L"%m/%d %H:%M" : L"%H:%M");
+        }
+    }
+    img.finish();
+    BYTE mask[128]{};
+    ICONINFO ii{TRUE, 0, 0, CreateBitmap(32, 32, 1, 1, mask), img.bmp};
+    auto previous = icon.hIcon;
+    icon.hIcon = CreateIconIndirect(&ii);
+    DeleteObject(ii.hbmMask);
+    icon.hWnd = host;
+    icon.uID = 1;
+    icon.uCallbackMessage = TRAY;
+    icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    wcsncpy_s(icon.szTip, tip.c_str(), _TRUNCATE);
+    installed = Shell_NotifyIconW(installed ? NIM_MODIFY : NIM_ADD, &icon) != 0;
+    if (previous)
+        DestroyIcon(previous);
+}
+void alert(W title, W body) {
+    if (!installed)
+        return;
+    auto n = icon;
+    n.uFlags = NIF_INFO;
+    n.dwInfoFlags = NIIF_INFO;
+    wcsncpy_s(n.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(n.szInfo, body.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
+const wchar_t *runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+void pollData() {
+    refresh(0);
+    refresh(1);
+    refreshPanel();
+    if (IsWindowVisible(panel))
+        logs::scan();
+}
+LL sampleAt = 0;
+int sampleStep = 0;
+void sample() {
+    if (!pref.pets || sampleAt)
+        return;
+    sampleAt = ms();
+    sampleStep = 0;
+    activity({0, Begin, "sample-A", {}, "demo-codex"});
+    SetTimer(host, 5, 200, nullptr);
+}
+void sampleTick() {
+    LL t = ms() - sampleAt;
+    if (!pref.pets) {
+        KillTimer(host, 5);
+        sampleAt = 0;
+        return;
+    }
+    if (t > 1400 && sampleStep == 0) {
+        activity({1, Begin, "sample-B", {}, "demo-claude"});
+        sampleStep++;
+    }
+    if (t > 3000 && sampleStep == 1) {
+        activity({0, Begin, "sample-child", "sample-A"});
+        sampleStep++;
+    }
+    if (t > 5000 && sampleStep == 2) {
+        activity({1, Guide, "sample-B"});
+        sampleStep++;
+    }
+    if (t > 7500 && sampleStep == 3) {
+        activity({0, Done, "sample-child", "sample-A", {}, {}, 1400});
+        sampleStep++;
+    }
+    if (t > 9400 && sampleStep == 4) {
+        activity({0, Done, "sample-A", {}, {}, tr(L"Demo · Tests passed.", L"示範任務 · 已完成測試。"), 2800, t});
+        sampleStep++;
+    }
+    if (t > 11800) {
+        activity({1,
+                  Done,
+                  "sample-B",
+                  {},
+                  {},
+                  tr(L"Demo · Report ready.", L"示範任務 · 報告已整理完成。"),
+                  6538,
+                  t - 1400});
+        KillTimer(host, 5);
+        sampleAt = 0;
+    }
+}
+void menu() {
+    HMENU h = CreatePopupMenu();
+    auto add = [&](int id, W name, bool checked = false, bool disabled = false) {
+        AppendMenuW(h, (checked ? MF_CHECKED : 0) | (disabled ? MF_GRAYED : 0), id, name.c_str());
+    };
+    DWORD len = 0;
+    bool startup = RegGetValueW(HKEY_CURRENT_USER, runKey, L"AIMonitorNative", RRF_RT_REG_SZ, nullptr, nullptr,
+                                &len) == ERROR_SUCCESS;
+    add(1, tr(L"Refresh", L"立即更新額度"), false, demo);
+    add(2, tr(L"Start with Windows", L"開機時自動啟動"), startup, demo);
+    add(3, tr(L"Preview companions", L"預覽精靈互動"), false, !pref.pets || sampleAt);
+    AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
+    add(4, tr(L"Check for updates", L"檢查更新"), false, demo || updates::busy);
+    add(5, tr(L"Automatic update checks", L"自動檢查更新"), pref.autoCheck, demo);
+    if (!updates::next.tag.empty())
+        add(6, tr(L"Install ", L"安裝 ") + wide(updates::next.tag), false, updates::busy);
+    add(7, tr(L"GitHub releases", L"GitHub 發行版本"));
+    AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
+    add(8, tr(L"Exit", L"結束"));
+    SetForegroundWindow(host);
+    auto p = cursor();
+    int i = TrackPopupMenu(h, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, host, nullptr);
+    DestroyMenu(h);
+    PostMessageW(host, WM_NULL, 0, 0);
+    switch (i) {
+    case 1:
+        pollData();
+        break;
+    case 2: {
+        W path = L"\"" + exe.wstring() + L"\"";
+        auto err = startup ? RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, L"AIMonitorNative")
+                           : RegSetKeyValueW(HKEY_CURRENT_USER, runKey, L"AIMonitorNative", REG_SZ, path.c_str(),
+                                             DWORD(2 * path.size() + 2));
+        if (err)
+            alert(L"AI Monitor", tr(L"Startup setting failed", L"無法變更開機啟動設定"));
+        break;
+    }
+    case 3:
+        sample();
+        break;
+    case 4:
+        updates::check(true);
+        break;
+    case 5:
+        pref.autoCheck = !pref.autoCheck;
+        ui::save();
+        if (pref.autoCheck)
+            updates::check(false);
+        break;
+    case 6:
+        updates::install();
+        break;
+    case 7:
+        openLink(L"https://github.com/csfishy/AIMonitor/releases");
+        break;
+    case 8:
+        DestroyWindow(host);
+        break;
+    }
+}
+LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
+    if (m == created && created) {
+        installed = false;
+        refreshTray();
+        return 0;
+    }
+    switch (m) {
+    case TRAY:
+        if (b == WM_LBUTTONUP) {
+            if (IsWindowVisible(panel))
+                ShowWindow(panel, SW_HIDE);
+            else
+                ui::show();
+        } else if (b == WM_RBUTTONUP)
+            menu();
+        return 0;
+    case DISPATCH:
+        dispatch();
+        return 0;
+    case WM_TIMER:
+        if (a == 8) {
+            static int step = 0;
+            static bool ok = true;
+            ofstream log("smoke.log", step ? ios::app : ios::trunc);
+            auto test = [&](bool value, const char *name) {
+                ok &= value;
+                log << name << " " << (value ? "OK" : "FAIL") << endl;
+            };
+            auto click = [](int x, int y) {
+                auto l = MAKELPARAM(int(x * ui::scale), int(y * ui::scale));
+                SendMessageW(panel, WM_LBUTTONDOWN, 0, l);
+                SendMessageW(panel, WM_LBUTTONUP, 0, l);
+            };
+            if (step == 0) {
+                test(installed && IsWindowVisible(panel), "Tray and panel");
+                RECT actual{};
+                auto point = anchor();
+                auto work = workArea(point);
+                long margin = lround(8 * dpiAt(point));
+                test(GetWindowRect(panel, &actual) && work.right - actual.right == margin &&
+                     work.bottom - actual.bottom == margin, "Panel bottom-right margins");
+                click(521, 29);
+                test(ui::dialog == 1, "Settings");
+                click(325, 160);
+                test(!zh(), "Language");
+                click(409, 468);
+                click(425, 95);
+                test(ui::which == 1, "Claude");
+                click(145, 223);
+                test(ui::history, "History");
+                click(43, 223);
+                test(!ui::history, "Tasks");
+                ShowWindow(panel, SW_HIDE);
+            }
+            if (step == 5) {
+                auto p = pets::findId("sample-A");
+                test(p && IsWindowVisible(p->body), "Body");
+                if (p) {
+                    SendMessageW(p->body, WM_MOUSEMOVE, 0, 0);
+                    test(p->closed, "Eyes");
+                    SendMessageW(p->body, WM_MOUSELEAVE, 0, 0);
+                    test(!p->closed, "Leave");
+                }
+            }
+            if (step == 9) {
+                test(pets::pool.size() == 3, "Helper");
+                KillTimer(host, 5);
+                activity({0, Done, "sample-A", {}, {}, L"OK", 100, 1200});
+                activity({1, Done, "sample-B", {}, {}, L"OK", 100, 1200});
+            }
+            if (step == 11) {
+                RECT r[2]{};
+                for (int i = 0; i < 2; i++) {
+                    auto p = pets::findId(i ? "sample-B" : "sample-A");
+                    test(p && p->card && IsWindowVisible(p->card) && GetWindowRect(p->card, &r[i]), "Result");
+                    if (p && p->card) {
+                        SendMessageW(p->card, WM_LBUTTONDOWN, 0, 0);
+                        SendMessageW(p->card, WM_LBUTTONUP, 0, 0);
+                        test(p->exitAt > 0, "Dismiss");
+                    }
+                }
+                test(!intersects(r[0], r[1]), "Layout");
+            }
+            if (step++ == 16) {
+                test(pets::pool.empty(), "Cleanup");
+                log << (ok ? "PASS" : "FAIL") << endl;
+                DestroyWindow(host);
+            }
+            return 0;
+        }
+        if (a == 1)
+            pollData();
+        else if (a == 2)
+            pets::tick(ms());
+        else if (a == 3 && IsWindowVisible(panel)) {
+            logs::scan();
+            refreshPanel();
+        } else if (a == 4 || a == 7) {
+            KillTimer(host, 7);
+            if (pref.autoCheck)
+                updates::check(false);
+        } else if (a == 5)
+            sampleTick();
+        else if (a == 6 && !installed)
+            refreshTray();
+        return 0;
+    case WM_SETTINGCHANGE:
+    case WM_DISPLAYCHANGE:
+        if (panel && IsWindowVisible(panel)) {
+            auto p = anchor();
+            ui::layout(workArea(p), dpiAt(p));
+            refreshPanel();
+        }
+        for (auto &o : pets::pool) {
+            pets::bound(*o, o->at);
+            o->dirty = true;
+        }
+        return 0;
+    case WM_DESTROY:
+        running = false;
+        audio.stop();
+        Shell_NotifyIconW(NIM_DELETE, &icon);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(w, m, a, b);
+}
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
+    W cmd = args;
+    bool smoke = cmd == L"--smoke-test";
+    demo = cmd == L"--demo" || smoke;
+    testing = cmd == L"--scan-check" || cmd == L"--self-test";
+    try {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        verify(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        initData();
+        if (cmd == L"--scan-check")
+            return checkScan();
+        if (cmd.starts_with(L"--restart ")) {
+            Handle old(OpenProcess(SYNCHRONIZE, FALSE, wcstoul(args + 10, nullptr, 10)));
+            if (old.h && WaitForSingleObject(old.h, 30000) != WAIT_OBJECT_0)
+                return 2;
+        }
+        Handle lock(CreateMutexW(nullptr, TRUE,
+                                 testing ? nullptr
+                                 : demo  ? L"Local\\AiMonitorNativeDemo"
+                                         : L"Local\\AiMonitorNative"));
+        if (!testing && GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (smoke)
+                return 4;
+            if (auto w = FindWindowW(L"AiNative.Host", demo ? L"Demo" : L"Native"))
+                PostMessageW(w, TRAY, 1, WM_LBUTTONUP);
+            return 0;
+        }
+        graphics();
+        if (testing)
+            return selfTest();
+        auto reg = [](const wchar_t *name, WNDPROC proc) {
+            WNDCLASSW wc{};
+            wc.hInstance = inst;
+            wc.lpfnWndProc = proc;
+            wc.lpszClassName = name;
+            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            wc.hIcon = LoadIconW(inst, MAKEINTRESOURCE(1));
+            if (!RegisterClassW(&wc))
+                throw runtime_error("RegisterClass");
+        };
+        reg(L"AiNative.Host", handler);
+        reg(L"AiNative.Panel", ui::proc);
+        reg(pets::klass, pets::proc);
+        host = CreateWindowExW(WS_EX_TOOLWINDOW, L"AiNative.Host", demo ? L"Demo" : L"Native", WS_POPUP, 0, 0, 0,
+                               0, nullptr, nullptr, inst, nullptr);
+        panel = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"AiNative.Panel", L"AI Monitor",
+                                WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
+        if (!host || !panel)
+            return 3;
+        if (demo)
+            demoData();
+        refreshTray();
+        SetTimer(host, 6, 5000, nullptr);
+        if (demo) {
+            if (smoke)
+                pref.sound = false;
+            ui::show();
+            sample();
+            if (smoke)
+                SetTimer(host, 8, 400, nullptr);
+        } else {
+            thread(logs::monitor).detach();
+            thread(chat::monitor).detach();
+            pollData();
+            SetTimer(host, 1, 300000, nullptr);
+            SetTimer(host, 3, 15000, nullptr);
+            SetTimer(host, 7, 18000, nullptr);
+            SetTimer(host, 4, 86400000, nullptr);
+        }
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        ExitProcess(0);
+    } catch (const exception &e) {
+        if (testing || smoke)
+            saveFile(L"error.log", e.what());
+        else
+            MessageBoxW(nullptr, wide(e.what()).c_str(), L"AI Monitor", MB_ICONERROR);
+        return 1;
+    }
+}
