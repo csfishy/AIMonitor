@@ -6,11 +6,11 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.3.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.0) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**Latest release v0.2.8** adds 16 companion sounds. Moku, Poka and mini helpers now keep their eyes closed while you hover. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.8)
 
-The single executable is about **12.9 MiB**. It runs without a .NET installation or an installer. The native renderer uses the original six companion sprite sheets and all 16 sounds.
+See [Desktop companions](#desktop-companions) to customize animations, sounds and result cards for Codex and Claude.
 
-**Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch Moku and Poka start work, welcome a helper and show their results. Demo mode uses sample data and leaves your settings unchanged.
+The release is a portable, self-contained Windows x64 executable. It includes the .NET Desktop Runtime and requires no installer. Windows 11 x64 is recommended. See Microsoft's [.NET 10 Windows requirements](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) for supported Windows editions.
 
 ## Desktop companion demo
 
@@ -28,20 +28,6 @@ https://github.com/user-attachments/assets/83b815fb-abd3-4cd5-bf89-0e42dfa42993
 
 If a provider card shows **Quota unavailable**, select **Setup help** to see its current status, open the official guide, or copy its sign-in command. Select **Retry** after setup to refresh that provider.
 
-## Updates
-
-### Upgrading from v0.2.8 or earlier
-
-1. If **Start with Windows** is enabled, turn it off in the old tray menu. Choose **Exit**.
-2. Download and run **AIMonitor-win-x64.exe** in a writable folder. Re-enable startup from the new tray menu if desired.
-3. The native version copies missing preferences, quota history and notification settings from `%LOCALAPPDATA%\AiMonitor` into `%LOCALAPPDATA%\AiMonitorNative` on launch. Existing native settings take priority. The previous [v0.2.8 release](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.8) remains available.
-
-### Updating the native version
-
-AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
-
-The v0.3.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
-
 ## System tray
 
 <img src="docs/screenshots/tray-icon.png" width="112" height="112" alt="Enlarged AI Monitor tray icon with an upper teal usage bar and a lower orange usage bar">
@@ -50,33 +36,31 @@ The **upper teal bar is Codex** and the **lower orange bar is Claude**. Each sho
 
 ## Popup panel
 
-The panel opens at the bottom-right of the tray monitor’s work area with an 8-pixel margin at 100% scaling. It follows display scaling and stays clear of the taskbar.
-
 Click the **Codex** or **Claude** card to pick the provider for the tabs below. The selected card has a thicker outline. Both cards show their five-hour and weekly quota windows when reported.
 
 ### Tasks
 
 Each row is a completed local task. Hover over or select a row for the recorded input, cache, and output token breakdown. The task and history screenshots use example data.
 
-![Traditional Chinese Tasks tab showing a selected Codex card, both providers' quotas, and completed tasks with recorded token counts](docs/screenshots/native-tasks.png)
+![Light-mode Tasks tab showing a selected Codex card, both providers' quotas, and completed tasks with recorded token counts](docs/screenshots/tasks-light.png)
 
 ### History
 
 The chart tracks the selected provider's weekly quota over time. History begins with the first successful sample for that provider. Use **All data** to show the retained samples across reset windows, **Copy PNG** to copy the graph, or **Download CSV** to export the samples.
 
-![History tab with the Codex card selected, plotting weekly quota and showing PNG and CSV controls](docs/screenshots/native-history.png)
+![History tab with the Claude card selected, plotting weekly quota and showing PNG and CSV controls](docs/screenshots/history-light.png)
 
 ### Appearance
 
 Open the gear to switch between **English** and **繁體中文** (Traditional Chinese as used in Taiwan), choose **Light** or **Dark**, and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
 
-![Settings with theme, language, opacity, desktop companions, companion sounds and the idle limit](docs/screenshots/native-settings.png)
+![Settings with theme, language, opacity, desktop companions, companion sounds and the idle limit](docs/screenshots/settings-companion-sounds.png)
 
-Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks.
+Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks. While dragging the slider, **Esc** cancels the preview.
 
 ### Desktop companions
 
-**Desktop companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. Choose **Preview companions** from the tray menu to meet the mint cloud (Codex) and orange flame (Claude Code).
+**Desktop companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. The mint cloud (Codex) and orange flame (Claude Code) fly out to greet you when you switch companions back on.
 
 You’ll hear a soft whoosh when a companion flies out and a little pop when a mini helper appears. Listen for occasional keystrokes, pencil strokes and other sounds that match their work. A chime signals success. Each reminder motion has its own sound. A soft descending chime follows the flight back to the system tray. Companions share one channel so completion chimes take priority. You can mute them at any time without stopping the animations. [Preview all 16 sounds (WAV)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.8/AI-Monitor-Sounds.wav)
 
@@ -84,9 +68,9 @@ Each new local task gets a companion. Linked subagents appear beside it as small
 
 Each new companion and helper is assigned one random work animation and keeps it for the duration of its task. It might type at a desktop computer, operate a little machine, sweep, write with a quill, water a plant, whisk batter, or use its original work pose. Drag two companions close together to see them wave or exchange hearts. Working companions placed side by side can also high-five or pass a paper plane. After a greeting or steering reaction, each companion returns to its assigned animation. These animations are decorative.
 
-![Native work poses with normal and closed eyes](docs/screenshots/native-sprites.png)
+![The mint cloud and orange flame companions showing different work animations](docs/screenshots/companion-work.png)
 
-![A native result card with elapsed time and token count](docs/screenshots/native-result.png)
+![A finished Codex companion sending hearts below a result card with elapsed time](docs/screenshots/companion-result.png)
 
 When a task or chat reply finishes successfully, the main companion plays a random celebration, then idles with its checkmark card. The checkmark stays upright when the companion faces left. The result bubble stays in place during the idle motion and during two reminders, around 45 seconds and two minutes after completion.
 
@@ -121,25 +105,25 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
 | Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Separate subagent transcripts are outside these totals. |
 
-The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
+The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitor`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
 
 ## Build and test
 
-Install Visual Studio with **Desktop development with C++** and a Windows SDK. Run these commands from the repository root in PowerShell.
+Use the .NET 10 SDK or newer to build from source.
 
-```powershell
-.\native\build.ps1
-Set-Location .\native\bin
-Start-Process .\AIMonitor-win-x64.exe -ArgumentList '--self-test' -Wait
-Start-Process .\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
-```
+~~~powershell
+dotnet build -c Release
+dotnet .\bin\Release\net10.0-windows\win-x64\AIMonitor.dll --self-test
+~~~
 
-The first test writes sample screenshots and checks event parsing, quota calculations and companion behavior. The second briefly opens a muted preview in an interactive Windows session. Both `selftest.txt` and `smoke.log` should end with `PASS`.
+Publish a standalone Windows x64 executable from source:
 
-The C++20 source is in [native](native). The build embeds the icon, PNG artwork and PCM audio, statically links the C++ runtime and uses Win32, Direct2D, DirectWrite, WIC and WinMM.
+~~~powershell
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false
+~~~
 
 ## License
 
-[MIT](LICENSE). Based on [Tooblippe/codex-usage](https://github.com/Tooblippe/codex-usage) at commit 7801b0445f133bef3d8db0bdae1b9c5670389f4b. The native build includes [nlohmann/json](native/vendor/json-LICENSE) and the [Zstandard decoder](native/vendor/zstd-LICENSE).
+[MIT](LICENSE). Based on [Tooblippe/codex-usage](https://github.com/Tooblippe/codex-usage) at commit 7801b0445f133bef3d8db0bdae1b9c5670389f4b. Compressed transcripts use [ZstdSharp.Port](https://www.nuget.org/packages/ZstdSharp.Port/0.9.1).
 
 See the [bundled dependency notices](https://github.com/csfishy/AIMonitor/releases/latest/download/THIRD-PARTY-NOTICES.txt) for the release executable.

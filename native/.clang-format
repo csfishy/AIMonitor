@@ -1,5 +1,0 @@
-BasedOnStyle: Microsoft
-ColumnLimit: 115
-SortIncludes: Never
-BreakBeforeBraces: Attach
-AllowShortFunctionsOnASingleLine: InlineOnly
