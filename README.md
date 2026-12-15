@@ -6,11 +6,13 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.3.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.1) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**[v0.3.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.2) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
 
-**Fixed in v0.3.1** — Starting a Codex helper no longer makes the parent task appear stopped or brings back old result cards. Companion windows stay hidden until their first frame is ready.
+**New in v0.3.2** · Click a companion to return to its conversation. Hold or drag Moku and Poka to see them tuck in their paws, kick their feet and swing as you move.
 
-The single executable is about **12.9 MiB**. It runs without a .NET installation or an installer. The native renderer uses the original six companion sprite sheets and all 16 sounds.
+![Moku and Poka wiggle when picked up and bounce back to work](docs/screenshots/companion-lift.gif)
+
+The single executable is about **15.1 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and all 16 sounds.
 
 **Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch Moku and Poka start work, welcome a helper and show their results. Demo mode uses sample data and leaves your settings unchanged.
 
@@ -42,7 +44,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.3.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.3.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## System tray
 
@@ -72,7 +74,7 @@ The chart tracks the selected provider's weekly quota over time. History begins 
 
 Open the gear to switch between **English** and **繁體中文** (Traditional Chinese as used in Taiwan), choose **Light** or **Dark**, and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
 
-![Settings with theme, language, opacity, desktop companions, companion sounds and the idle limit](docs/screenshots/native-settings.png)
+![Settings with theme, language, opacity, desktop companions, sounds, conversation navigation and the idle limit](docs/screenshots/native-settings.png)
 
 Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks.
 
@@ -102,7 +104,13 @@ A new Codex or Claude Code turn with the same conversation ID reuses the compani
 
 ![Finished companions showing upright checkmarks, and pairs carrying a box, running a machine and sweeping together](docs/screenshots/companion-interactions-v0.2.4.png)
 
-At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or companion to dismiss it. **Idle companion limit** (閒置主精靈上限) keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
+At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the companion or its card to open the conversation. A finished companion waves and flies back to the tray once the opening request is accepted or the window comes forward. If opening fails, the card stays for another try. Use **×** to dismiss without opening anything.
+
+**Open conversation on click** is on by default. Turn it off in Settings to restore click-to-dismiss. Clicking a working companion leaves it on screen. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up without opening a chat.
+
+Codex and Claude Code desktop sessions use conversation IDs when available. ChatGPT and Claude general chat can only restore the original window. A running Claude CLI session can focus its terminal, while an ended session may resume in a new terminal. The app cannot always verify which conversation is displayed.
+
+ **Idle companion limit** (閒置主精靈上限) keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
 
 The feature follows local JSONL updates while enabled. Timing, steering, waiting states and subagent links depend on the events written by the client. The result card uses local text and requires no extra model requests. Elapsed time falls back to the observed interval if the log omits timing information.
 

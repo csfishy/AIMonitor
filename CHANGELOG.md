@@ -1,5 +1,12 @@
 # AI Monitor
 
+## [v0.3.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.2) · 2026-12-15
+
+- Click a companion or result card to open the associated conversation. Finished companions fly back to the tray after the app accepts the request or the original window comes forward. Failed attempts keep the result card available.
+- Click **×** to dismiss without opening a chat. Turn off **Open conversation on click** in Settings to restore the previous behavior.
+- Hold or drag Moku and Poka to see them wiggle and swing. Release to bounce back to work.
+- General chat can only restore its original window. An accepted request does not guarantee that the desktop app selected the intended conversation.
+
 ## [v0.3.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.1) · 2026-12-15
 
 - Fixed false Codex stops and duplicate result cards caused by copied parent events in subagent transcripts.
