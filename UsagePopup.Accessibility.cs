@@ -53,6 +53,7 @@ internal sealed partial class UsagePopup
         public override string? Description => part switch
         {
             Part.DesktopCompanions => owner.CompanionDescription,
+            Part.CompanionSounds => owner.CompanionSoundsDescription,
             Part.IdleCompanionLimit => owner.IdleLimitDescription,
             _ => null,
         };
@@ -62,7 +63,7 @@ internal sealed partial class UsagePopup
             Part.Tasks or Part.History => AccessibleRole.PageTab,
             Part.Codex or Part.Claude => AccessibleRole.RadioButton,
             Part.Light or Part.Dark or Part.English or Part.Chinese => AccessibleRole.RadioButton,
-            Part.AllHistory or Part.DesktopCompanions => AccessibleRole.CheckButton,
+            Part.AllHistory or Part.DesktopCompanions or Part.CompanionSounds => AccessibleRole.CheckButton,
             Part.Opacity or Part.IdleCompanionLimit => AccessibleRole.Slider,
             Part.Scroll => AccessibleRole.ScrollBar,
             Part.TaskList => AccessibleRole.List,
@@ -84,6 +85,7 @@ internal sealed partial class UsagePopup
                 if (part == Part.Light && owner._appearance.Light || part == Part.Dark && !owner._appearance.Light
                     || part == Part.English && !owner.Words.Chinese || part == Part.Chinese && owner.Words.Chinese
                     || part == Part.DesktopCompanions && owner.DesktopCompanions
+                    || part == Part.CompanionSounds && owner.CompanionSounds
                     || part == Part.AllHistory && owner._allHistory) state |= AccessibleStates.Checked;
                 return state;
             }

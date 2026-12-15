@@ -11,7 +11,8 @@ internal sealed partial class UsagePopup : Form
     private const int RowHeight = 28;
 
     private enum Part { Settings, Codex, Claude, Tasks, History, TaskList, Scroll, AllHistory, Copy, Csv,
-        Light, Dark, English, Chinese, Opacity, DesktopCompanions, IdleCompanionLimit, Done, CodexHelp, ClaudeHelp, GuideDocs, GuideCopy, GuideRetry }
+        Light, Dark, English, Chinese, Opacity, DesktopCompanions, CompanionSounds, IdleCompanionLimit, Done,
+        CodexHelp, ClaudeHelp, GuideDocs, GuideCopy, GuideRetry }
 
     private readonly record struct Target(Part Part, Rectangle Bounds, string Name, bool Enabled = true);
     private sealed record PanelLayout(Rectangle Surface, Rectangle Codex, Rectangle Claude, Rectangle ContentCard,
@@ -62,11 +63,16 @@ internal sealed partial class UsagePopup : Form
     internal UiLanguage Language => _appearance.Language;
     internal event Action? LanguageChanged;
     internal bool DesktopCompanions => _appearance.DesktopCompanions;
+    internal bool CompanionSounds => _appearance.CompanionSounds;
     // A transient slider preview must never dismiss result cards if a task starts mid-drag.
     internal int IdleCompanionLimit => _pressed == Part.IdleCompanionLimit && _sliderBeforeDrag is int saved
         ? saved : _appearance.IdleCompanionLimit;
     internal event Action? DesktopCompanionsChanged;
+    internal event Action? CompanionSoundsChanged;
     private string CompanionDescription => T("Show a companion for each active agent.", "AI 執行任務時，在桌面顯示互動精靈。");
+    private string CompanionSoundsDescription => CompanionSounds && !DesktopCompanions
+        ? T("Enable desktop companions to hear sounds.", "啟用桌面互動後，精靈才會播放音效。")
+        : T("Cues for arrival, work, finish and reminders.", "飛出、工作、完工或提醒時播放音效。");
     private string IdleLimitDescription => T("At task start or finish, close the oldest extras first.",
         "任務開始或結束時，超過上限就先收起最早完成的精靈。");
     private UiText Words => new(Language);
@@ -357,16 +363,23 @@ internal sealed partial class UsagePopup : Form
             int card = Math.Min(388, width - 36);
             const int settingsHeight = 428;
             settings = new Rectangle((width - card) / 2, (height - settingsHeight) / 2, card, settingsHeight);
+            // Keep the card within the smallest supported height by sharing one row for theme and language.
+            int choiceWidth = (card / 2 - 30) / 2;
+            int themeX = settings.Left + 16;
+            int languageX = settings.Left + card / 2 + 8;
+            Rectangle Choice(int x) => new(x, settings.Y + 76, choiceWidth, 29);
             active =
             [
-                new(Part.Light, new Rectangle(settings.X + 16, settings.Y + 76, 90, 29), T("Light", "淺色"), !highContrast),
-                new(Part.Dark, new Rectangle(settings.X + 112, settings.Y + 76, 90, 29), T("Dark", "深色"), !highContrast),
-                new(Part.English, new Rectangle(settings.X + 16, settings.Y + 136, 90, 29), "English"),
-                new(Part.Chinese, new Rectangle(settings.X + 112, settings.Y + 136, 90, 29), "繁體中文"),
-                new(Part.Opacity, new Rectangle(settings.X + 16, settings.Y + 196, settings.Width - 77, 30),
+                new(Part.Light, Choice(themeX), T("Light", "淺色"), !highContrast),
+                new(Part.Dark, Choice(themeX + choiceWidth + 6), T("Dark", "深色"), !highContrast),
+                new(Part.English, Choice(languageX), "English"),
+                new(Part.Chinese, Choice(languageX + choiceWidth + 6), "繁體中文"),
+                new(Part.Opacity, new Rectangle(settings.X + 16, settings.Y + 136, settings.Width - 77, 30),
                     T("Panel opacity", "面板不透明度"), !highContrast),
-                new(Part.DesktopCompanions, new Rectangle(settings.X + 10, settings.Y + 232, settings.Width - 20, 48),
+                new(Part.DesktopCompanions, new Rectangle(settings.X + 10, settings.Y + 172, settings.Width - 20, 48),
                     T("Desktop companions", "啟用桌面互動")),
+                new(Part.CompanionSounds, new Rectangle(settings.X + 10, settings.Y + 224, settings.Width - 20, 48),
+                    T("Companion sounds", "精靈音效")),
                 new(Part.IdleCompanionLimit, new Rectangle(settings.X + 16, settings.Y + 306, settings.Width - 77, 30),
                     T("Idle companion limit", "閒置主精靈上限")),
                 new(Part.Done, new Rectangle(settings.Right - 91, settings.Bottom - 45, 75, 30), T("Done", "完成")),
@@ -443,7 +456,7 @@ internal sealed partial class UsagePopup : Form
             foreach (Target target in layout.Targets)
             {
                 if (target.Part is Part.Opacity or Part.IdleCompanionLimit) continue;
-                if (target.Part == Part.DesktopCompanions)
+                if (target.Part is Part.DesktopCompanions or Part.CompanionSounds)
                 {
                     DrawCompanionSwitch(graphics, target, palette);
                     continue;
@@ -589,9 +602,10 @@ internal sealed partial class UsagePopup : Form
         Box(graphics, body, 11, palette.Field, palette.Accent);
         Ink(graphics, T("Settings", "設定"), new Rectangle(body.X + 16, body.Y + 12, body.Width - 32, 27),
             palette.Ink, 18, bold: true);
-        Ink(graphics, T("Theme", "主題"), new Rectangle(body.X + 16, body.Y + 52, 180, 20), palette.Ink, 13, bold: true);
-        Ink(graphics, T("Interface language", "介面語言"), new Rectangle(body.X + 16, body.Y + 112, 180, 20),
-            palette.Ink, 13, bold: true);
+        Rectangle heading = new(body.X + 16, body.Y + 52, body.Width / 2 - 24, 20);
+        Ink(graphics, T("Theme", "主題"), heading, palette.Ink, 13, bold: true);
+        heading.X = layout.Targets.Single(target => target.Part == Part.English).Bounds.X;
+        Ink(graphics, T("Interface language", "介面語言"), heading, palette.Ink, 13, bold: true);
         DrawSlider(graphics, layout.Targets.Single(target => target.Part == Part.Opacity), palette);
         DrawSlider(graphics, layout.Targets.Single(target => target.Part == Part.IdleCompanionLimit), palette);
         Ink(graphics, IdleLimitDescription, new Rectangle(body.X + 16, body.Y + 336, body.Width - 32, 17),
@@ -636,14 +650,16 @@ internal sealed partial class UsagePopup : Form
         Rectangle label = new(row.X + 6, row.Y + 4, row.Width - 60, 20);
         Ink(graphics, target.Name, label, palette.Ink, 13, bold: true);
         label.Offset(0, 19);
-        Ink(graphics, CompanionDescription, label, palette.Muted, 11);
+        bool sounds = target.Part == Part.CompanionSounds;
+        Ink(graphics, sounds ? CompanionSoundsDescription : CompanionDescription, label, palette.Muted, 11);
 
+        bool enabled = sounds ? CompanionSounds : DesktopCompanions;
         Rectangle track = new(row.Right - 44, row.Y + 14, 38, 20);
-        Box(graphics, track, 10, DesktopCompanions ? palette.Accent : palette.Field,
-            DesktopCompanions ? palette.Accent : palette.Muted);
-        int thumbLeft = DesktopCompanions ? track.Right - 17 : track.Left + 3;
+        Box(graphics, track, 10, enabled ? palette.Accent : palette.Field,
+            enabled ? palette.Accent : palette.Muted);
+        int thumbLeft = enabled ? track.Right - 17 : track.Left + 3;
         Box(graphics, new Rectangle(thumbLeft, track.Y + 3, 14, 14), 7,
-            DesktopCompanions ? palette.Surface : palette.Muted);
+            enabled ? palette.Surface : palette.Muted);
     }
 
     private static Rectangle SliderTrack(Rectangle slider) => new(slider.X + 8, slider.Y + 12, slider.Width - 16, 4);

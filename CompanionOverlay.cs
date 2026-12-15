@@ -77,7 +77,6 @@ internal sealed class CompanionOverlay : Wpf.Window
 
     protected override void OnMouseLeftButtonDown(Input.MouseButtonEventArgs e)
     {
-        SpriteHovered?.Invoke(null);
         _pressed = CursorPosition();
         CaptureMouse();
         _dragging = false;
@@ -138,6 +137,7 @@ internal sealed class CompanionOverlay : Wpf.Window
         if (IsMouseCaptured) ReleaseMouseCapture();
         if (_dragging) Dropped?.Invoke();
         else Clicked?.Invoke();
+        UpdateHover(e);
         e.Handled = true;
     }
 

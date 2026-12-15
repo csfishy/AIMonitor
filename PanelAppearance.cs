@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace CodexUsageTray;
 
 internal sealed record PanelAppearance(bool Light, int Opacity, UiLanguage Language = UiLanguage.System,
-    bool DesktopCompanions = false, int IdleCompanionLimit = PanelAppearance.DefaultIdleCompanions)
+    bool DesktopCompanions = true, int IdleCompanionLimit = PanelAppearance.DefaultIdleCompanions,
+    bool CompanionSounds = true)
 {
     internal const int Minimum = 20;
     internal const int Maximum = 100;

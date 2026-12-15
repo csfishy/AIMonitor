@@ -10,6 +10,7 @@ internal sealed class DesktopCompanions : IDisposable
     private readonly Func<UiLanguage> _language;
     private readonly Func<int> _idleLimit;
     private readonly CompanionMeetings _meetings = new();
+    private readonly CompanionSounds _sounds = new();
     private readonly List<(string Id, Rectangle Bounds)> _ready = [];
     private readonly HashSet<string> _idle = [];
     private readonly ConcurrentQueue<AgentActivity> _incoming = new();
@@ -29,6 +30,8 @@ internal sealed class DesktopCompanions : IDisposable
         _monitor = new AgentActivityMonitor(_incoming.Enqueue);
         _timer.Tick += Tick;
     }
+
+    internal void SetSounds(bool enabled) => _sounds.Enabled = enabled;
 
     internal void Start(bool welcome)
     {
@@ -116,6 +119,7 @@ internal sealed class DesktopCompanions : IDisposable
             _layoutDue = now + 800;
             // Windows reports exclusive Direct3D sessions and presentation mode separately.
             _suspended = SHQueryUserNotificationState(out int state) == 0 && state is 3 or 4;
+            if (_suspended) _sounds.Stop();
         }
         if (now >= _meetingDue || checkPlacement)
         {
@@ -150,12 +154,13 @@ internal sealed class DesktopCompanions : IDisposable
             }
             if (checkPlacement) Place(family);
             MeetingPose? meeting = _meetings.For(key, now);
-            if (now >= _nextReminder && family.TryRemind(now, meeting))
+            if (now >= _nextReminder && family.TryRemind(now, meeting, _sounds))
                 _nextReminder = now + 2200;
             bool visible = family.BodyVisible;
-            interval = Math.Min(interval, family.Tick(now, meeting));
+            interval = Math.Min(interval, family.Tick(now, meeting, _sounds));
             newBodyWindow |= !visible && family.BodyVisible;
         }
+        _sounds.Flush(now);
         if (finished != null)
         {
             foreach (string key in finished)
@@ -323,6 +328,7 @@ internal sealed class DesktopCompanions : IDisposable
         if (_disposed) return;
         _disposed = true;
         _timer.Dispose();
+        _sounds.Stop();
         _monitor.Dispose();
         foreach (var family in _families.Values) family.Dispose();
         _families.Clear();

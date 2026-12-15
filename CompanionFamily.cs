@@ -26,8 +26,10 @@ internal sealed class CompanionFamily : IDisposable
     private long _idleDrawDue;
     private readonly HoverBlink _mainBlink = new();
     private HoverBlink? _hovered;
-    private bool _drewClosedEyes;
+    private static readonly ReminderKind[] Reminders = Enum.GetValues<ReminderKind>();
     private int _firstReminder;
+    private ReminderKind CurrentReminder => Reminders[(_firstReminder + _reminders - 1) % Reminders.Length];
+    private bool _hasFlown, _completionPending, _guidancePending;
     private DrawingGroup? _report;
     private (AgentActivity, UiLanguage, int, double?) _reportKey;
     private double? _reportPointer;
@@ -58,6 +60,8 @@ internal sealed class CompanionFamily : IDisposable
     internal bool IsClaude => _main.IsClaude;
     private long CelebrationStart => Math.Max(_finished, _arrival + Arrival);
     private bool Reminding(long now) => _reminders > 0 && now - _reminderStarted < 1550;
+    private bool Dozing(long now) => now - _started > 45000 && (now - _started) % 45000 < 1350;
+
     internal bool CanMeet(long now) => !_greeting && _hasMain
         && (_finished == 0 || now - CelebrationStart >= 1600 && _helpers.Count == 0)
         && _main.Phase != AgentPhase.Waiting && _steer == 0 && (_wave == 0 || now - _wave >= 670)
@@ -80,9 +84,10 @@ internal sealed class CompanionFamily : IDisposable
     private static bool Terminal(AgentActivity activity) =>
         activity.Phase is AgentPhase.Completed or AgentPhase.Interrupted or AgentPhase.Failed or AgentPhase.ReplyEnded;
 
-    internal void Accept(AgentActivity change)
+    internal void Accept(AgentActivity change) => Accept(change, Environment.TickCount64);
+
+    internal void Accept(AgentActivity change, long now)
     {
-        long now = Environment.TickCount64;
         if (change.ParentId != null)
         {
             if (!change.IsClaude && change.Tokens is long tokens)
@@ -103,8 +108,10 @@ internal sealed class CompanionFamily : IDisposable
                 _turnStarted = now;
                 _idleSince = null;
                 _celebration = null;
+                _completionPending = _guidancePending = false;
                 _meeting = null;
                 _reminders = 0;
+                if (_hovered != _mainBlink) OnSpriteHovered(null);
                 _helpers.Clear();
                 _childTokens.Clear();
                 _report = null;
@@ -117,12 +124,18 @@ internal sealed class CompanionFamily : IDisposable
                 _idleSince ??= System.Diagnostics.Stopwatch.GetTimestamp();
                 _finished = now;
                 if (change.Phase is AgentPhase.Completed or AgentPhase.ReplyEnded)
+                {
                     _celebration = Celebrations[Random.Shared.Next(Celebrations.Length)];
-                _firstReminder = Random.Shared.Next(3);
+                    _completionPending = _window != null;
+                }
+                _firstReminder = Random.Shared.Next(Reminders.Length);
                 foreach (var assistant in _helpers.Values) assistant.Return(now);
             }
             if (change.Phase == AgentPhase.Steered && _finished == 0)
+            {
                 _steer = Math.Max(now, _arrival + Arrival);
+                _guidancePending = true;
+            }
         }
         _atRest = false;
     }
@@ -221,15 +234,10 @@ internal sealed class CompanionFamily : IDisposable
                 break;
             }
         }
-        if (target == _hovered) return;
-        long now = Environment.TickCount64;
-        _hovered?.SetHovered(false, now);
-        _hovered = target;
-        target?.SetHovered(true, now);
-        _window?.Redraw();
+        if (HoverBlink.Switch(ref _hovered, target)) _window?.Redraw();
     }
 
-    private void Dismiss(long now)
+    internal void Dismiss(long now)
     {
         if (_goodbye != 0) return;
         EndFlight();
@@ -243,7 +251,7 @@ internal sealed class CompanionFamily : IDisposable
     internal bool Expired(long now) => (_goodbye != 0 && now - _goodbye >= Goodbye + Travel)
         || (_greeting && now - _started > 6500);
 
-    internal bool TryRemind(long now, MeetingPose? meeting)
+    internal bool TryRemind(long now, MeetingPose? meeting, CompanionSounds sounds)
     {
         if (_celebration == null || Held || Moving || meeting.HasValue || Bounds.IsEmpty ||
             _reminders >= 2 || Reminding(now) || now - CelebrationStart < (_reminders == 0 ? 45000 : 120000))
@@ -251,10 +259,17 @@ internal sealed class CompanionFamily : IDisposable
         _reminders++;
         _reminderStarted = now;
         _idleDrawDue = now;
+        sounds.Request(CurrentReminder switch
+        {
+            ReminderKind.Hop => CompanionCue.Hop,
+            ReminderKind.Sway => CompanionCue.Sway,
+            ReminderKind.Shuffle => CompanionCue.Shuffle,
+            _ => throw new InvalidOperationException()
+        });
         return true;
     }
 
-    internal int Tick(long now, MeetingPose? meeting = null)
+    internal int Tick(long now, MeetingPose? meeting, CompanionSounds sounds)
     {
         if (Bounds.IsEmpty) return 125;
         _frame = now;
@@ -263,6 +278,9 @@ internal sealed class CompanionFamily : IDisposable
         {
             // Asset decoding and cold WPF initialization must not shorten the first flight.
             _flight!.Show(0);
+            // Restoring a hidden window is not a new arrival.
+            if (!_hasFlown) sounds.Request(CompanionCue.Flight);
+            _hasFlown = true;
             _arrival = Environment.TickCount64 + Travel;
             if (_steer != 0) _steer = _arrival + Arrival;
             return 16;
@@ -283,7 +301,11 @@ internal sealed class CompanionFamily : IDisposable
         if (_goodbye != 0 && now - _goodbye >= Goodbye)
         {
             if (_window.IsVisible) _window.Hide();
-            if (_flight == null) Fly(returning: true, plane: false);
+            if (_flight == null)
+            {
+                Fly(returning: true, plane: false);
+                sounds.Request(CompanionCue.Return);
+            }
             _flight!.Show(Math.Clamp((now - _goodbye - Goodbye) / (double)Travel, 0, 1));
             return 16;
         }
@@ -293,6 +315,7 @@ internal sealed class CompanionFamily : IDisposable
             if (now - _steer < 480)
             {
                 if (_flight == null) Fly(returning: false, plane: true);
+                if (_guidancePending && _finished == 0) sounds.Request(CompanionCue.Guidance);
                 _flight!.Show((now - _steer) / 480d);
             }
             else
@@ -300,10 +323,26 @@ internal sealed class CompanionFamily : IDisposable
                 EndFlight();
                 if (now - _steer > 1470) _steer = 0;
             }
+            _guidancePending = false;
         }
 
         foreach (var (id, helper) in _helpers)
-            if (helper.Departed(now)) _helpers.Remove(id);
+        {
+            if (helper.Departed(now))
+            {
+                if (_hovered == helper.Blink) OnSpriteHovered(null);
+                _helpers.Remove(id);
+            }
+            else if (_finished == 0)
+            {
+                if (helper.BeginIntro(now, _arrival)) sounds.Request(CompanionCue.Helper);
+                if (helper.GuidancePending)
+                {
+                    if (helper.PoseAt(now, moving: false) == Pose.Paper) sounds.Request(CompanionCue.Guidance);
+                    helper.GuidancePending = false;
+                }
+            }
+        }
 
         if (_walking != 0)
         {
@@ -316,15 +355,36 @@ internal sealed class CompanionFamily : IDisposable
             if (t == 1) _walking = 0;
         }
 
+        if (_completionPending && now >= CelebrationStart)
+        {
+            // Even if a turn finished in flight, chime just once when its result appears.
+            _completionPending = false;
+            if (Successful && _goodbye == 0 && now - CelebrationStart < CompanionArt.CelebrationDuration)
+                sounds.Request(CompanionCue.Completed);
+        }
+        if (sounds.CanWork(now) && _finished == 0 && CanMeet(now))
+        {
+            if (_meeting is MeetingPose pair)
+                sounds.Cooperate(now, pair);
+            else if (!Dozing(now))
+                sounds.Work(now, _work.At(now), IsClaude);
+            foreach (Helper helper in _helpers.Values)
+            {
+                if (!sounds.CanWork(now)) break;
+                if (helper.PoseAt(now, moving: false) == null)
+                    sounds.Work(now, helper.Work.At(now), IsClaude);
+            }
+        }
+
         bool celebrating = _celebration.HasValue && now - CelebrationStart < CompanionArt.CelebrationDuration;
         bool settled = !celebrating && _meeting == null && _finished != 0 && now - _finished > 1000 && now - _arrival > Arrival
             && _helpers.Count == 0 && !Moving && !Held && _steer == 0;
         bool idleFrame = settled && Successful && now >= _idleDrawDue;
         if (idleFrame) _idleDrawDue = now + (Reminding(now) ? 16 : 108);
-        if (!_atRest || !settled || idleFrame || _drewClosedEyes != (_hovered?.IsClosed(now) == true))
+        if (!_atRest || !settled || idleFrame)
             _window.Redraw();
         _atRest = settled;
-        if (settled) return Reminding(now) ? 16 : _drewClosedEyes ? 40 : 125;
+        if (settled) return Reminding(now) ? 16 : 125;
         return celebrating || Moving || now - _arrival < Arrival ? 16 : 40;
     }
 
@@ -337,6 +397,7 @@ internal sealed class CompanionFamily : IDisposable
     internal void Defer()
     {
         OnSpriteHovered(null);
+        _completionPending = false;
         EndFlight();
         _walking = 0;
         _window?.Close();
@@ -351,9 +412,7 @@ internal sealed class CompanionFamily : IDisposable
     private void Draw(DrawingContext dc)
     {
         long now = _frame;
-        long blinkTime = Environment.TickCount64;
-        bool blink = _mainBlink.IsClosed(blinkTime);
-        _drewClosedEyes = _hovered?.IsClosed(blinkTime) == true;
+        bool blink = _mainBlink.IsClosed;
         double time = (now + _offset) / 1000d;
         double entry = Math.Clamp((now - _arrival) / (double)Arrival, 0, 1);
         double exit = _goodbye == 0 ? 0 : Math.Clamp((now - _goodbye - 320) / 270d, 0, 1);
@@ -405,7 +464,7 @@ internal sealed class CompanionFamily : IDisposable
                     celebrationElapsed / (double)CompanionArt.CelebrationDuration, blink);
             else if (pose == Pose.Success && Successful)
                 _art.DrawIdle(dc, Center, Ground, size, _facesLeft, time,
-                    Reminding(now) ? (_firstReminder + _reminders - 1) % 3 : -1,
+                    Reminding(now) ? CurrentReminder : null,
                     (now - _reminderStarted) / 1550d, blink);
             else if (pose is Pose special)
                 _art.Draw(dc, special, Center, Ground - hop, size, _facesLeft, blink);
@@ -414,10 +473,10 @@ internal sealed class CompanionFamily : IDisposable
             else
             {
                 _art.DrawWork(dc, _work.At(now), Center, Ground, size, _facesLeft, blink: blink);
-                if (now - _started > 45000 && (now - _started) % 45000 < 1350)
+                if (Dozing(now))
                     _art.Doze(dc, time);
             }
-            DrawHelpers(dc, now, time, reveal, blinkTime);
+            DrawHelpers(dc, now, time, reveal);
         }
         if (reveal < 1)
         {
@@ -477,7 +536,7 @@ internal sealed class CompanionFamily : IDisposable
         dc.DrawDrawing(_report);
     }
 
-    private void DrawHelpers(DrawingContext dc, long now, double time, double reveal, long blinkTime)
+    private void DrawHelpers(DrawingContext dc, long now, double time, double reveal)
     {
         int rows = (_helpers.Count + 1) / 2;
         if (rows == 0) return;
@@ -496,7 +555,7 @@ internal sealed class CompanionFamily : IDisposable
             double bottom = ground - Math.Abs(Math.Sin(beat)) * 3;
             double height = size * scale;
             helper.DrawnBounds = new(x - height / 2, bottom - height, height, height);
-            bool blink = helper.Blink.IsClosed(blinkTime);
+            bool blink = helper.Blink.IsClosed;
             if (helper.PoseAt(now, _walking != 0 || Held) is Pose pose)
                 _art.Draw(dc, pose, x, bottom, height, _facesLeft, blink);
             else
@@ -511,15 +570,29 @@ internal sealed class CompanionFamily : IDisposable
         internal HoverBlink Blink { get; } = new();
         internal System.Windows.Rect DrawnBounds { get; set; } = System.Windows.Rect.Empty;
         private long _returnAt, _paperUntil;
+        private bool _introduced;
+        internal bool GuidancePending { get; set; }
         private AgentPhase _phase;
         internal CompanionWork Work { get; } = new(started);
         internal long Started => started;
+
+        internal bool BeginIntro(long now, long arrival)
+        {
+            // Helpers can spawn during the main flight. Pop as they become visible in the mist.
+            if (_introduced || now < Math.Max(started + 40, arrival + 200)) return false;
+            _introduced = true;
+            return now - Math.Max(started, arrival) < 380 && Leaving(now) == 0;
+        }
 
         internal void Accept(AgentActivity activity, long now)
         {
             _phase = activity.Phase;
             if (Terminal(activity)) Return(now);
-            if (_phase == AgentPhase.Steered) _paperUntil = now + 1000;
+            if (_phase == AgentPhase.Steered)
+            {
+                _paperUntil = now + 1000;
+                GuidancePending = true;
+            }
         }
 
         internal void Return(long now)

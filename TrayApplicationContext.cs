@@ -64,6 +64,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         UpdateTray();
         _popup.DesktopCompanionsChanged += () => UpdateCompanions(welcome: true);
+        _popup.CompanionSoundsChanged += () => _companions?.SetSounds(_popup.CompanionSounds);
         UpdateCompanions(welcome: false);
         _pollTimer.Tick += async (_, _) => await RefreshQuotasAsync();
         _pollTimer.Start();
@@ -86,6 +87,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (_companions != null) return;
             _companions = new DesktopCompanions(_trayIcon, () => _popup.Language, () => _popup.IdleCompanionLimit);
+            _companions.SetSounds(_popup.CompanionSounds);
             _companions.Start(welcome);
         }
         else

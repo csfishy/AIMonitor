@@ -5,34 +5,25 @@ namespace CodexUsageTray;
 
 internal static class CompanionBlinkTests
 {
-    internal static void CheckHoverTiming()
+    internal static void CheckHover()
     {
-        var blink = new HoverBlink();
-        blink.SetHovered(false, 900);
-        Expect(900, false);
-        blink.SetHovered(true, 1000);
-        Expect(1000, true);
-        blink.SetHovered(true, 1100);
-        Expect(1159, true);
-        Expect(1160, false);
-        blink.SetHovered(true, 1400);
-        Expect(1400, false);
-        blink.SetHovered(false, 1410);
-        blink.SetHovered(true, 1420);
-        Expect(1420, true);
-        blink.SetHovered(false, 1430);
-        Expect(1430, false);
-        blink.SetHovered(true, 1440);
-        Expect(1440, false);
-        blink.SetHovered(false, 1760);
-        blink.SetHovered(true, 1770);
-        Expect(1770, true);
-
-        void Expect(long now, bool closed)
+        var main = new HoverBlink();
+        var helper = new HoverBlink();
+        HoverBlink? target = null;
+        HoverBlink.Switch(ref target, main);
+        for (int frame = 0; frame < 600; frame++)
         {
-            if (blink.IsClosed(now) != closed)
-                throw new InvalidOperationException($"Unexpected hover blink state at {now} ms.");
+            if (HoverBlink.Switch(ref target, main) || !main.IsClosed || helper.IsClosed)
+                throw new InvalidOperationException("The hovered sprite should keep its eyes closed without a timer.");
         }
+        HoverBlink.Switch(ref target, helper);
+        if (main.IsClosed || !helper.IsClosed)
+            throw new InvalidOperationException("Moving onto a helper did not transfer the closed-eye pose.");
+        HoverBlink.Switch(ref target, null);
+        if (helper.IsClosed || main.IsClosed)
+            throw new InvalidOperationException("Eyes stayed closed after leaving.");
+        HoverBlink.Switch(ref target, helper);
+        if (!helper.IsClosed) throw new InvalidOperationException("Immediate re-entry was ignored.");
     }
 
     internal static void Run(CompanionArt art, bool claude)
@@ -64,9 +55,9 @@ internal static class CompanionBlinkTests
             Compare(WorkKind.Bake, 390, alreadyClosed: true);
             Compare(WorkKind.Write, 1900, alreadyClosed: !claude);
             CheckFrame("completed", false, (dc, blink) =>
-                art.DrawIdle(dc, 122, 248, 128, left, 1.1, -1, 0, hoverBlink: blink));
+                art.DrawIdle(dc, 122, 248, 128, left, 1.1, null, 0, hoverBlink: blink));
             CheckFrame("natural idle blink", true, (dc, blink) =>
-                art.DrawIdle(dc, 122, 248, 128, left, 5.25, -1, 0, hoverBlink: blink));
+                art.DrawIdle(dc, 122, 248, 128, left, 5.25, null, 0, hoverBlink: blink));
 
             void Compare(WorkKind job, int ms, bool alreadyClosed = false) =>
                 CheckFrame($"{job} at {ms} ms", alreadyClosed, (dc, blink) =>

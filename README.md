@@ -6,9 +6,9 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**Latest release v0.2.7** adds a blink when you hover over a desktop companion or mini helper. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.7)
+**Latest release v0.2.8** adds 16 companion sounds. Moku, Poka and mini helpers now keep their eyes closed while you hover. [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.2.8)
 
-See [Desktop companions](#desktop-companions) to enable task animations and result cards for Codex and Claude.
+See [Desktop companions](#desktop-companions) to customize animations, sounds and result cards for Codex and Claude.
 
 The release is a portable, self-contained Windows x64 executable. It includes the .NET Desktop Runtime and requires no installer. Windows 11 x64 is recommended. See Microsoft's [.NET 10 Windows requirements](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) for supported Windows editions.
 
@@ -54,15 +54,17 @@ The chart tracks the selected provider's weekly quota over time. History begins 
 
 Open the gear to switch between **English** and **繁體中文** (Traditional Chinese as used in Taiwan), choose **Light** or **Dark**, and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
 
-![Dark-mode Settings card with theme, language, opacity, desktop companions and the idle companion limit](docs/screenshots/settings-v0.2.0.png)
+![Settings with theme, language, opacity, desktop companions, companion sounds and the idle limit](docs/screenshots/settings-companion-sounds.png)
 
 Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks. While dragging the slider, **Esc** cancels the preview.
 
 ### Desktop companions
 
-Open the gear and turn on **Desktop companions** (啟用桌面互動). The switch is off by default. The mint cloud (Codex) and orange flame (Claude Code) fly out to greet you when you turn it on.
+**Desktop companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. The mint cloud (Codex) and orange flame (Claude Code) fly out to greet you when you switch companions back on.
 
-Each new local task gets a companion. Linked subagents appear beside it as smaller helpers. Drag a group to move it. The companions look for space away from other windows and use the sides of the screen when space is limited. A paper plane signals a follow-up detected during the same turn.
+You’ll hear a soft whoosh when a companion flies out and a little pop when a mini helper appears. Listen for occasional keystrokes, pencil strokes and other sounds that match their work. A chime signals success. Each reminder motion has its own sound. A soft descending chime follows the flight back to the system tray. Companions share one channel so completion chimes take priority. You can mute them at any time without stopping the animations. [Preview all 16 sounds (WAV)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.8/AI-Monitor-Sounds.wav)
+
+Each new local task gets a companion. Linked subagents appear beside it as smaller helpers. Drag a group to move it. The companions look for space away from other windows and use the sides of the screen when space is limited. When you send additional guidance during a turn, a paper plane flies in with a short two-note chime. Mini helpers also chime when they receive guidance.
 
 Each new companion and helper is assigned one random work animation and keeps it for the duration of its task. It might type at a desktop computer, operate a little machine, sweep, write with a quill, water a plant, whisk batter, or use its original work pose. Drag two companions close together to see them wave or exchange hearts. Working companions placed side by side can also high-five or pass a paper plane. After a greeting or steering reaction, each companion returns to its assigned animation. These animations are decorative.
 
@@ -70,11 +72,11 @@ Each new companion and helper is assigned one random work animation and keeps it
 
 ![A finished Codex companion sending hearts below a result card with elapsed time](docs/screenshots/companion-result.png)
 
-When a task or chat reply finishes successfully, the main companion plays a random celebration, then idles with its checkmark card. The checkmark stays upright when the companion faces left. The result bubble stays in place during the idle motion and during two silent reminders, around 45 seconds and two minutes after completion.
+When a task or chat reply finishes successfully, the main companion plays a random celebration, then idles with its checkmark card. The checkmark stays upright when the companion faces left. The result bubble stays in place during the idle motion and during two reminders, around 45 seconds and two minutes after completion.
 
-Move the pointer onto Moku, Poka or a mini helper to see it blink once. Its eyes reopen after about 160 milliseconds as its current animation continues. When two companions overlap, the one directly under the pointer responds.
+Moku, Poka and mini helpers gently close their eyes while the pointer rests on them. Their animation continues, and their usual expression returns when the pointer moves away. When two companions overlap, the one directly under the pointer responds.
 
-![Moku and Poka in the same poses with their eyes open and during a hover blink.](docs/screenshots/companion-hover-blink.png)
+![Moku and Poka in the same poses with their eyes open and while hovered.](docs/screenshots/companion-hover-blink.png)
 
 Drop a companion close to another to bring them shoulder to shoulder when there is room. Their bodies can overlap slightly while their clickable result cards find separate spots above or nearby. Nearby pairs stay together during automatic window avoidance. New companions also have a 25% chance of looking for a free spot beside a working companion. Active side-by-side companions sometimes carry a box, run a machine or clean together, then return to their own work.
 

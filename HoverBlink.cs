@@ -1,21 +1,16 @@
 namespace CodexUsageTray;
 
+/// <summary>Exactly one sprite in the family can hold its closed-eye pose at a time.</summary>
 internal sealed class HoverBlink
 {
-    private bool _hovered;
-    private long _closedUntil, _readyAt;
+    internal bool IsClosed { get; private set; }
 
-    internal void SetHovered(bool hovered, long now)
+    internal static bool Switch(ref HoverBlink? current, HoverBlink? next)
     {
-        if (_hovered == hovered) return;
-        _hovered = hovered;
-        if (!hovered) _closedUntil = 0;
-        else if (now >= _readyAt)
-        {
-            _closedUntil = now + 160;
-            _readyAt = now + 350;
-        }
+        if (current == next) return false;
+        if (current != null) current.IsClosed = false;
+        current = next;
+        if (current != null) current.IsClosed = true;
+        return true;
     }
-
-    internal bool IsClosed(long now) => _hovered && now < _closedUntil;
 }

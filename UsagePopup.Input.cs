@@ -348,10 +348,14 @@ internal sealed partial class UsagePopup
                     AccessibilityNotifyClients(AccessibleEvents.Reorder, -1);
                 }
                 break;
-            case Part.DesktopCompanions:
-                _appearance = _appearance with { DesktopCompanions = !DesktopCompanions };
+            case Part.DesktopCompanions or Part.CompanionSounds:
+                bool sounds = part == Part.CompanionSounds;
+                _appearance = sounds
+                    ? _appearance with { CompanionSounds = !CompanionSounds }
+                    : _appearance with { DesktopCompanions = !DesktopCompanions };
                 SaveAppearance();
-                DesktopCompanionsChanged?.Invoke();
+                if (sounds) CompanionSoundsChanged?.Invoke();
+                else DesktopCompanionsChanged?.Invoke();
                 AccessibilityNotifyClients(AccessibleEvents.StateChange,
                     Array.FindIndex(LayoutPanel().Targets, target => target.Part == part));
                 break;

@@ -74,6 +74,7 @@ internal static class SelfTests
             CompanionPlacementTests.Run();
             CompanionMeetingTests.Run();
             TestCompanionSprites();
+            CompanionSoundTests.Run();
             TestIdleCompanions();
             TestCompanionOverlap();
             TestDesktopTasks();
@@ -137,7 +138,7 @@ internal static class SelfTests
 
     private static void TestCompanionSprites()
     {
-        CompanionBlinkTests.CheckHoverTiming();
+        CompanionBlinkTests.CheckHover();
         Check(CompanionArt.ResultExcerpt("**Fixed** the problem in [UI](C:/repo/File.cs). Validation passed.", new UiText(UiLanguage.English))
             == "Fixed the problem in UI.", "Companion reports should display readable result text.");
         foreach (bool claude in new[] { false, true })
@@ -155,11 +156,9 @@ internal static class SelfTests
                 foreach (double t in new[] { .22, .5, .79 })
                     CheckDrawing(kind.ToString(), dc => art.DrawCelebration(dc, kind, Pose.Success, 122, 248, 128, claude, t));
             CompanionBlinkTests.Run(art, claude);
-            for (int reminder = -1; reminder < 3; reminder++)
-            {
-                int action = reminder;
+            CheckDrawing("Idle", dc => art.DrawIdle(dc, 122, 248, 128, claude, 5.29, null, 0));
+            foreach (ReminderKind action in Enum.GetValues<ReminderKind>())
                 CheckDrawing("Idle reminder", dc => art.DrawIdle(dc, 122, 248, 128, claude, 5.29, action, .38));
-            }
 
             static void CheckDrawing(string name, Action<System.Windows.Media.DrawingContext> draw)
             {
@@ -193,6 +192,7 @@ internal static class SelfTests
     private static void TestIdleCompanions()
     {
         var art = new CompanionArt(false);
+        CompanionSoundTests.CheckFamily(art);
         Dictionary<string, CompanionFamily> families = [];
         foreach (string key in new[] { "active", "waiting", "latest", "oldest", "other", "child-only" })
         {
@@ -769,11 +769,19 @@ internal static class SelfTests
         try
         {
             PanelAppearanceStore settings = new(Path.Combine(directory, "appearance.json"));
-            Check(settings.Load().Opacity == 75, "First use did not default to 75 percent opacity.");
+            Check(settings.Load() is { Opacity: 75, DesktopCompanions: true, CompanionSounds: true },
+                "First use should enable desktop companions and sounds with 75 percent opacity.");
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "appearance.json"), """{"Light":false,"Opacity":66,"DesktopCompanions":true}""");
-            Check(settings.Load() is { IdleCompanionLimit: 10, DesktopCompanions: true, Opacity: 66 },
-                "Upgrading old preferences changed companion settings.");
+            string path = Path.Combine(directory, "appearance.json");
+            File.WriteAllText(path, """{"Light":false,"Opacity":66}""");
+            Check(settings.Load() is { IdleCompanionLimit: 10, DesktopCompanions: true, CompanionSounds: true, Opacity: 66 },
+                "Preferences without companion switches did not inherit both defaults.");
+            File.WriteAllText(path, """{"Light":false,"Opacity":66,"DesktopCompanions":false}""");
+            Check(settings.Load() is { DesktopCompanions: false, CompanionSounds: true },
+                "Upgrading should preserve disabled companions and default the missing sound preference to on.");
+            settings.Save(new PanelAppearance(false, 66, CompanionSounds: false));
+            Check(settings.Load() is { DesktopCompanions: true, CompanionSounds: false },
+                "A saved mute setting was lost.");
             settings.Save(new PanelAppearance(true, 64, IdleCompanionLimit: 99));
             Check(settings.Load() is { IdleCompanionLimit: 30, Opacity: 64 }, "Idle limit was not bounded.");
             settings.Save(new PanelAppearance(true, 75, UiLanguage.English));
@@ -826,6 +834,9 @@ internal static class SelfTests
             AccessibleObject codexControl = PanelChild(popup, "Codex");
             Point codexPoint = popup.PointToClient(new Point(codexControl.Bounds.Left + 5, codexControl.Bounds.Top + 5));
             PanelChild(popup, "Appearance settings").DoDefaultAction();
+            Check(PanelChild(popup, "Desktop companions").State.HasFlag(AccessibleStates.Checked)
+                && PanelChild(popup, "Companion sounds").State.HasFlag(AccessibleStates.Checked),
+                "The settings card did not show both default switches as enabled.");
             Check(HasPanelChild(popup, "English") && HasPanelChild(popup, "繁體中文") && !HasPanelChild(popup, "Tasks")
                 && popup.AccessibilityObject.Description == "Appearance settings",
                 "The settings card did not isolate accessible controls.");
@@ -1002,7 +1013,8 @@ internal static class SelfTests
         try
         {
             PanelAppearanceStore appearance = new(Path.Combine(folder, "appearance.json"));
-            appearance.Save(new PanelAppearance(false, 75, UiLanguage.English));
+            appearance.Save(new PanelAppearance(false, 75, UiLanguage.English,
+                DesktopCompanions: false, CompanionSounds: false));
             using (UsagePopup popup = new(appearance))
             {
                 popup.Location = new Point(80, 80);
@@ -1011,11 +1023,22 @@ internal static class SelfTests
                 PanelChild(popup, "繁體中文").DoDefaultAction();
                 int toggleCount = 0;
                 popup.DesktopCompanionsChanged += () => toggleCount++;
-                Check(!popup.DesktopCompanions, "Companions should start disabled.");
+                Check(!popup.DesktopCompanions, "Saved disabled companions were re-enabled.");
                 PanelChild(popup, "啟用桌面互動").DoDefaultAction();
                 Check(popup.DesktopCompanions && appearance.Load().DesktopCompanions && toggleCount == 1
                     && PanelChild(popup, "啟用桌面互動").State.HasFlag(AccessibleStates.Checked),
                     "Enabling companions did not persist and notify immediately.");
+                int soundChanges = 0;
+                popup.CompanionSoundsChanged += () => soundChanges++;
+                var sounds = PanelChild(popup, "精靈音效");
+                Check(!popup.CompanionSounds && sounds.Role == AccessibleRole.CheckButton &&
+                    !sounds.State.HasFlag(AccessibleStates.Checked), "Saved mute setting should remain off.");
+                ReplayPanelKey(popup, Keys.Tab);
+                Check(popup.AccessibilityObject.GetFocused()?.Name == "精靈音效", "Sound switch was skipped.");
+                ReplayPanelKey(popup, Keys.Space);
+                Check(popup.CompanionSounds && sounds.State.HasFlag(AccessibleStates.Checked)
+                    && appearance.Load().CompanionSounds && soundChanges == 1 && toggleCount == 1,
+                    "Enabling sound did not save independently or restarted companions.");
                 Check(popup.Language == UiLanguage.TraditionalChinese
                     && PanelChild(popup, "閒置主精靈上限").Value == "10"
                     && PanelChild(popup, "繁體中文").State.HasFlag(AccessibleStates.Checked)
@@ -1049,7 +1072,7 @@ internal static class SelfTests
                 popup.Hide();
             }
 
-            Check(appearance.Load() == new PanelAppearance(false, 75, UiLanguage.TraditionalChinese, true),
+            Check(appearance.Load() == new PanelAppearance(false, 75, UiLanguage.TraditionalChinese, true, CompanionSounds: true),
                 "Saving the language changed the theme or opacity.");
             using UsagePopup reopened = new(appearance);
             reopened.Show();
@@ -1060,6 +1083,16 @@ internal static class SelfTests
             PanelChild(reopened, "Desktop companions").DoDefaultAction();
             Check(!reopened.DesktopCompanions && !appearance.Load().DesktopCompanions,
                 "Disabling companions did not persist.");
+            AccessibleObject soundSwitch = PanelChild(reopened, "Companion sounds");
+            Check(reopened.CompanionSounds && soundSwitch.State.HasFlag(AccessibleStates.Checked)
+                && soundSwitch.Description?.Contains("Enable desktop companions") == true,
+                "Companion sound preference was lost when switching language or disabling companions.");
+            Point soundPoint = reopened.PointToClient(new Point(soundSwitch.Bounds.Right - 25,
+                soundSwitch.Bounds.Top + soundSwitch.Bounds.Height / 2));
+            ReplayPanelMouse(reopened, 0x0201, soundPoint);
+            ReplayPanelMouse(reopened, 0x0202, soundPoint);
+            Check(!reopened.CompanionSounds && !appearance.Load().CompanionSounds,
+                "Clicking the sound switch did not save the preference.");
             PanelChild(reopened, "Done").DoDefaultAction();
             Check(HasPanelChild(reopened, "History"), "Switching from Chinese back to English failed.");
             string tray = TrayApplicationContext.FormatTooltip(UsageSnapshot.Initial(), UsageSnapshot.Initial(),
