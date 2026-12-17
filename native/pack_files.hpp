@@ -1,5 +1,4 @@
 #pragma once
-#define MINIZ_NO_DEFLATE_APIS
 #define MINIZ_NO_ZLIB_APIS
 #define MINIZ_NO_STDIO
 #include "vendor/miniz.h"

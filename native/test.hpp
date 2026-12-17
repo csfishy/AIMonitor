@@ -148,10 +148,10 @@ int selfTest() {
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
     J asset = {{"name", "AIMonitor-win-x64.exe"}, {"size", 122}, {"digest", "sha256:" + S(64, '0')}};
-    J current = {{"tag_name", "v0.4.0"}, {"assets", J::array({asset})}};
+    J current = {{"tag_name", "v0.4.1"}, {"assets", J::array({asset})}};
     check(updates::decode(current).tag.empty(), "Ignore current release");
-    J future = {{"tag_name", "v0.4.1"}, {"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.4.1", "Accept next Windows x64 release");
+    J future = {{"tag_name", "v0.4.2"}, {"assets", J::array({asset})}};
+    check(updates::decode(future).tag == "v0.4.2", "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
@@ -179,13 +179,17 @@ int selfTest() {
     for (int i = 0; i < SoundCount; i++)
         check(res(201 + i).size > 44, "PCM");
     loadArt();
-    ui::dialog = 4;
-    ui::draw();
-    saveFile(L"packs.png", ui::screen.png());
+    packs::restore({});
+    manager::init();
+    manager::render(1000, 700, 1);
+    saveFile(L"packs.png", manager::screen.png());
     pref.lang = 2;
     pref.light = false;
-    ui::draw();
-    saveFile(L"packs-zh.png", ui::screen.png());
+    ui::theme();
+    manager::init();
+    manager::render(1000, 700, 1);
+    saveFile(L"packs-zh.png", manager::screen.png());
+    manager::selected.reset();
     ui::dialog = 1;
     for (auto &a : packs::defaults) {
         check(a->jobs.size() == 7, "Seven work timelines");
@@ -205,8 +209,14 @@ int selfTest() {
                       "meeting.6"})
             check(&a->resolve(key) == &a->resolve("idle"), "Idle-only fallback");
         check(a->supports(0) && !a->supports(1), "Provider compatibility");
-        auto scratch = fs::current_path() / L"pack-test-storage";
-        packs::selectPack(0, a, &files, scratch);
+        auto scratch = fs::current_path() / (L"test-" + to_wstring(ms()));
+        packs::restore(scratch);
+        auto next = packs::library;
+        next.add(files, a);
+        next.use(a->id, 0);
+        packs::commit(next);
+        auto output = scratch / L"export.aimon-pet";
+        check(saveFile(output, packs::zip(files)) && packs::collect(output) == files, "Round trip ZIP");
         packs::active[0].reset();
         packs::restore(scratch);
         check(packs::active[0] && packs::active[0]->id == "test.pet" && packs::active[1] == packs::defaults[1],
@@ -217,7 +227,59 @@ int selfTest() {
         check(packs::active[0] == packs::defaults[0] && !packs::error[0].empty(), "Corruption restores built-in");
         check(saveFile(scratch / L"Packs" / wide(snapshot) / L"manifest.json", files.at("manifest.json")),
               "Repair test snapshot");
-        packs::selectPack(0, packs::defaults[0], nullptr, scratch);
+        check(saveFile(scratch / L"PackSettings.json", J{{"codex", snapshot}, {"claude", ""}}.dump()),
+              "Write v0.4.0 settings");
+        packs::restore(scratch);
+        check(packs::active[0]->id == "test.pet", "Upgrade previous selection");
+        manager::init();
+        manager::change(manager::Candidate0);
+        manager::change(manager::Mode0);
+        manager::change(manager::Mode1);
+        auto original = packs::forTask(0);
+        check(original->id == "test.pet" && packs::forTask(1) == packs::defaults[1],
+              "Empty pool falls back independently");
+        auto updated = files;
+        auto m = J::parse(files.at("manifest.json"));
+        m["version"] = "1.1.0";
+        m["name"] = "Updated";
+        updated["manifest.json"] = m.dump();
+        auto update = scratch / L"update.aimon-pet";
+        check(saveFile(update, packs::zip(updated)), "Build upgrade");
+        manager::importFile(update, false, true);
+        check(original->ver == "1.0.0" && packs::forTask(0)->ver == "1.1.0", "Upgrade pins existing pets");
+        packs::restore(scratch);
+        check(packs::library.shuffle[0] && packs::library.entries.at("test.pet").favorite &&
+                  packs::forTask(0)->ver == "1.1.0",
+              "Persist favorites and modes");
+        auto old = packs::library;
+        old.rollback("test.pet", 1);
+        packs::commit(old);
+        check(packs::active[0]->ver == "1.0.0" && packs::library.entries.at("test.pet").versions.size() == 2,
+              "Reversible rollback");
+        auto broken = packs::installed[0];
+        check(saveFile(scratch / L"Packs" / wide(broken) / L"manifest.json", "{}"), "Corrupt active edition");
+        packs::restore(scratch);
+        check(packs::active[0]->ver == "1.1.0" && packs::active[0]->id == "test.pet",
+              "Recover last valid edition");
+        auto working = packs::active[0];
+        auto dir = scratch / L"Packs" / wide(packs::installed[0]);
+        auto erase = packs::library;
+        erase.remove("test.pet");
+        packs::commit(erase);
+        check(fs::is_directory(dir) && working->ver == "1.1.0" && packs::forTask(0) == packs::defaults[0],
+              "Delayed cleanup");
+        working.reset();
+        manager::selected.reset();
+        packs::cleanup();
+        check(!fs::exists(dir), "Retire unused snapshot");
+        bool failed = false;
+        try {
+            erase.remove("builtin.moku");
+        } catch (...) {
+            failed = true;
+        }
+        check(failed, "Built-in removal rejected");
+        packs::restore({});
     }
     Surface sheet;
     sheet.begin(7 * 150, 600);

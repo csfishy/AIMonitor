@@ -47,7 +47,7 @@ def draw(pose):
         oval(x,268,26,14,'#FFB2BF',None)
         line([(x-8,264),(x-11,270)],'white',3)
     for x in (199,321):
-        if pose in ('blink','workblink') or joy:
+        if pose in ('blink','workblink','bakeblink') or joy:
             d.arc([x-17,226,x+17,258],187,351,ink,8)
         else:
             oval(x,243,15,22,ink,None)
@@ -61,6 +61,18 @@ def draw(pose):
     if held:
         for x,h in [(96,365+step),(413,365-step)]:oval(x,h,37,29,'#FFF4FF')
         star(444,190-step,22)
+    elif pose.startswith('bake'):
+        # Batter bowl, spoon and two alternating paws.
+        shift=22 if pose=='bake1' else -14
+        oval(306,395,101,36,'#F7A8AD')
+        d.pieslice([205,318,407,477],0,180,'#FFACC3',ink,7)
+        oval(306,395,94,26,'#FFF0CC',ink,6)
+        line([(312+shift,399),(367+shift,306)],ink,19)
+        line([(312+shift,397),(367+shift,306)],'#E2AE76',9)
+        oval(353+shift,335,32,29,'#fff6ff')
+        oval(210,400,31,26,'#fff6ff')
+        star(304,446,21)
+        star(440,259+shift,17)
     elif pose.startswith('work'):
         d.rounded_rectangle([153,407,465,454],20,'#6A6199',ink,7)
         d.rounded_rectangle([281,324,464,437],22,'#9BBDEB',ink,7)
@@ -105,3 +117,20 @@ with wave.open(str(pack/'sounds/chime.wav'),'wb') as sound:
 with zipfile.ZipFile(root/'Luma.aimon-pet','w',zipfile.ZIP_DEFLATED) as z:
     for p in sorted(pack.rglob('*')):
         if p.is_file():z.write(p,p.relative_to(pack))
+
+# The alternate edition has its own new baking poses. Do not mutate the v1.0 files.
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as tmp:
+    base=pack
+    pack=Path(tmp)
+    (pack/'sprites').mkdir()
+    for p in ('bake0','bake1','bakeblink'):draw(p)
+    m['version']='1.1.0'
+    m['minAppVersion']='0.4.1'
+    a['work.bake']=action(['bake0','bake1','bake0','bake1'],255,particles='bake',sound='builtin.bake')
+    for f in a['work.bake']['frames']:f['closedFile']='sprites/bakeblink.png'
+    with zipfile.ZipFile(root/'Luma-1.1.0.aimon-pet','w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('manifest.json',json.dumps(m,indent=2,ensure_ascii=False))
+        for folder in (base,pack):
+            for p in sorted(folder.rglob('*')):
+                if p.is_file() and p.name!='manifest.json':z.write(p,p.relative_to(folder))

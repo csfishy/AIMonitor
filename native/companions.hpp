@@ -730,7 +730,7 @@ void event(Event e) {
         if (!p) {
             p = pool.emplace_back(make_unique<Pet>()).get();
             p->mini = mini;
-            p->art = parent ? parent->art : packs::active[e.who];
+            p->art = parent ? parent->art : packs::forTask(e.who);
             p->job = rnd(int(p->art->jobs.size()));
             if (!testing) {
                 p->body = window(p);

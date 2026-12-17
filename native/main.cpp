@@ -13,6 +13,7 @@
 #include "input.hpp"
 #include "companions.hpp"
 #include "updates.hpp"
+#include "manager.hpp"
 #include "test.hpp"
 NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -204,6 +205,10 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     switch (m) {
     case TRAY:
         if (b == WM_LBUTTONUP) {
+            if (manager::window) {
+                manager::open();
+                return 0;
+            }
             if (IsWindowVisible(panel))
                 ShowWindow(panel, SW_HIDE);
             else
@@ -215,6 +220,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
         dispatch();
         return 0;
     case WM_TIMER:
+        if (a == 6)
+            packs::cleanup();
         if (a == 8) {
             static int step = 0;
             static bool ok = true;
@@ -240,8 +247,68 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 click(521, 29);
                 test(ui::dialog == 1, "Settings");
                 click(345, 94);
-                test(ui::dialog == 4, "Companion packs");
-                click(401, 480);
+                auto center = manager::window;
+                test(center && IsWindow(center), "Companion center created");
+                test(center && IsWindowVisible(center), "Companion center visible");
+                if (center) {
+                    saveFile(L"center.png", manager::screen.png());
+                    if (manager::selected && !packs::library.entries.at(manager::id).builtin()) {
+                        // Send a real shell drop payload for an already installed demo file.
+                        auto &v = packs::library.entries.at(manager::id).versions.front();
+                        auto path = fs::absolute(L"drop.aimon-pet");
+                        auto data = packs::library.files(v);
+                        test(saveFile(path, packs::zip(data)), "Export installed demo");
+                        W file = path.wstring();
+                        auto memory = GlobalAlloc(GHND, sizeof(DROPFILES) + (file.size() + 2) * sizeof(wchar_t));
+                        auto drop = (DROPFILES *)GlobalLock(memory);
+                        if (drop) {
+                            drop->pFiles = sizeof(DROPFILES);
+                            drop->fWide = TRUE;
+                            memcpy(drop + 1, file.data(), file.size() * sizeof(wchar_t));
+                            GlobalUnlock(memory);
+                            auto key = manager::id;
+                            manager::selectId(packs::defaults[0]->id);
+                            SendMessageW(center, WM_DROPFILES, (WPARAM)memory, 0);
+                            test(manager::id == key && packs::library.entries.at(key).versions.size() == 1,
+                                 "Drop selects existing pack without duplication");
+                        } else
+                            test(false, "Shell drop memory");
+                    }
+                    auto press = [&](int code, bool drag = false) {
+                        UpdateWindow(center);
+                        auto buttons = manager::buttons;
+                        for (auto &btn : buttons)
+                            if (btn.code == code) {
+                                auto r = btn.area;
+                                auto at = MAKELPARAM(int((r.left + r.right) * manager::zoom / 2),
+                                                     int((r.top + r.bottom) * manager::zoom / 2));
+                                SendMessageW(center, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                                if (drag) {
+                                    SendMessageW(center, WM_MOUSEMOVE, MK_LBUTTON, at);
+                                    test(manager::lift.held != 0, "Preview lift");
+                                }
+                                SendMessageW(center, WM_LBUTTONUP, 0, at);
+                                return;
+                            }
+                        test(false, "Missing center button");
+                    };
+                    press(manager::Star);
+                    press(manager::Favorites);
+                    test(manager::favorites && manager::listing.size() == 1, "Favorite filter");
+                    press(manager::All);
+                    press(manager::Flip);
+                    test(manager::left, "Mirror preview");
+                    press(manager::Next);
+                    test(manager::action == 2, "Change preview action");
+                    press(manager::Stage, true);
+                    test(!manager::lift.held && manager::lift.dropped, "Preview release");
+                    press(manager::Candidate0);
+                    press(manager::Mode0);
+                    test(packs::library.shuffle[0] && packs::forTask(0)->id == manager::id, "Random favorites");
+                    press(manager::Mode0);
+                    press(manager::Star);
+                }
+                SendMessageW(manager::window, WM_CLOSE, 0, 0);
                 test(ui::dialog == 1, "Back from packs");
                 click(325, 160);
                 test(!zh(), "Language");
@@ -440,13 +507,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     bool validate = argv && argc == 3 && W(argv[1]) == L"--validate-pack";
     bool smoke =
         cmd == L"--smoke-test" || (argv && argc == 4 && W(argv[1]) == L"--smoke-test" && W(argv[2]) == L"--pack");
-    bool preview = argv && argc == 4 && (W(argv[1]) == L"--demo" || smoke) && W(argv[2]) == L"--pack";
+    bool centerDemo = argv && ((argc == 2 && W(argv[1]) == L"--demo-center") ||
+                               (argc == 4 && W(argv[1]) == L"--demo-center" && W(argv[2]) == L"--pack"));
+    bool preview =
+        argv && argc == 4 && (W(argv[1]) == L"--demo" || centerDemo || smoke) && W(argv[2]) == L"--pack";
     fs::path selectedPack;
     if (validate || preview)
         selectedPack = argv[argc - 1];
     if (argv)
         LocalFree(argv);
-    demo = preview || cmd == L"--demo" || smoke;
+    demo = centerDemo || preview || cmd == L"--demo" || smoke;
     testing = validate || cmd == L"--scan-check" || cmd == L"--self-test";
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -471,6 +541,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             return 0;
         }
         graphics();
+        if (demo)
+            packs::restore({});
         if (validate || preview) {
             packs::preview(fs::absolute(selectedPack));
             if (validate) {
@@ -517,6 +589,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         reg(L"AiNative.Host", handler);
         reg(L"AiNative.Panel", ui::proc);
         reg(pets::klass, pets::proc);
+        reg(manager::klass, manager::proc);
         host = CreateWindowExW(WS_EX_TOOLWINDOW, L"AiNative.Host", demo ? L"Demo" : L"Native", WS_POPUP, 0, 0, 0,
                                0, nullptr, nullptr, inst, nullptr);
         panel = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"AiNative.Panel", L"AI Monitor",
@@ -530,8 +603,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         if (demo) {
             if (smoke)
                 pref.sound = false;
-            ui::show();
-            sample();
+            if (centerDemo) {
+                ui::theme();
+                ui::layout(workArea(cursor()), dpiAt(cursor()));
+                manager::open();
+            } else {
+                ui::show();
+                sample();
+            }
             if (smoke)
                 SetTimer(host, 8, 400, nullptr);
         } else {

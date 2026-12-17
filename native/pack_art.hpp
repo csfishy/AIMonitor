@@ -124,7 +124,7 @@ struct Art {
                     name.size() <= 128 && !name.empty() && (supports(0) || supports(1)),
                 "Invalid ID, name or role");
         require(author.size() <= 256 && license.size() <= 256, "Metadata too long");
-        require(version(m.value("minAppVersion", "0.0.0")) <= array<int, 3>{0, 4, 0},
+        require(version(m.value("minAppVersion", "0.0.0")) <= array<int, 3>{0, 4, 1},
                 "Requires a newer AIMonitor");
         if (m.contains("canvas")) {
             auto &c = m.at("canvas");
