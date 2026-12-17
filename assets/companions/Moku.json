@@ -1,0 +1,1593 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.moku",
+  "name": "Moku",
+  "role": "codex",
+  "version": "1.0.0",
+  "author": "AIMonitor",
+  "license": "MIT",
+  "canvas": {
+    "width": 418,
+    "height": 418,
+    "anchor": [
+      0.5,
+      1
+    ],
+    "mirror": true
+  },
+  "anchors": {
+    "pickup": [
+      0.359375,
+      0.421875
+    ]
+  },
+  "blinkPixels": [
+    [
+      203,
+      280
+    ],
+    [
+      271,
+      275
+    ]
+  ],
+  "actions": {
+    "typing": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            0,
+            411,
+            410
+          ],
+          "eyes": [
+            [
+              0.4939173,
+              0.6707317
+            ],
+            [
+              0.6447689,
+              0.6658537
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "tap": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            0,
+            422,
+            410
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6682927
+            ],
+            [
+              0.6469194,
+              0.6634146
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "blink": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            0,
+            421,
+            410
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "mini": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            410,
+            411,
+            408
+          ],
+          "eyes": [
+            [
+              0.5742092,
+              0.5147059
+            ],
+            [
+              0.6934307,
+              0.4926471
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "carry": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            410,
+            422,
+            408
+          ],
+          "eyes": [
+            [
+              0.6682464,
+              0.4362745
+            ],
+            [
+              0.7914692,
+              0.4215686
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "paper": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            410,
+            421,
+            408
+          ],
+          "eyes": [
+            [
+              0.5320665,
+              0.5931373
+            ],
+            [
+              0.6603325,
+              0.5808824
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "success": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            818,
+            411,
+            436
+          ],
+          "eyes": [
+            [
+              0.5109489,
+              0.4954128
+            ],
+            [
+              0.6715328,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            210,
+            273,
+            73,
+            62
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "worried": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            818,
+            422,
+            436
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "wave": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "idle": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            0,
+            411,
+            410
+          ],
+          "eyes": [
+            [
+              0.4939173,
+              0.6707317
+            ],
+            [
+              0.6447689,
+              0.6658537
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "carried": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            0,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            1024,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            0,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            1024,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            0,
+            512,
+            512
+          ],
+          "durationMs": 145
+        }
+      ]
+    },
+    "meeting.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            0,
+            422,
+            410
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6682927
+            ],
+            [
+              0.6469194,
+              0.6634146
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            410,
+            421,
+            408
+          ],
+          "eyes": [
+            [
+              0.5320665,
+              0.5931373
+            ],
+            [
+              0.6603325,
+              0.5808824
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.3": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            410,
+            422,
+            408
+          ],
+          "eyes": [
+            [
+              0.6682464,
+              0.4362745
+            ],
+            [
+              0.7914692,
+              0.4215686
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.4": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5167464,
+              0.5574163
+            ],
+            [
+              0.638756,
+              0.5358852
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.5": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5215311,
+              0.5502392
+            ],
+            [
+              0.6602871,
+              0.5311005
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.6": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            818,
+            411,
+            436
+          ],
+          "eyes": [
+            [
+              0.5109489,
+              0.4954128
+            ],
+            [
+              0.6715328,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            210,
+            273,
+            73,
+            62
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            818,
+            411,
+            436
+          ],
+          "eyes": [
+            [
+              0.5109489,
+              0.4954128
+            ],
+            [
+              0.6715328,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            210,
+            273,
+            73,
+            62
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            818,
+            411,
+            436
+          ],
+          "eyes": [
+            [
+              0.5109489,
+              0.4954128
+            ],
+            [
+              0.6715328,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            210,
+            273,
+            73,
+            62
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.3": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            818,
+            411,
+            436
+          ],
+          "eyes": [
+            [
+              0.5109489,
+              0.4954128
+            ],
+            [
+              0.6715328,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            210,
+            273,
+            73,
+            62
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            833,
+            818,
+            421,
+            436
+          ],
+          "eyes": [
+            [
+              0.4655582,
+              0.5252294
+            ],
+            [
+              0.6104513,
+              0.4908257
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "work.original": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            0,
+            0,
+            411,
+            410
+          ],
+          "eyes": [
+            [
+              0.4939173,
+              0.6707317
+            ],
+            [
+              0.6447689,
+              0.6658537
+            ]
+          ],
+          "focused": true,
+          "durationMs": 200
+        },
+        {
+          "file": "sprites/Moku.png",
+          "rect": [
+            411,
+            0,
+            422,
+            410
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6682927
+            ],
+            [
+              0.6469194,
+              0.6634146
+            ]
+          ],
+          "focused": true,
+          "durationMs": 200
+        }
+      ],
+      "particles": "original",
+      "markers": [
+        {
+          "atMs": 200,
+          "sound": "builtin.original"
+        }
+      ],
+      "blink": [
+        3530,
+        2880,
+        135
+      ]
+    },
+    "work.desktop": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 40
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.6291866
+            ],
+            [
+              0.6411483,
+              0.6196172
+            ]
+          ],
+          "focused": true,
+          "durationMs": 460
+        }
+      ],
+      "particles": "desktop",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.desktop"
+        }
+      ]
+    },
+    "work.machine": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5167464,
+              0.5574163
+            ],
+            [
+              0.638756,
+              0.5358852
+            ]
+          ],
+          "focused": true,
+          "durationMs": 541
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.507177,
+              0.5430622
+            ],
+            [
+              0.6339713,
+              0.5287081
+            ]
+          ],
+          "focused": true,
+          "durationMs": 499
+        }
+      ],
+      "particles": "machine",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.machine"
+        }
+      ]
+    },
+    "work.sweep": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5215311,
+              0.5502392
+            ],
+            [
+              0.6602871,
+              0.5311005
+            ]
+          ],
+          "focused": false,
+          "durationMs": 326
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 650
+        },
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5215311,
+              0.5502392
+            ],
+            [
+              0.6602871,
+              0.5311005
+            ]
+          ],
+          "focused": false,
+          "durationMs": 324
+        }
+      ],
+      "particles": "sweep",
+      "markers": [
+        {
+          "atMs": 70,
+          "sound": "builtin.sweep"
+        }
+      ]
+    },
+    "work.write": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 340
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 340
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6220096
+            ],
+            [
+              0.6435407,
+              0.6124402
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            836,
+            418,
+            418,
+            418
+          ],
+          "durationMs": 640
+        }
+      ],
+      "particles": "write",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.write"
+        }
+      ]
+    },
+    "work.water": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4976077,
+              0.5789474
+            ],
+            [
+              0.638756,
+              0.5956938
+            ]
+          ],
+          "focused": false,
+          "durationMs": 720
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4976077,
+              0.5789474
+            ],
+            [
+              0.638756,
+              0.5956938
+            ]
+          ],
+          "focused": false,
+          "durationMs": 500
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            836,
+            0,
+            418,
+            418
+          ],
+          "durationMs": 790
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4976077,
+              0.5789474
+            ],
+            [
+              0.638756,
+              0.5956938
+            ]
+          ],
+          "focused": false,
+          "durationMs": 560
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4976077,
+              0.5789474
+            ],
+            [
+              0.638756,
+              0.5956938
+            ]
+          ],
+          "focused": false,
+          "durationMs": 330
+        }
+      ],
+      "particles": "water",
+      "markers": [
+        {
+          "atMs": 950,
+          "sound": "builtin.water"
+        }
+      ]
+    },
+    "work.bake": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5167464,
+              0.5550239
+            ],
+            [
+              0.6602871,
+              0.5502392
+            ]
+          ],
+          "focused": false,
+          "durationMs": 310
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            836,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5167464,
+              0.5550239
+            ],
+            [
+              0.6602871,
+              0.5502392
+            ]
+          ],
+          "focused": false,
+          "durationMs": 380
+        },
+        {
+          "file": "sprites/MokuHobbies.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 170
+        }
+      ],
+      "particles": "bake",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.bake"
+        }
+      ]
+    },
+    "pose.11": {
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            836,
+            0,
+            418,
+            418
+          ]
+        }
+      ]
+    },
+    "pose.14": {
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            836,
+            418,
+            418,
+            418
+          ]
+        }
+      ]
+    },
+    "pose.17": {
+      "frames": [
+        {
+          "file": "sprites/MokuWork.png",
+          "rect": [
+            836,
+            836,
+            418,
+            418
+          ]
+        }
+      ]
+    }
+  },
+  "useMiniPose": false,
+  "useBlinkPose": false
+}

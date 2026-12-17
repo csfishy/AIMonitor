@@ -84,8 +84,55 @@ void copyChart() {
     CloseClipboard();
     flash(tr(L"Copied", L"已複製"));
 }
+void choosePack(int who, bool reset) {
+    fileDialog = true;
+    try {
+        if (reset)
+            packs::selectPack(who, packs::defaults[who]);
+        else {
+            wchar_t path[32768]{};
+            OPENFILENAMEW o{sizeof(o)};
+            o.hwndOwner = panel;
+            o.lpstrFile = path;
+            o.nMaxFile = 32768;
+            o.lpstrFilter = L"Companion Pack\0*.aimon-pet;manifest.json\0";
+            o.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
+            if (GetOpenFileNameW(&o)) {
+                auto files = packs::collect(path);
+                auto art = packs::decode(files, who);
+                W msg = tr(L"Apply this third-party pack to ", L"將這個第三方模組套用至 ") + provider(who) +
+                        L"?\n\n" + clean(wide(art->name)) + L"  v" + wide(art->ver) + L"\n" +
+                        tr(L"Author: ", L"作者：") + clean(wide(art->author)) + L"\n" +
+                        tr(L"License: ", L"授權：") + clean(wide(art->license));
+                if (MessageBoxW(panel, msg.c_str(), L"AI Monitor", MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2) ==
+                    IDYES)
+                    packs::selectPack(who, art, &files);
+            }
+        }
+    } catch (const exception &e) {
+        W msg = tr(L"Could not apply pack. Current selection preserved.", L"無法套用模組，已保留原有造型。") +
+                W(L"\n\n") + clean(wide(e.what()));
+        MessageBoxW(panel, msg.c_str(), L"AI Monitor", MB_ICONWARNING);
+    }
+    fileDialog = false;
+}
 void act(Action id) {
     switch (id) {
+    case Packs:
+        loadArt();
+        dialog = 4;
+        focus = ChooseC;
+        break;
+    case PackBack:
+        dialog = 1;
+        focus = Packs;
+        break;
+    case ChooseC:
+    case ChooseA:
+    case ResetC:
+    case ResetA:
+        choosePack(id == ChooseA || id == ResetA, id == ResetC || id == ResetA);
+        break;
     case Settings:
         dialog = 1;
         focus = Light;
@@ -183,7 +230,7 @@ void key(int k) {
     keyboard = true;
     if (k == VK_ESCAPE) {
         if (dialog)
-            act(Confirm);
+            act(dialog == 4 ? PackBack : Confirm);
         else
             ShowWindow(panel, SW_HIDE);
         return;

@@ -51,19 +51,25 @@ int selfTest() {
     logs::Reader fork;
     fork.live = true;
     fork.emit = codex.emit;
-    for (auto line : {
-        R"({"type":"session_meta","payload":{"id":"helper","originator":"Codex Desktop","source":{"subagent":{"thread_spawn":{"parent_thread_id":"main"}}}}})",
-        R"({"type":"session_meta","payload":{"id":"main","originator":"Codex Desktop","source":"vscode"}})",
-        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"past","root_turn_id":"past","started_at":10}})",
-        R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"past","root_turn_id":"past"}})",
-        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"active","root_turn_id":"active","started_at":200}})",
-        R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"active","root_turn_id":"active","reason":"interrupted"}})",
-        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"mini","root_turn_id":"active","started_at":205}})"})
+    for (
+        auto line :
+        {R"({"type":"session_meta","payload":{"id":"helper","originator":"Codex Desktop","source":{"subagent":{"thread_spawn":{"parent_thread_id":"main"}}}}})",
+         R"({"type":"session_meta","payload":{"id":"main","originator":"Codex Desktop","source":"vscode"}})",
+         R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"past","root_turn_id":"past","started_at":10}})",
+         R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"past","root_turn_id":"past"}})",
+         R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"active","root_turn_id":"active","started_at":200}})",
+         R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"active","root_turn_id":"active","reason":"interrupted"}})",
+         R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"mini","root_turn_id":"active","started_at":205}})"})
         fork.line(line, 100);
     for (const auto &event : events)
-        report << "fork " << event.id << " " << (event.phase == Abort ? "ABORT" : event.phase == Begin ? "BEGIN" : "OTHER") << endl;
+        report << "fork " << event.id << " "
+               << (event.phase == Abort   ? "ABORT"
+                   : event.phase == Begin ? "BEGIN"
+                                          : "OTHER")
+               << endl;
     check(events.size() == 1 && events[0].id == "cx:mini" && events[0].parent == "cx:active" &&
-          events[0].conversation == "helper" && events[0].phase == Begin, "Fork only starts its own helper");
+              events[0].conversation == "helper" && events[0].phase == Begin,
+          "Fork only starts its own helper");
     events.clear();
     fork.line(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"mini"}})");
     check(events.size() == 1 && events[0].phase == Done && events[0].id == "cx:mini", "Helper completion");
@@ -77,35 +83,39 @@ int selfTest() {
     codex.line(R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"live","thread_id":"desktop"}})");
     check(!codex.active && events.size() == 2 && events.back().phase == Abort, "Explicit stop preserved");
     events.clear();
-    claude.line(R"({"type":"user","uuid":"u","sessionId":"thread","entrypoint":"claude-desktop","cwd":"D:/Demo","message":{"content":"sample"}})");
+    claude.line(
+        R"({"type":"user","uuid":"u","sessionId":"thread","entrypoint":"claude-desktop","cwd":"D:/Demo","message":{"content":"sample"}})");
     claude.line(
         R"({"type":"assistant","uuid":"v","parentUuid":"u","sessionId":"thread","message":{"id":"m","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":24,"output_tokens":5,"cache_read_input_tokens":8},"stop_reason":"end_turn"}})");
     check(events.size() == 2 && events.front().phase == Begin && events.back().phase == Done &&
               events.back().tokens == 37,
           "Claude live events");
     check(events.front().target.kind == nav::Kind::ClaudeCode && events.front().target.session == "thread" &&
-          events.front().target.entry == "claude-desktop" && events.front().target.cwd == L"D:/Demo",
+              events.front().target.entry == "claude-desktop" && events.front().target.cwd == L"D:/Demo",
           "Claude metadata");
     check(nav::testClaude(), "Claude routing");
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
-    check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() == unified,
+    check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==
+              unified,
           "Normalize package path before process comparison");
     const W legacy = LR"(C:\Program Files\OpenAI.Codex\app\Codex.exe)";
-    check(nav::codexCommand(unified, guid) == L"\"" + unified + L"\" --single-argument codex://threads/" + wide(guid),
+    check(nav::codexCommand(unified, guid) ==
+              L"\"" + unified + L"\" --single-argument codex://threads/" + wide(guid),
           "Unified ChatGPT protocol arguments");
     check(nav::codexCommand(legacy, guid) == L"\"" + legacy + L"\" codex://threads/" + wide(guid),
           "Legacy Codex protocol arguments");
     check(nav::codexCommand(unified, guid + " --new").empty() && nav::codexCommand(L"other.exe", guid).empty(),
           "Reject malformed navigation targets");
     check(nav::allowedUri(L"codex://threads/" + wide(guid)) &&
-          nav::allowedUri(L"claude://code/continue?session=local_" + wide(guid)) &&
-          !nav::allowedUri(L"codex://threads/" + wide(guid) + L"?new=1") &&
-          !nav::allowedUri(L"claude://resume?session=" + wide(guid)) && !nav::uuid("bad"),
+              nav::allowedUri(L"claude://code/continue?session=local_" + wide(guid)) &&
+              !nav::allowedUri(L"codex://threads/" + wide(guid) + L"?new=1") &&
+              !nav::allowedUri(L"claude://resume?session=" + wide(guid)) && !nav::uuid("bad"),
           "Deep link validation");
     check(nav::exactDocument(L"app://-/local/" + wide(guid), guid) &&
-          !nav::exactDocument(L"app://-/local/other?next=" + wide(guid), guid) &&
-          !nav::exactDocument(L"https://example.com/" + wide(guid), guid), "Exact document verification");
+              !nav::exactDocument(L"app://-/local/other?next=" + wide(guid), guid) &&
+              !nav::exactDocument(L"https://example.com/" + wide(guid), guid),
+          "Exact document verification");
     nav::Target missing;
     check(!nav::sameWindow(missing) && nav::focusOriginal(missing) == nav::Result::Failed, "Stale window");
     for (auto r : {nav::Result::Requested, nav::Result::Focused, nav::Result::Confirmed}) {
@@ -137,11 +147,11 @@ int selfTest() {
                 .left == 20,
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
-    J asset = {{"name","AIMonitor-win-x64.exe"}, {"size",122}, {"digest","sha256:" + S(64,'0')}};
-    J current = {{"tag_name","v0.3.3"},{"assets", J::array({asset})}};
+    J asset = {{"name", "AIMonitor-win-x64.exe"}, {"size", 122}, {"digest", "sha256:" + S(64, '0')}};
+    J current = {{"tag_name", "v0.4.0"}, {"assets", J::array({asset})}};
     check(updates::decode(current).tag.empty(), "Ignore current release");
-    J future = {{"tag_name","v0.3.4"},{"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.3.4", "Accept next Windows x64 release");
+    J future = {{"tag_name", "v0.4.1"}, {"assets", J::array({asset})}};
+    check(updates::decode(future).tag == "v0.4.1", "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
@@ -169,16 +179,65 @@ int selfTest() {
     for (int i = 0; i < SoundCount; i++)
         check(res(201 + i).size > 44, "PCM");
     loadArt();
+    ui::dialog = 4;
+    ui::draw();
+    saveFile(L"packs.png", ui::screen.png());
+    pref.lang = 2;
+    pref.light = false;
+    ui::draw();
+    saveFile(L"packs-zh.png", ui::screen.png());
+    ui::dialog = 1;
+    for (auto &a : packs::defaults) {
+        check(a->jobs.size() == 7, "Seven work timelines");
+        check(&a->resolve("stretch") == &a->resolve("wave"), "Future stretch fallback");
+        check(&a->resolve("work.future") == &a->resolve("typing"), "Future job fallback");
+        check(a->resolve("work.water").duration == 2900, "Water cycle");
+        check(a->resolve("work.write").at(1760).src.left == 836, "Writing frame boundary");
+    }
+    // A single transparent image must support every lifecycle state without a provider-specific sprite.
+    {
+        auto resource = res(101);
+        packs::Files files = {{"sprites/pet.png", S((char *)resource.data, resource.size)}};
+        files["manifest.json"] =
+            R"({"schemaVersion":1,"id":"test.pet","name":"Test","version":"1.0.0","role":"codex","actions":{"idle":{"frames":[{"file":"sprites/pet.png","rect":[0,0,411,410]}]}}})";
+        auto a = packs::decode(files, 0);
+        for (S key : {"carried", "work.unknown", "success", "worried", "reminder.2", "wait", "fail", "party.3",
+                      "meeting.6"})
+            check(&a->resolve(key) == &a->resolve("idle"), "Idle-only fallback");
+        check(a->supports(0) && !a->supports(1), "Provider compatibility");
+        auto scratch = fs::current_path() / L"pack-test-storage";
+        packs::selectPack(0, a, &files, scratch);
+        packs::active[0].reset();
+        packs::restore(scratch);
+        check(packs::active[0] && packs::active[0]->id == "test.pet" && packs::active[1] == packs::defaults[1],
+              "Pack restored after restart");
+        auto snapshot = packs::installed[0];
+        check(saveFile(scratch / L"Packs" / wide(snapshot) / L"manifest.json", "{}"), "Corrupt test snapshot");
+        packs::restore(scratch);
+        check(packs::active[0] == packs::defaults[0] && !packs::error[0].empty(), "Corruption restores built-in");
+        check(saveFile(scratch / L"Packs" / wide(snapshot) / L"manifest.json", files.at("manifest.json")),
+              "Repair test snapshot");
+        packs::selectPack(0, packs::defaults[0], nullptr, scratch);
+    }
     Surface sheet;
     sheet.begin(7 * 150, 600);
     for (int row = 0; row < 4; row++)
-        for (int j = 0; j < 7; j++)
-            arts[row % 2].job(j, 2100, 75 + j * 150, 148 + row * 150, 138, row > 1, row > 1);
+        for (int j = 0; j < 7; j++) {
+            // Use the v0.3.3 contact sheet order for pixel comparisons.
+            auto &art = *packs::defaults[row % 2];
+            auto key = array<S, 7>{"original", "desktop", "machine", "sweep", "write", "water", "bake"}[j];
+            auto it = find(art.jobs.begin(), art.jobs.end(), "work." + key);
+            check(it != art.jobs.end(), "Built-in work action");
+            art.job(int(it - art.jobs.begin()), 2100, 75.f + j * 150, 148.f + row * 150, 138, row > 1, row > 1);
+        }
     sheet.finish();
     saveFile(L"sprites.png", sheet.png());
-    check(carried.w == 1536 && carried.h == 1024 && carried.bitmap, "Both pickup sprite rows loaded");
-    check(pets::Lift::pose(0) == 1 && pets::Lift::pose(180) == 0 && pets::Lift::pose(470) == 2 &&
-          pets::Lift::pose(1500) == 1, "Alternate little kicks and rest");
+    auto &liftAction = packs::defaults[0]->resolve("carried");
+    auto &carried = *liftAction.at(0).image;
+    check(carried.w == 1536 && carried.h == 1024 && carried.bitmap, "Pickup sprite sheet");
+    check(liftAction.at(0).src.left == 512 && liftAction.at(180).src.left == 0 &&
+              liftAction.at(470).src.left == 1024 && liftAction.at(1500).src.left == 512,
+          "Alternate little kicks and rest");
     pets::Lift lift;
     POINT start{400, 500};
     lift.pick(1000, start);
@@ -192,8 +251,9 @@ int selfTest() {
         lift.swing(t, 100, 1.f);
     check(abs(lift.angle) < .02f, "Swing settles at rest");
     lift.release(3100);
-    check(!lift.held && lift.squash(3260) > 0 && lift.squash(3390) < 0 &&
-          !lift.landing(3500) && !lift.squash(3500), "Landing compresses then recovers");
+    check(!lift.held && lift.squash(3260) > 0 && lift.squash(3390) < 0 && !lift.landing(3500) &&
+              !lift.squash(3500),
+          "Landing compresses then recovers");
     activity({0, Begin, "a", {}, "session"});
     auto p = pets::findId("a");
     activity({0, Abort, "a", {}, "copied-session"});
@@ -201,7 +261,10 @@ int selfTest() {
     int job = p->job;
     activity({0, Guide, "a"});
     check(p->guide && p->job == job, "Steering");
+    auto prior = p->art;
+    packs::active[0] = packs::defaults[1];
     activity({0, Begin, "b", "a"});
+    check(p->art == prior && pets::findId("b")->art == prior, "Active pet and child retain original pack");
     check(pets::findId("b")->mini, "Mini");
     activity({0, Done, "b", "a", {}, {}, 120});
     activity({0, Done, "a", {}, {}, L"Demo · 測試完成，圖像與音效已載入。", 6520, 5018});
@@ -209,7 +272,8 @@ int selfTest() {
     pets::result(*p);
     saveFile(L"result.png", p->note.png());
     activity({0, Begin, "c", {}, "session"});
-    check(pets::findId("c") == p && !p->finished && p->job == job, "Reuse");
+    check(pets::findId("c") == p && !p->finished && p->job == job && p->art == prior, "Reuse");
+    packs::active[0] = prior;
     pref.limit = 1;
     activity({1, Begin, "other"});
     activity({1, Done, "other"});
@@ -221,6 +285,7 @@ int selfTest() {
         for (int j = 0; j < n; j++) {
             auto &v = *group.emplace_back(make_unique<pets::Pet>());
             v.e.who = j % 2;
+            v.art = packs::active[v.e.who];
             v.born = ms() - 10000;
             v.at = {500, 600};
         }

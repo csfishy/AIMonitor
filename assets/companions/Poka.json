@@ -1,0 +1,1604 @@
+{
+  "schemaVersion": 1,
+  "id": "builtin.poka",
+  "name": "Poka",
+  "role": "claude",
+  "version": "1.0.0",
+  "author": "AIMonitor",
+  "license": "MIT",
+  "canvas": {
+    "width": 418,
+    "height": 418,
+    "anchor": [
+      0.5,
+      1
+    ],
+    "mirror": true
+  },
+  "anchors": {
+    "pickup": [
+      0.34375,
+      0.421875
+    ]
+  },
+  "blinkPixels": [
+    [
+      213,
+      262
+    ],
+    [
+      288,
+      262
+    ]
+  ],
+  "actions": {
+    "typing": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            0,
+            404,
+            410
+          ],
+          "eyes": [
+            [
+              0.5371287,
+              0.6390244
+            ],
+            [
+              0.6955446,
+              0.6487805
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "tap": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            0,
+            410,
+            410
+          ],
+          "eyes": [
+            [
+              0.504878,
+              0.6341463
+            ],
+            [
+              0.6609756,
+              0.6463415
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "blink": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            0,
+            440,
+            410
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "mini": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            410,
+            404,
+            408
+          ],
+          "eyes": [
+            [
+              0.5618812,
+              0.4681373
+            ],
+            [
+              0.6930693,
+              0.4362745
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "carry": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            410,
+            410,
+            408
+          ],
+          "eyes": [
+            [
+              0.5268293,
+              0.4289216
+            ],
+            [
+              0.6585366,
+              0.4068627
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "paper": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            410,
+            440,
+            408
+          ],
+          "eyes": [
+            [
+              0.5227273,
+              0.5465686
+            ],
+            [
+              0.6590909,
+              0.5294118
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "success": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            818,
+            404,
+            436
+          ],
+          "eyes": [
+            [
+              0.539604,
+              0.4977064
+            ],
+            [
+              0.720297,
+              0.4816514
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            218,
+            280,
+            72,
+            61
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "worried": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            818,
+            410,
+            436
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "wave": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "idle": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            0,
+            404,
+            410
+          ],
+          "eyes": [
+            [
+              0.5371287,
+              0.6390244
+            ],
+            [
+              0.6955446,
+              0.6487805
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "carried": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            0,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            1024,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            0,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            1024,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        },
+        {
+          "file": "sprites/Carried.png",
+          "rect": [
+            512,
+            512,
+            512,
+            512
+          ],
+          "durationMs": 145
+        }
+      ]
+    },
+    "meeting.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            0,
+            410,
+            410
+          ],
+          "eyes": [
+            [
+              0.504878,
+              0.6341463
+            ],
+            [
+              0.6609756,
+              0.6463415
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            410,
+            440,
+            408
+          ],
+          "eyes": [
+            [
+              0.5227273,
+              0.5465686
+            ],
+            [
+              0.6590909,
+              0.5294118
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.3": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            410,
+            410,
+            408
+          ],
+          "eyes": [
+            [
+              0.5268293,
+              0.4289216
+            ],
+            [
+              0.6585366,
+              0.4068627
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.4": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4114833,
+              0.5717703
+            ],
+            [
+              0.5502392,
+              0.5574163
+            ]
+          ],
+          "focused": true,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.5": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4545455,
+              0.5263158
+            ],
+            [
+              0.6052632,
+              0.5047847
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "meeting.6": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            818,
+            404,
+            436
+          ],
+          "eyes": [
+            [
+              0.539604,
+              0.4977064
+            ],
+            [
+              0.720297,
+              0.4816514
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            218,
+            280,
+            72,
+            61
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            818,
+            404,
+            436
+          ],
+          "eyes": [
+            [
+              0.539604,
+              0.4977064
+            ],
+            [
+              0.720297,
+              0.4816514
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            218,
+            280,
+            72,
+            61
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            818,
+            404,
+            436
+          ],
+          "eyes": [
+            [
+              0.539604,
+              0.4977064
+            ],
+            [
+              0.720297,
+              0.4816514
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            218,
+            280,
+            72,
+            61
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "party.3": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            818,
+            404,
+            436
+          ],
+          "eyes": [
+            [
+              0.539604,
+              0.4977064
+            ],
+            [
+              0.720297,
+              0.4816514
+            ]
+          ],
+          "focused": false,
+          "upright": [
+            218,
+            280,
+            72,
+            61
+          ],
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.0": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.1": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "reminder.2": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            814,
+            818,
+            440,
+            436
+          ],
+          "eyes": [
+            [
+              0.4522727,
+              0.5344037
+            ],
+            [
+              0.6045455,
+              0.483945
+            ]
+          ],
+          "focused": false,
+          "durationMs": 1000
+        }
+      ]
+    },
+    "work.original": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            0,
+            0,
+            404,
+            410
+          ],
+          "eyes": [
+            [
+              0.5371287,
+              0.6390244
+            ],
+            [
+              0.6955446,
+              0.6487805
+            ]
+          ],
+          "focused": true,
+          "durationMs": 200
+        },
+        {
+          "file": "sprites/Poka.png",
+          "rect": [
+            404,
+            0,
+            410,
+            410
+          ],
+          "eyes": [
+            [
+              0.504878,
+              0.6341463
+            ],
+            [
+              0.6609756,
+              0.6463415
+            ]
+          ],
+          "focused": true,
+          "durationMs": 200
+        }
+      ],
+      "particles": "original",
+      "markers": [
+        {
+          "atMs": 200,
+          "sound": "builtin.write"
+        }
+      ],
+      "blink": [
+        3530,
+        2880,
+        135
+      ]
+    },
+    "work.desktop": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 40
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4497608,
+              0.5933014
+            ],
+            [
+              0.5933014,
+              0.5933014
+            ]
+          ],
+          "focused": true,
+          "durationMs": 460
+        }
+      ],
+      "particles": "desktop",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.desktop"
+        }
+      ]
+    },
+    "work.machine": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4114833,
+              0.5717703
+            ],
+            [
+              0.5502392,
+              0.5574163
+            ]
+          ],
+          "focused": true,
+          "durationMs": 541
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4114833,
+              0.5717703
+            ],
+            [
+              0.5502392,
+              0.5574163
+            ]
+          ],
+          "focused": true,
+          "durationMs": 499
+        }
+      ],
+      "particles": "machine",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.machine"
+        }
+      ]
+    },
+    "work.sweep": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4545455,
+              0.5263158
+            ],
+            [
+              0.6052632,
+              0.5047847
+            ]
+          ],
+          "focused": false,
+          "durationMs": 326
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 650
+        },
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4545455,
+              0.5263158
+            ],
+            [
+              0.6052632,
+              0.5047847
+            ]
+          ],
+          "focused": false,
+          "durationMs": 324
+        }
+      ],
+      "particles": "sweep",
+      "markers": [
+        {
+          "atMs": 70,
+          "sound": "builtin.sweep"
+        }
+      ]
+    },
+    "work.write": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6124402
+            ],
+            [
+              0.6507177,
+              0.6052632
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.492823,
+              0.6124402
+            ],
+            [
+              0.6411483,
+              0.6076555
+            ]
+          ],
+          "focused": true,
+          "durationMs": 340
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6124402
+            ],
+            [
+              0.6507177,
+              0.6052632
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.492823,
+              0.6124402
+            ],
+            [
+              0.6411483,
+              0.6076555
+            ]
+          ],
+          "focused": true,
+          "durationMs": 340
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5023923,
+              0.6124402
+            ],
+            [
+              0.6507177,
+              0.6052632
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.492823,
+              0.6124402
+            ],
+            [
+              0.6411483,
+              0.6076555
+            ]
+          ],
+          "focused": true,
+          "durationMs": 270
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            836,
+            418,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4880383,
+              0.5239234
+            ],
+            [
+              0.6435407,
+              0.5119617
+            ]
+          ],
+          "focused": false,
+          "durationMs": 640
+        }
+      ],
+      "particles": "write",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.write"
+        }
+      ]
+    },
+    "work.water": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.5430622
+            ],
+            [
+              0.6507177,
+              0.5311005
+            ]
+          ],
+          "focused": false,
+          "durationMs": 720
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4856459,
+              0.5382775
+            ],
+            [
+              0.638756,
+              0.5358852
+            ]
+          ],
+          "focused": false,
+          "durationMs": 500
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            836,
+            0,
+            418,
+            418
+          ],
+          "durationMs": 790
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4856459,
+              0.5382775
+            ],
+            [
+              0.638756,
+              0.5358852
+            ]
+          ],
+          "focused": false,
+          "durationMs": 560
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            0,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.5,
+              0.5430622
+            ],
+            [
+              0.6507177,
+              0.5311005
+            ]
+          ],
+          "focused": false,
+          "durationMs": 330
+        }
+      ],
+      "particles": "water",
+      "markers": [
+        {
+          "atMs": 950,
+          "sound": "builtin.water"
+        }
+      ]
+    },
+    "work.bake": {
+      "loop": true,
+      "frames": [
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            0,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4880383,
+              0.5215311
+            ],
+            [
+              0.6483254,
+              0.5023923
+            ]
+          ],
+          "focused": false,
+          "durationMs": 310
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 160
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            836,
+            836,
+            418,
+            418
+          ],
+          "eyes": [
+            [
+              0.4784689,
+              0.5143541
+            ],
+            [
+              0.638756,
+              0.492823
+            ]
+          ],
+          "focused": false,
+          "durationMs": 380
+        },
+        {
+          "file": "sprites/PokaHobbies.png",
+          "rect": [
+            418,
+            836,
+            418,
+            418
+          ],
+          "durationMs": 170
+        }
+      ],
+      "particles": "bake",
+      "markers": [
+        {
+          "atMs": 0,
+          "sound": "builtin.bake"
+        }
+      ]
+    },
+    "pose.11": {
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            836,
+            0,
+            418,
+            418
+          ]
+        }
+      ]
+    },
+    "pose.14": {
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            836,
+            418,
+            418,
+            418
+          ]
+        }
+      ]
+    },
+    "pose.17": {
+      "frames": [
+        {
+          "file": "sprites/PokaWork.png",
+          "rect": [
+            836,
+            836,
+            418,
+            418
+          ]
+        }
+      ]
+    }
+  },
+  "useMiniPose": false,
+  "useBlinkPose": false
+}

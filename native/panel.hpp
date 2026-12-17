@@ -26,7 +26,13 @@ enum Action {
     Confirm,
     Docs,
     CopyCmd,
-    Retry
+    Retry,
+    Packs,
+    ChooseC,
+    ChooseA,
+    ResetC,
+    ResetA,
+    PackBack
 };
 struct Target {
     Action id;
@@ -253,9 +259,38 @@ void slider(Action id, float y, W name, int low, int high, int v) {
     if (!contrast || id != Opacity)
         target(id, box(98, y, 311, 30), name);
 }
+void packDialog() {
+    auto &p = colors;
+    label(tr(L"Companion packs", L"精靈模組"), 98, 82, 350, 28, p.ink, 18, true);
+    label(tr(L"Choose a pack for each provider.", L"為每個來源選擇專屬的精靈造型。"), 98, 115, 352, 20, p.muted,
+          12);
+    for (int i = 0; i < 2; i++) {
+        float y = 147.f + 132 * i;
+        rect(98, y, 356, 122, 9, p.surface, 1, p.edge, 1);
+        auto &art = *packs::active[i];
+        art.paint("idle", 0, 144, y + 95, 82, false, false);
+        label(provider(i), 194, y + 9, 224, 22, i ? p.warn : p.accent, 14, true);
+        label(clean(wide(art.name)) + L"  ·  v" + wide(art.ver), 194, y + 32, 242, 21, p.ink, 13, true);
+        label(!packs::error[i].empty() ? tr(L"Load failed · using default", L"載入失敗，已套用內建造型")
+              : packs::active[i] == packs::defaults[i]
+                  ? tr(L"Built-in", L"內建精靈")
+                  : tr(L"Local pack", L"本機模組") + L"  ·  " + clean(wide(art.author), 22),
+              194, y + 53, 243, 18, p.muted, 11);
+        button(i ? ChooseA : ChooseC, 194, y + 78, 118, 30, tr(L"Choose file…", L"選擇模組…"), true);
+        button(i ? ResetA : ResetC, 320, y + 78, 120, 30, tr(L"Use default", L"還原內建"));
+    }
+    label(tr(L"Open a .aimon-pet file or a folder’s manifest.json.",
+             L"選擇 .aimon-pet 或模組資料夾內的 manifest.json。"),
+          98, 414, 360, 22, p.muted, 12);
+    label(demo ? tr(L"Demo only. Settings won't be saved.", L"示範模式僅供試用，不會儲存。")
+               : tr(L"Applies to newly created companions.", L"僅套用至新出現的精靈，現有精靈維持原造型。"),
+          98, 439, 360, 21, p.muted, 12);
+    button(PackBack, 356, 469, 98, 30, tr(L"Back", L"返回設定"));
+}
 void settings() {
     auto &p = colors;
     label(tr(L"Settings", L"設定"), 98, 81, 330, 27, p.ink, 18, true);
+    button(Packs, 300, 80, 154, 29, tr(L"Companion packs", L"精靈模組"));
     label(tr(L"Theme", L"主題"), 98, 121, 160, 20, p.ink, 13, true);
     label(tr(L"Interface language", L"介面語言"), 284, 121, 160, 20, p.ink, 13, true);
     button(Light, 98, 145, 82, 29, tr(L"Light", L"淺色"), pref.light);
@@ -268,17 +303,19 @@ void settings() {
         auto id = i == 2 ? OpenConversation : i ? SoundSwitch : Companions;
         bool on = i == 2 ? pref.navigate : i ? pref.sound : pref.pets;
         W title = i == 2 ? tr(L"Open conversation on click", L"點擊精靈開啟對話")
-                          : i ? tr(L"Companion sounds", L"精靈音效") : tr(L"Desktop companions", L"啟用桌面互動");
+                  : i    ? tr(L"Companion sounds", L"精靈音效")
+                         : tr(L"Desktop companions", L"啟用桌面互動");
         if (hover == id)
             rect(92, y, 368, 48, 6, p.selected);
         label(title, 98, y + 4, 304, 20, p.ink, 13, true);
-        label(
-            i == 2 ? tr(L"Click a companion or result. × only dismisses.", L"點精靈或結果卡回到對話，按 × 只收起精靈。") :
-            i ? (!pref.pets && pref.sound
-                     ? tr(L"Enable desktop companions to hear sounds.", L"啟用桌面互動後，精靈才會播放音效。")
-                     : tr(L"Cues for arrival, work, finish and reminders.", L"飛出、工作、完工或提醒時播放音效。"))
-              : tr(L"Show a companion for each active agent.", L"AI 執行任務時，在桌面顯示互動精靈。"),
-            98, y + 23, 310, 20, p.muted, 11);
+        label(i == 2 ? tr(L"Click a companion or result. × only dismisses.",
+                          L"點精靈或結果卡回到對話，按 × 只收起精靈。")
+              : i    ? (!pref.pets && pref.sound
+                            ? tr(L"Enable desktop companions to hear sounds.", L"啟用桌面互動後，精靈才會播放音效。")
+                            : tr(L"Cues for arrival, work, finish and reminders.",
+                                 L"飛出、工作、完工或提醒時播放音效。"))
+                     : tr(L"Show a companion for each active agent.", L"AI 執行任務時，在桌面顯示互動精靈。"),
+              98, y + 23, 310, 20, p.muted, 11);
         rect(416, y + 14, 38, 20, 10, on ? p.accent : p.field, 1, on ? p.accent : p.muted, 1);
         dot(on ? 444.f : 426.f, y + 24, 7, on ? p.surface : p.muted);
         target(id, box(92, y, 368, 48), title);
@@ -376,12 +413,15 @@ void draw() {
     if (dialog) {
         targets.clear();
         rect(1, 1, 550, 564, 12, 0, .7f);
-        rect(82, 69, 388, dialog == 1 ? 448 : 428, 11, p.field, 1, p.accent, 1);
-        if (dialog == 1)
+        rect(82, 69, 388, dialog == 1 || dialog == 4 ? 448 : 428, 11, p.field, 1, p.accent, 1);
+        if (dialog == 4)
+            packDialog();
+        else if (dialog == 1)
             settings();
         else
             help();
-        button(Confirm, 379, dialog == 1 ? 469 : 452, 75, 30, tr(L"Done", L"完成"));
+        if (dialog != 4)
+            button(Confirm, 379, dialog == 1 ? 469 : 452, 75, 30, tr(L"Done", L"完成"));
     }
     screen.finish();
 }

@@ -201,7 +201,9 @@ struct Sprite {
         verify(rt->CreateBitmap(SizeU(w, h), pixels.data(), w * 4, props, &bitmap));
     }
     void load(int id, unsigned alphaFloor = 0) {
-        auto resource = res(id);
+        loadBytes(res(id), alphaFloor);
+    }
+    void loadBytes(Resource resource, unsigned alphaFloor = 0) {
         ComPtr<IWICStream> stream;
         verify(wic->CreateStream(&stream));
         verify(stream->InitializeFromMemory(resource.data, resource.size));
@@ -214,7 +216,8 @@ struct Sprite {
         verify(cv->Initialize(f.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                               WICBitmapPaletteTypeCustom));
         UINT x, y;
-        cv->GetSize(&x, &y);
+        verify(cv->GetSize(&x, &y));
+        if (!x || !y || x > 4096 || y > 4096) throw runtime_error("Image size");
         w = x;
         h = y;
         pixels.resize(w * h);

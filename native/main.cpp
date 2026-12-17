@@ -235,9 +235,14 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 auto work = workArea(point);
                 long margin = lround(8 * dpiAt(point));
                 test(GetWindowRect(panel, &actual) && work.right - actual.right == margin &&
-                     work.bottom - actual.bottom == margin, "Panel bottom-right margins");
+                         work.bottom - actual.bottom == margin,
+                     "Panel bottom-right margins");
                 click(521, 29);
                 test(ui::dialog == 1, "Settings");
+                click(345, 94);
+                test(ui::dialog == 4, "Companion packs");
+                click(401, 480);
+                test(ui::dialog == 1, "Back from packs");
                 click(325, 160);
                 test(!zh(), "Language");
                 bool oldNavigation = pref.navigate;
@@ -255,13 +260,16 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             }
             auto companionWindows = [] {
                 int count = 0;
-                EnumThreadWindows(GetCurrentThreadId(), [](HWND w, LPARAM data) -> BOOL {
-                    wchar_t name[64]{};
-                    GetClassNameW(w, name, 64);
-                    if (W(name) == pets::klass)
-                        ++*reinterpret_cast<int *>(data);
-                    return TRUE;
-                }, reinterpret_cast<LPARAM>(&count));
+                EnumThreadWindows(
+                    GetCurrentThreadId(),
+                    [](HWND w, LPARAM data) -> BOOL {
+                        wchar_t name[64]{};
+                        GetClassNameW(w, name, 64);
+                        if (W(name) == pets::klass)
+                            ++*reinterpret_cast<int *>(data);
+                        return TRUE;
+                    },
+                    reinterpret_cast<LPARAM>(&count));
                 return count;
             };
             if (step == 5) {
@@ -315,7 +323,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     int pressTone = audio.nextPickup;
                     p->lift.pressed -= 300;
                     pets::tick(ms());
-                    test(pressTone != afterLanding && audio.nextPickup == pressTone, "No extra tone on long press");
+                    test(pressTone != afterLanding && audio.nextPickup == pressTone,
+                         "No extra tone on long press");
                     test(p->lift.held && !p->moved, "Long press lifts in place");
                     SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
                     test(!p->lift.held && !p->request && !p->hello, "Long press suppresses click");
@@ -323,7 +332,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     p->press.x -= 12;
                     SendMessageW(p->body, WM_MOUSEMOVE, MK_LBUTTON, 0);
                     ReleaseCapture();
-                    test(!p->drag && !p->lift.held && !p->lift.pressed && !p->request, "Capture loss releases pet");
+                    test(!p->drag && !p->lift.held && !p->lift.pressed && !p->request,
+                         "Capture loss releases pet");
                 }
             }
             // Demo navigation is blocked in nav::open. Exercise actual click dispatch and
@@ -332,12 +342,14 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 auto root = pets::findId("sample-A");
                 auto mini = pets::findId("sample-child");
                 test(root && mini, "Live parent and helper");
+                test(root && mini && root->art == mini->art, "Shared pack for parent and mini");
                 if (root && mini) {
                     root->e.target.kind = nav::Kind::Codex;
                     SendMessageW(mini->body, WM_LBUTTONDOWN, 0, 0);
                     test(!mini->lift.pressed, "Helper stays attached");
                     SendMessageW(mini->body, WM_LBUTTONUP, 0, 0);
-                    test(root->request == 1 && mini->request == 0 && !root->exitAt, "Helper routes to working parent");
+                    test(root->request == 1 && mini->request == 0 && !root->exitAt,
+                         "Helper routes to working parent");
                 }
             }
             if (step == 9) {
@@ -357,7 +369,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         test(!p->lift.pressed && !p->lift.held, "Card and close button cannot lift");
                         test(p->pressedClose == bool(i), "Close hit region");
                         SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
-                        if (i) test(p->exitAt > 0 && !p->request, "X dismisses without navigation");
+                        if (i)
+                            test(p->exitAt > 0 && !p->request, "X dismisses without navigation");
                         else {
                             SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
                             SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
@@ -422,9 +435,19 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
 }
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     W cmd = args;
-    bool smoke = cmd == L"--smoke-test";
-    demo = cmd == L"--demo" || smoke;
-    testing = cmd == L"--scan-check" || cmd == L"--self-test";
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool validate = argv && argc == 3 && W(argv[1]) == L"--validate-pack";
+    bool smoke =
+        cmd == L"--smoke-test" || (argv && argc == 4 && W(argv[1]) == L"--smoke-test" && W(argv[2]) == L"--pack");
+    bool preview = argv && argc == 4 && (W(argv[1]) == L"--demo" || smoke) && W(argv[2]) == L"--pack";
+    fs::path selectedPack;
+    if (validate || preview)
+        selectedPack = argv[argc - 1];
+    if (argv)
+        LocalFree(argv);
+    demo = preview || cmd == L"--demo" || smoke;
+    testing = validate || cmd == L"--scan-check" || cmd == L"--self-test";
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         verify(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
@@ -448,8 +471,39 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             return 0;
         }
         graphics();
+        if (validate || preview) {
+            packs::preview(fs::absolute(selectedPack));
+            if (validate) {
+                auto a = packs::active[0] ? packs::active[0] : packs::active[1];
+                Surface sheet;
+                sheet.begin(750, 150);
+                for (int i = 0; i < 5; i++)
+                    a->paint(array<S, 5>{"idle", a->jobs[0], "carried", "success", "wave"}[i], 0, 75.f + i * 150,
+                             143, 133, i == 4, false);
+                sheet.finish();
+                packs::require(saveFile(L"pack-preview.png", sheet.png()), "Cannot write preview");
+                J fallback = J::object();
+                for (S key :
+                     {"typing", "carried", "success", "wave", "worried", "wait", "fail", "work.original",
+                      "work.desktop", "work.machine", "work.sweep", "work.write", "work.water", "work.bake"}) {
+                    auto &target = a->resolve(key);
+                    for (auto &[candidate, action] : a->actions)
+                        if (&action == &target && candidate != key)
+                            fallback[key] = candidate;
+                }
+                saveFile(L"pack-report.json", J{{"id", a->id},
+                                                {"version", a->ver},
+                                                {"jobs", a->jobs},
+                                                {"fallback", fallback},
+                                                {"valid", true}}
+                                                  .dump(2));
+                return 0;
+            }
+        }
         if (testing)
             return selfTest();
+        if (!demo)
+            packs::restore();
         auto reg = [](const wchar_t *name, WNDPROC proc) {
             WNDCLASSW wc{};
             wc.hInstance = inst;
@@ -496,7 +550,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         }
         ExitProcess(0);
     } catch (const exception &e) {
-        if (testing || smoke)
+        if (validate)
+            saveFile(L"pack-report.json",
+                     J{{"valid", false}, {"error", e.what()}}.dump(2, 32, false, J::error_handler_t::replace));
+        else if (testing || smoke)
             saveFile(L"error.log", e.what());
         else
             MessageBoxW(nullptr, wide(e.what()).c_str(), L"AI Monitor", MB_ICONERROR);

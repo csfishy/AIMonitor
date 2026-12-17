@@ -1,5 +1,7 @@
 #include <windows.h>
 1 ICON "ai-monitor.ico"
+108 RCDATA "companions\\Moku.json"
+109 RCDATA "companions\\Poka.json"
 101 RCDATA "companions\\Moku.png"
 102 RCDATA "companions\\Poka.png"
 103 RCDATA "companions\\MokuWork.png"
@@ -28,9 +30,10 @@
 219 RCDATA "audio\\Pickup3.wav"
 220 RCDATA "audio\\Pickup4.wav"
 221 RCDATA "audio\\Pickup5.wav"
+110 RCDATA "vendor\\miniz-LICENSE"
 1 VERSIONINFO
- FILEVERSION 0,3,3,0
- PRODUCTVERSION 0,3,3,0
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -40,8 +43,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "AI Monitor Native"
    VALUE "ProductName", "AI Monitor"
-   VALUE "FileVersion", "0.3.3"
-   VALUE "ProductVersion", "0.3.3"
+   VALUE "FileVersion", "0.4.0"
+   VALUE "ProductVersion", "0.4.0"
   END
  END
  BLOCK "VarFileInfo"

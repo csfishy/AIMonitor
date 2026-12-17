@@ -11,7 +11,10 @@ struct Pet {
     unsigned long long generation = 0, request = 0;
     bool pressedClose = false, navigating = false;
     W notice;
-    int job = rnd(7), party = rnd(4), reminder = 0, meeting = 0, side = 1;
+    shared_ptr<Art> art;
+    packs::Playback playback;
+    S celebration, remindPose;
+    int job = 0, party = rnd(4), reminder = 0, meeting = 0, side = 1;
     float z = 1;
     POINT at{}, origin{}, press{}, start{};
     Lift lift;
@@ -34,8 +37,8 @@ struct Pet {
             return;
         exitAt = ms();
         lift = {};
-        if (!mini)
-            audio.play(Return);
+        if (!mini && art)
+            art->cue(Return);
         if (card)
             ShowWindow(card, SW_HIDE);
     }
@@ -54,8 +57,8 @@ Pet *findId(const S &id) {
     return nullptr;
 }
 HWND window(Pet *p) {
-    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST, klass,
-                           L"", WS_POPUP, 0, 0, 0, 0, host, nullptr, inst, p);
+    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST, klass, L"",
+                           WS_POPUP, 0, 0, 0, 0, host, nullptr, inst, p);
 }
 void boundTo(Pet &p, POINT q, RECT r, float scale) {
     p.z = scale;
@@ -163,8 +166,10 @@ void result(Pet &p) {
     W info = elapsed(e.duration);
     if (e.tokens >= 0)
         info += L"  ·  " + num(e.tokens + p.child) + L" tokens";
-    if (!p.notice.empty()) label(p.notice, 15, 74, 216, 22, 0x235b70, 11, true);
-    else label(info, 17, 75, 211, 21, 0x526372, 12, true);
+    if (!p.notice.empty())
+        label(p.notice, 15, 74, 216, 22, 0x235b70, 11, true);
+    else
+        label(info, 17, 75, 211, 21, 0x526372, 12, true);
     i.finish();
     p.dirty = false;
 }
@@ -229,7 +234,7 @@ POINT between(POINT a, POINT b, float t, float arc = 0) {
     return {long(a.x + f * (b.x - a.x)), long(a.y + f * (b.y - a.y) - arc * sinf(t * 3.14159f))};
 }
 void frame(Pet &p, LL now) {
-    auto &g = arts[p.e.who];
+    auto &g = *p.art;
     auto &i = p.img;
     LL age = now - p.born, t = p.finished ? now - p.finished : 0, back = p.exitAt ? now - p.exitAt : 0;
     LL signal = p.guide ? now - p.guide : 9999, meeting = p.met ? now - p.met : 9999;
@@ -243,7 +248,7 @@ void frame(Pet &p, LL now) {
     if (p.lift.impactPending && !suspended) {
         p.lift.impactPending = false;
         if (landing)
-            audio.play(audio.pickupCue());
+            g.cue(audio.pickupCue(), g.sounds.contains("landing") ? "landing" : "");
     }
     bool arriving = !p.lift.held && !p.lift.dropped && !p.exitAt && !p.finished;
     bool fly = arriving && age < 780 && !p.mini;
@@ -269,7 +274,15 @@ void frame(Pet &p, LL now) {
             q.y = popup.top - p.px(10);
     }
     i.begin(p.px(244), p.px(252), p.z);
+    auto playPose = [&](const S &key, LL elapsed, float px, float py, float sz, bool face, bool closed,
+                        float tilt = 0.f) {
+        g.paint(key, elapsed, px, py, sz, face, closed, tilt);
+        if (!p.mini)
+            p.playback.tick(g, g.resolve(key), elapsed);
+    };
     if (suspended) {
+        if (!p.mini && p.lift.held)
+            p.playback.tick(g, g.resolve("carried"), now - p.lift.held);
         p.lift.paint(g, now, q, p.z, x, y);
     } else if (fly || back > 590) {
         float a = fly ? age / 780.f : 1 - (back - 590) / 780.f;
@@ -286,22 +299,27 @@ void frame(Pet &p, LL now) {
             size *= max(0.f, 1 - (1 - f) * (1 - f) + .09f * sinf(f * 3.14f));
             mist(p.e.who, x, y - size * .44f, 38 * (1 - f), sec);
         }
-        if (p.exitAt || now - p.hello < 650)
-            g.paint(Wave, x, y - 4, size, left, shut, 7 * sinf(sec * 16));
+        if (landing && g.actions.contains("landing"))
+            playPose("landing", now - p.lift.dropped - Lift::impact, x, y, size, left, shut);
+        else if (p.exitAt || now - p.hello < 650)
+            playPose("wave", p.exitAt ? back : now - p.hello, x, y - 4, size, left, shut, 7 * sinf(sec * 16));
         else if (p.walk && now - p.walk < 820)
-            g.paint(Box, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut, 4 * cosf(sec * 16));
+            playPose("carry", now - p.walk, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut,
+                     4 * cosf(sec * 16));
         else if (signal < 1950 && !p.finished) {
             float f = min(1.f, signal / 480.f);
             if (f < 1)
                 plane(x + (left ? 1 : -1) * 83 * (1 - f), y - size - 49 + 39 * f, 25);
-            g.paint(f < 1 ? Wave : Paper, x, y - 5 * sinf(f * 3.14f), size, left, shut);
+            playPose(g.actions.contains("guidance") ? "guidance"
+                     : f < 1                        ? "wave"
+                                                    : "paper",
+                     signal, x, y - 5 * sinf(f * 3.14f), size, left, shut);
             star(x + 37, y - size, 4 + 3 * sinf(sec * 8));
         } else if (meeting < 2400 && (!p.finished || t > 1450)) {
             float f = meeting / 2400.f, b = sinf(f * 3.1416f);
             left = p.side < 0;
-            int poses[] = {Wave, Tap, Paper, Box, 12, 15, Wave};
-            g.paint(poses[p.meeting], x + 4 * b * p.side, y - 5 * abs(sinf(f * 12.56f)), size, left, shut,
-                    p.side * 4 * b);
+            playPose("meeting." + to_string(p.meeting), meeting, x + 4 * b * p.side, y - 5 * abs(sinf(f * 12.56f)),
+                     size, left, shut, p.side * 4 * b);
             if (p.side > 0) {
                 if (p.meeting == 0)
                     heart(x + 44, y - 122 - 19 * b, 10 * b);
@@ -328,10 +346,12 @@ void frame(Pet &p, LL now) {
             }
         } else if (p.finished) {
             float rise = 0, angle = 1.6f * sinf(sec * 2.4f);
-            int pose = Success;
+            S pose = "success";
+            LL phaseTime = t;
             if (p.e.phase == Fail || p.e.phase == Abort)
-                pose = Worried;
+                pose = p.e.phase == Fail ? "fail" : "abort";
             else if (t < 1450) {
+                pose = p.celebration;
                 float f = t / 1450.f, b = sinf(f * 3.14f);
                 rise = (p.party == 3 ? 26 : 13) * abs(sinf(f * 6.28f));
                 angle = 7 * sinf(f * 12.56f) * b;
@@ -352,16 +372,17 @@ void frame(Pet &p, LL now) {
                     angle = 13 * sinf(f * 19) * b;
                 if (p.reminder == 2)
                     x += 18 * sinf(f * 18.85f) * b;
-                pose = Wave;
+                pose = p.remindPose;
+                phaseTime = now - p.alarm;
                 star(x + 42, y - 144, 10 * b);
             } else if (t % 13000 < 1400)
-                pose = Wave;
-            g.paint(pose, x, y - rise - 2 - 2 * sinf(sec * 2.8f), size, left, shut, angle);
+                pose = "wave";
+            playPose(pose, phaseTime, x, y - rise - 2 - 2 * sinf(sec * 2.8f), size, left, shut, angle);
             if (t > 1450)
                 star(x + (left ? -1 : 1) * 47, y - 91 + 4 * sinf(sec * 3), 3 + 2 * cosf(sec * 3));
         } else if (p.e.phase == Wait || now - p.activeAt > 45000) {
             bool wait = p.e.phase == Wait;
-            g.paint(wait ? Worried : Blink, x, y - 2 * sinf(sec * 3), size, left, shut);
+            playPose(wait ? "wait" : "blink", age, x, y - 2 * sinf(sec * 3), size, left, shut);
             if (wait)
                 label(L"?", x + 24, y - size - 12, 26, 28, 0xea9252, 23, true);
             else
@@ -369,8 +390,13 @@ void frame(Pet &p, LL now) {
                     dot(x + 19 + k * 8, y - size - 6 - 5 * sinf(sec * 2 + k), 2.4f, 0x8fcec5);
         } else {
             g.job(p.job, age, x, y, size, left, shut, p.mini);
+            // An unrestricted pack can appear for both providers at once.
+            if (g.role == "any" && !p.mini && age > 1310) {
+                dot(x - 40, y - 15, 7, 0xffffff);
+                dot(x - 40, y - 15, 5, p.e.who ? 0xe68551 : 0x27ab9e);
+            }
             if (!p.mini && age > 1310)
-                audio.work(p.e.who, p.job, age);
+                p.playback.tick(g, g.resolve(g.jobs[p.job]), age);
         }
     }
     if (!suspended && !p.finished && !p.exitAt && !p.notice.empty()) {
@@ -398,51 +424,63 @@ void receive(Pet &p, nav::Result result, bool wasFinished) {
     }
     switch (result) {
     case nav::Result::Confirmed:
-        feedback(p, tr(L"Conversation opened", L"已開啟對話")); break;
+        feedback(p, tr(L"Conversation opened", L"已開啟對話"));
+        break;
     case nav::Result::Requested:
-        feedback(p, tr(L"Request sent · Check the chat", L"已送出開啟請求，請確認對話")); break;
+        feedback(p, tr(L"Request sent · Check the chat", L"已送出開啟請求，請確認對話"));
+        break;
     case nav::Result::Focused:
-        feedback(p, tr(L"Window only · Check the chat", L"已切換視窗，請確認對話")); break;
+        feedback(p, tr(L"Window only · Check the chat", L"已切換視窗，請確認對話"));
+        break;
     default:
-        feedback(p, tr(L"Couldn’t open · Try again", L"無法開啟對話，請稍後再試")); break;
+        feedback(p, tr(L"Couldn’t open · Try again", L"無法開啟對話，請稍後再試"));
+        break;
     }
 }
 void capture(Pet &p) {
-    if (p.mini || testing || demo || p.e.target.kind != nav::Kind::ClaudeCode) return;
-    thread([id=p.e.id, generation=p.generation, target=p.e.target]() mutable {
+    if (p.mini || testing || demo || p.e.target.kind != nav::Kind::ClaudeCode)
+        return;
+    thread([id = p.e.id, generation = p.generation, target = p.e.target]() mutable {
         try {
             nav::captureClaude(target);
-            post([id, generation, target=move(target)] {
+            post([id, generation, target = move(target)] {
                 auto pet = findId(id);
-                if (pet && pet->generation == generation && !pet->request) pet->e.target = target;
+                if (pet && pet->generation == generation && !pet->request)
+                    pet->e.target = target;
             });
-        } catch (...) {}
+        } catch (...) {
+        }
     }).detach();
 }
 void activate(Pet &p) {
     if (!pref.navigate || (p.e.id.starts_with("sample-") && p.e.target.kind == nav::Kind::None)) {
-        if (p.finished) p.leave();
-        else p.hello = ms();
+        if (p.finished)
+            p.leave();
+        else
+            p.hello = ms();
         return;
     }
     if (p.e.target.kind == nav::Kind::None) {
         feedback(p, tr(L"No conversation available", L"找不到對應的對話"));
         return;
     }
-    if (p.navigating || p.nextClick > ms() || p.exitAt) return;
+    if (p.navigating || p.nextClick > ms() || p.exitAt)
+        return;
     p.navigating = true;
     p.nextClick = ms() + 1200;
     p.busyUntil = ms() + 8000;
     feedback(p, tr(L"Opening conversation…", L"正在開啟對話…"));
-    thread([id=p.e.id, generation=p.generation, request=++p.request,
-            target=p.e.target, done=bool(p.finished)]() mutable {
+    thread([id = p.e.id, generation = p.generation, request = ++p.request, target = p.e.target,
+            done = bool(p.finished)]() mutable {
         auto result = nav::Result::Failed;
         try {
-            if (!testing && !demo && target.kind == nav::Kind::ClaudeCode && target.hostSession.empty() && !target.cliPid)
+            if (!testing && !demo && target.kind == nav::Kind::ClaudeCode && target.hostSession.empty() &&
+                !target.cliPid)
                 nav::captureClaude(target);
             result = nav::open(target, done);
-        } catch (...) {}
-        post([id, generation, request, done, result, target=move(target)] {
+        } catch (...) {
+        }
+        post([id, generation, request, done, result, target = move(target)] {
             auto pet = findId(id);
             if (pet && pet->generation == generation && pet->request == request) {
                 pet->e.target = target;
@@ -518,7 +556,8 @@ void tick(LL now) {
                 p.alarm = now;
                 p.nextAlarm = p.nextAlarm == p.finished + 45000 ? p.finished + 120000 : 0;
                 p.reminder = rnd(3);
-                audio.play(Hop + p.reminder);
+                p.remindPose = p.art->variant(p.art->reminders, "reminder." + to_string(p.reminder));
+                p.art->cue(Hop + p.reminder);
             }
             bool paired = false;
             for (auto &k : pool)
@@ -529,13 +568,16 @@ void tick(LL now) {
                     if (now > p.nextMeet && now > k->nextMeet && now - p.born > 2400 && now - k->born > 2400) {
                         p.met = k->met = now;
                         p.meeting = k->meeting = (p.finished || k->finished) ? (rnd(2) ? 0 : 6) : rnd(7);
+                        S pairKey = "meeting." + to_string(p.meeting);
+                        if (!p.art->actions.contains(pairKey) || !k->art->actions.contains(pairKey))
+                            p.meeting = k->meeting = 0;
                         p.side = p.at.x < k->at.x ? 1 : -1;
                         k->side = -p.side;
                         p.nextMeet = k->nextMeet = now + 11000 + rnd(7000);
                     }
                 }
-            if (check && !paired && !p.lift.landing(now) && !p.pinned && !p.finished &&
-                now - p.born > 2400 && occupied(p.bounds(p.at))) {
+            if (check && !paired && !p.lift.landing(now) && !p.pinned && !p.finished && now - p.born > 2400 &&
+                occupied(p.bounds(p.at))) {
                 POINT old = p.at;
                 place(p, old, false);
                 if (occupied(p.bounds(p.at)))
@@ -584,7 +626,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (w == p.body && !p.mini) {
                 p.lift.pressed = ms();
                 p.lift.impactPending = false;
-                audio.play(audio.pickupCue());
+                p.art->cue(audio.pickupCue());
                 // A walking pet's destination may be far from its visible position.
                 RECT visible{};
                 if (GetWindowRect(w, &visible) && !IsRectEmpty(&visible))
@@ -637,10 +679,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     nextLayout = 0;
                 }
             } else if (p.pressedClose || close) {
-                if (p.pressedClose && close) p.leave();
+                if (p.pressedClose && close)
+                    p.leave();
             } else if (p.mini) {
-                if (auto parent = findId(p.e.parent); parent && pref.navigate) activate(*parent);
-            } else activate(p);
+                if (auto parent = findId(p.e.parent); parent && pref.navigate)
+                    activate(*parent);
+            } else
+                activate(p);
         }
         return 0;
     case WM_CANCELMODE:
@@ -685,6 +730,8 @@ void event(Event e) {
         if (!p) {
             p = pool.emplace_back(make_unique<Pet>()).get();
             p->mini = mini;
+            p->art = parent ? parent->art : packs::active[e.who];
+            p->job = rnd(int(p->art->jobs.size()));
             if (!testing) {
                 p->body = window(p);
                 if (!p->body) {
@@ -699,7 +746,7 @@ void event(Event e) {
                 obstacles();
                 place(*p, cursor(), true);
             }
-            audio.play(mini ? HelperPop : Flight);
+            p->art->cue(mini ? HelperPop : Flight);
         } else {
             if (p->card)
                 ShowWindow(p->card, SW_HIDE);
@@ -709,6 +756,7 @@ void event(Event e) {
         }
         static unsigned long long generation = 0;
         p->generation = ++generation;
+        p->playback = {};
         p->navigating = false;
         p->request = 0;
         p->busyUntil = p->noticeUntil = p->nextClick = 0;
@@ -725,8 +773,8 @@ void event(Event e) {
     if (!p)
         return;
     // A copied turn ID in a different rollout cannot finish or steer this pet.
-    if (p->e.who != e.who || (!p->e.conversation.empty() && !e.conversation.empty() &&
-                               p->e.conversation != e.conversation))
+    if (p->e.who != e.who ||
+        (!p->e.conversation.empty() && !e.conversation.empty() && p->e.conversation != e.conversation))
         return;
     if (p->finished) {
         if (e.phase == Done && e.tokens >= 0) {
@@ -738,7 +786,7 @@ void event(Event e) {
     }
     p->activeAt = now;
     if (e.phase == Guide) {
-        audio.play(Guidance);
+        p->art->cue(Guidance);
         p->guide = now;
     }
     if (e.phase == Detach) {
@@ -758,13 +806,17 @@ void event(Event e) {
         p->leave();
         return;
     }
-    if (!p->navigating) { p->notice.clear(); p->noticeUntil = 0; }
+    if (!p->navigating) {
+        p->notice.clear();
+        p->noticeUntil = 0;
+    }
     p->e.phase = e.phase;
     p->e.tokens = e.tokens;
     p->e.summary = e.summary;
     p->e.duration = e.duration < 0 ? now - p->born : e.duration;
     p->finished = now;
     p->party = rnd(4);
+    p->celebration = p->art->variant(p->art->celebrations, "party." + to_string(p->party));
     p->nextAlarm = (e.phase == Done || e.phase == ChatEnd) ? now + 45000 : 0;
     p->dirty = true;
     p->met = p->guide = p->hello = 0;
@@ -773,7 +825,7 @@ void event(Event e) {
             o->leave();
     nextLayout = 0;
     if (e.phase == Done || e.phase == ChatEnd)
-        audio.play(Completed);
+        p->art->cue(Completed);
     trim();
     if (IsWindowVisible(panel))
         logs::scan();

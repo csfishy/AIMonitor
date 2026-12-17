@@ -54,11 +54,6 @@ struct Lift {
         return .12f * sinf(t * 6.283185f) * (1 - t) * (1 - t);
     }
 
-    static int pose(LL elapsed) {
-        // Two gentle alternating kicks, then paws tucked in for a short rest.
-        constexpr int poses[] = {1, 0, 1, 2, 1, 0, 1, 2, 1, 1, 1};
-        return poses[(elapsed / 145) % size(poses)];
-    }
     void paint(Art &art, LL now, POINT at, float z, float x, float y) {
         bool carrying = held != 0;
         float progress = carrying ? min(1.f, (now - held) / 140.f) : (now - dropped) / float(impact);
@@ -71,14 +66,11 @@ struct Lift {
         float flutter = sinf(elapsed * .01083f) * (elapsed % 1595 < 1160 ? 4.f : 1.f);
         float tilt = (left ? -angle : angle) + 21 + flutter;
         float grip = y + 4 - gripHeight + 12 * (1 - lift);
-        Transform side(Mat::Scale(left ? -1.f : 1.f, 1.f) * Mat::Translation(x, grip));
+        Transform side(Mat::Scale(left && art.mirror ? -1.f : 1.f, 1.f) * Mat::Translation(x, grip));
         {
             // The back of the neck stays underneath the pointer in every pose.
             Transform pivot(Mat::Rotation(tilt * lift));
-            int frame = pose(elapsed);
-            float nape = art.who ? 176.f : 184.f;
-            constexpr float k = 136.f / 512;
-            carried.paint(box(-nape * k, -216 * k, 136, 136), box(frame * 512.f, art.who * 512.f, 512, 512));
+            art.paint("carried", elapsed, 0, 0, 136, false, false, 0, true);
         }
         if (carrying && elapsed < 440) {
             float pop = elapsed / 440.f;
