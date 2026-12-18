@@ -19,7 +19,39 @@ fs::path choose(HWND w, bool save, W ext, W filename = L"") {
         require(lower(fs::path(buf).extension().wstring()) == L"." + ext, "Check filename extension.");
     return buf;
 }
-W prompt(W idea, int bits, bool chinese) {
+// Read the exact offline kit shipped with this build. No user files or account data.
+const W &kitJson() {
+    static const W appendix = [] {
+        auto r = res(301);
+        struct Reader {
+            mz_zip_archive z{};
+            ~Reader() { mz_zip_reader_end(&z); }
+        } zip;
+        require(mz_zip_reader_init_mem(&zip.z, r.data, r.size, 0) != 0, "Cannot read embedded creator kit");
+        W text;
+        for (S name : {"manifest-v1.schema.json", "actions.json", "Starter/manifest.json", "Luma/manifest.json",
+                       "Luma/character/identity.json"}) {
+            S path = name;
+            int index = mz_zip_reader_locate_file(&zip.z, path.c_str(), nullptr, 0);
+            if (index < 0) {
+                replace(path.begin(), path.end(), '/', '\\');
+                index = mz_zip_reader_locate_file(&zip.z, path.c_str(), nullptr, 0);
+            }
+            mz_zip_archive_file_stat info{};
+            require(index >= 0 && mz_zip_reader_file_stat(&zip.z, index, &info) && info.m_uncomp_size > 0 &&
+                        info.m_uncomp_size <= 65536,
+                    "Missing creator reference: " + name);
+            S raw(size_t(info.m_uncomp_size), '\0');
+            require(mz_zip_reader_extract_to_mem(&zip.z, index, raw.data(), raw.size(), 0) != 0,
+                    "Cannot extract " + name);
+            text += L"\r\n\r\n" + wide(name) + L"\r\n" + wide(J::parse(raw).dump());
+        }
+        require(text.size() < 120000, "Reference exceeds prompt capacity");
+        return text;
+    }();
+    return appendix;
+}
+W prompt(W idea, int bits, bool chinese, bool includeJson = true) {
     W result = chinese ? L"請依 AIMonitor Companion Pack v1 製作原創精靈，構想如下。\r\n"
                        : L"Create an original AIMonitor Companion Pack v1. Concept follows.\r\n";
     result += idea + (chinese ? L"\r\n\r\n指定動作與聲音  idle" : L"\r\n\r\nRequested poses and sounds  idle");
@@ -29,20 +61,38 @@ W prompt(W idea, int bits, bool chinese) {
         if (bits & (1 << i++))
             result += L", " + k;
     result += chinese
-                  ? L"\r\n\r\n先看工具包的 manifest-v1.schema.json 和 actions.json。保留角色參考圖與 "
-                    L"character/identity.json，使用透明 "
-                    L"PNG，統一腳底、眼睛、抓取點與配色，確認鏡射後文字和勾勾方向。更新時保留 id，遞增 "
-                    L"version，只補缺少動作。\r\n\r\n用 AIMonitor-win-x64.exe 依序執行 "
-                    L"--validate-pack、--missing-actions、--contact-sheet、--pack 資料夾 --output "
-                    L"新檔.aimon-pet，交付模組、總覽圖及替代報告。請勿讀取對話或憑證、加入腳本、連網或上傳。"
-                  : L"\r\n\r\nUse manifest-v1.schema.json and actions.json from the kit. Preserve "
-                    L"character/reference.png and character/identity.json. Align transparent PNG frames at the "
-                    L"feet, eyes and pickup point. Check mirrored marks. For updates keep the ID, increment the "
-                    L"version and add missing poses.\r\n\r\nRun AIMonitor-win-x64.exe with --validate-pack, "
-                    L"--missing-actions, --contact-sheet and --pack folder --output new.aimon-pet. Deliver the "
-                    L"pack, sheet and report. Stay offline. No scripts, chat logs, credentials or uploads.";
+                  ? L"\r\n\r\n請依上方構想及指定動作創作。先固定角色比例、配色及五官，製作 "
+                    L"character/reference.png 和 character/identity.json。使用透明 "
+                    L"PNG，對齊腳底、眼睛與抓取點，確認左右翻轉時勾勾仍正向。新角色自訂唯一 "
+                    L"id，更新既有角色則保留 id 並遞增 version。"
+                  : L"\r\n\r\nFollow the concept and requested actions above. Establish proportions, palette and "
+                    L"facial features in character/reference.png and character/identity.json. Create transparent "
+                    L"PNGs with aligned feet, eyes and pickup points. Preserve upright check marks when mirrored. "
+                    L"Use a unique ID for a new pack. For updates, keep the ID and increment version.";
     if (!(bits & 256))
         result += chinese ? L" 不新增音效。" : L" Do not add sounds.";
+    result +=
+        chinese ? L"\r\n\r\n請直接交付 .aimon-pet（ZIP 根目錄放 manifest.json，圖檔放 "
+                  L"sprites/）、總覽圖及替代動作報告。若可使用 AIMonitor-win-x64.exe，依序執行 "
+                  L"--validate-pack、--missing-actions、--contact-sheet、--pack 資料夾 --output "
+                  L"新檔.aimon-"
+                  L"pet，再驗證成品。若無法執行，請自行檢查並註明未經原生驗證。請勿讀取對話或憑證、在模組加入腳本"
+                  L"、連網或上傳。"
+                : L"\r\n\r\nDeliver an .aimon-pet ZIP with manifest.json at the root and artwork under sprites/, "
+                  L"plus a contact sheet and fallback report. If AIMonitor-win-x64.exe is available, use "
+                  L"--validate-pack, --missing-actions, --contact-sheet and --pack folder --output new.aimon-pet, "
+                  L"then validate the archive. Otherwise check locally and disclose that native validation was "
+                  L"not run. Stay offline. No chat logs, credentials, bundled scripts or uploads.";
+    if (includeJson) {
+        result += chinese ? L"\r\n\r\n下方已附規格與範例，無須向使用者索取工具包。Schema "
+                            L"和動作清單供查閱，不放入模組。Starter 與 Luma 僅示範格式，請勿沿用其角色、id "
+                            L"或授權。只製作上方指定動作並自行產生對應素材，移除未使用的檔案引用。"
+                          : L"\r\n\r\nAll JSON references follow. No kit upload is needed. Keep the schema and "
+                            L"action catalog outside the pack. Starter and Luma are format examples only. Do not "
+                            L"copy their identity, IDs or licenses. Create assets for the requested actions only "
+                            L"and remove unused file references.";
+        result += kitJson();
+    }
     return result;
 }
 } // namespace creator
@@ -103,7 +153,8 @@ void layout(HWND w, View &v, POINT pt, float dpi) {
     place(323, 212, 399, 100, 34);
     place(322, 320, 399, 96, 34);
     place(321, 476, 123, 352, 252);
-    place(311, 464, 399, 376, 34);
+    place(324, 464, 399, 164, 34);
+    place(311, 636, 399, 204, 34);
     for (int i = 0; i < 4; i++)
         place(313 + i, 40 + i * 203, 531, 191, 36);
     auto old = v.font;
@@ -172,7 +223,7 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
             float a = rc.right / v.scale, h = rc.bottom / v.scale;
             rect(0, 0, a + 1, h + 1, 0, id == 312 ? p.field : p.surface);
             manager::buttonFace(1, 1, a - 2, h - 2, txt, on, true, id == 311, over, focus, false);
-            if (on && id <= 310) {
+            if (on && (id <= 310 || id == 324)) {
                 line(9, h / 2, 12, h / 2 + 3, p.accent, 1.7f);
                 line(12, h / 2 + 3, 17, h / 2 - 3, p.accent, 1.7f);
             }
@@ -212,7 +263,7 @@ W compose(HWND w) {
     for (int j = 0; j < 9; j++)
         if (IsDlgButtonChecked(w, 302 + j))
             mask |= 1 << j;
-    return prompt(idea, mask, !IsDlgButtonChecked(w, 322));
+    return prompt(idea, mask, !IsDlgButtonChecked(w, 322), IsDlgButtonChecked(w, 324) == BST_CHECKED);
 }
 
 INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
@@ -266,7 +317,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             SetWindowLongPtrW(w, DWLP_USER, LONG_PTR(v));
             SetDialogDpiChangeBehavior(w, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
             appearance(w, *v);
-            for (int j = 302; j <= 323; j++)
+            for (int j = 302; j <= 324; j++)
                 if (j <= 316 || j >= 322)
                     SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
             SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
@@ -283,6 +334,8 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
             put(323, L"繁體中文");
+            put(324, tr(L"Include JSON", L"附上 JSON 規格"));
+            CheckDlgButton(w, 324, BST_CHECKED);
             CheckRadioButton(w, 322, 323, zh() ? 323 : 322);
             for (int j : {302, 303, 306, 308, 310})
                 CheckDlgButton(w, j, BST_CHECKED);
@@ -315,7 +368,8 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return FALSE;
         }
         bool copy = id == 311 || id == IDOK;
-        if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323) {
+        if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323 ||
+            id == 324) {
             v->report = false;
             v->copied = false;
             SetDlgItemTextW(w, 321, compose(w).c_str());

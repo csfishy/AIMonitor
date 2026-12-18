@@ -1,6 +1,6 @@
 # AIMonitor Creator Kit v1 · Windows x64
 
-在精靈管理中心按「創作與分享」，或直接執行 AIMonitor-win-x64.exe --creator。勾選動作後按「複製提示詞」，自行貼給偏好的 Agent。English 切換輸出語言。工具不會連線或讀取使用者對話。
+在精靈管理中心按「創作與分享」，或直接執行 AIMonitor-win-x64.exe --creator。勾選動作後按「複製提示詞」，自行貼給偏好的 Agent。English 切換輸出語言。預設勾選「附上 JSON 規格」，複製時會帶入 Schema、動作清單、兩份 manifest 與角色描述。直接貼給 Agent 即可，不必另傳工具包。若只想討論構想，取消勾選可縮短提示詞。圖片、音訊及執行檔不會隨文字附上。工具不會連線或讀取使用者對話。
 
 ## 從一張圖開始
 
@@ -30,4 +30,4 @@ $ai = '.\AIMonitor-win-x64.exe'
 
 ## For agents
 
-Use the commands above from a writable output folder outside the source. Read PROMPTS.md, actions.json and manifest-v1.schema.json first. Use Starter for a single transparent PNG or Luma for multi-frame poses and audio. Keep the ID stable across updates. Only idle is required. Inspect pack-report.json for missing, fallback, warnings and errors. Exit codes 0, 1 and 2 mean success, failure and usage/report error. Validate the finished archive again. Only include files approved for distribution.
+The creator includes five JSON references in the prompt by default. Uncheck Include JSON for a shorter prompt. Binary assets are not embedded in the text. Use the commands above from a writable output folder outside the source. Read PROMPTS.md, actions.json and manifest-v1.schema.json first. Use Starter for a single transparent PNG or Luma for multi-frame poses and audio. Keep the ID stable across updates. Only idle is required. Inspect pack-report.json for missing, fallback, warnings and errors. Exit codes 0, 1 and 2 mean success, failure and usage/report error. Validate the finished archive again. Only include files approved for distribution.

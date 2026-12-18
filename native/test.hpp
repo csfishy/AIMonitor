@@ -184,8 +184,8 @@ int selfTest() {
     manager::render(1000, 700, 1);
     saveFile(L"packs.png", manager::screen.png());
     check(res(301).size > 10000, "Embedded creator kit");
-    check(creator::prompt(L"Cloud", 1, false).find(L"work.desktop") != W::npos &&
-              creator::prompt(L"Cloud", 1, false).find(L"work.write") == W::npos,
+    check(creator::prompt(L"Cloud", 1, false, false).find(L"work.desktop") != W::npos &&
+              creator::prompt(L"Cloud", 1, false, false).find(L"work.write") == W::npos,
           "Selected prompt actions");
     check(creator::prompt(L"小雲", 2, true).find(L"小雲") != W::npos, "Chinese creator prompt");
     for (bool light : {true, false}) {
@@ -232,6 +232,19 @@ int selfTest() {
         check(W(text).find(L"Test Pet") != W::npos && W(text).find(L"work.sweep") != W::npos &&
                   W(text).find(light ? L"原創精靈" : L"original") != W::npos,
               "Creator live preview");
+        auto full = creator::compose(dialog);
+        check(IsDlgButtonChecked(dialog, 324) && full.ends_with(creator::kitJson()) &&
+                  GetWindowTextLengthW(GetDlgItem(dialog, 321)) == int(full.size()),
+              "Full JSON preview without truncation");
+        SendDlgItemMessageW(dialog, 324, BM_CLICK, 0, 0);
+        auto brief = creator::compose(dialog);
+        check(brief.find(L"schema.json") == W::npos && brief.find(L"work.sweep") != W::npos &&
+                  GetWindowTextLengthW(GetDlgItem(dialog, 321)) == int(brief.size()),
+              "Optional compact prompt");
+        SendDlgItemMessageW(dialog, 324, BM_CLICK, 0, 0);
+        check(creator::compose(dialog) == full, "Restore all references");
+        check(saveFile(light ? L"example-zh.txt" : L"example-en.txt", utf(full)),
+              "Write reference prompt fixture");
         DestroyWindow(dialog);
     }
     pref.lang = 2;
