@@ -191,6 +191,28 @@ int selfTest() {
     for (bool light : {true, false}) {
         pref.light = light;
         pref.lang = light ? 1 : 2;
+        auto guide = creator::instructions();
+        check(guide[2].lines[0].find(L".aimon-pet") != W::npos && guide[3].lines[2].find(L"Codex") != W::npos &&
+                  guide[3].lines[2].find(L"Claude") != W::npos,
+              "Guide includes pack and provider actions");
+        for (auto &step : guide) {
+            auto fits = [](const W &copy, float size, float maxWidth, bool bold) {
+                ComPtr<IDWriteTextFormat> format;
+                verify(fonts->CreateTextFormat(
+                    L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-TW", &format));
+                ComPtr<IDWriteTextLayout> layout;
+                verify(
+                    fonts->CreateTextLayout(copy.c_str(), UINT32(copy.size()), format.Get(), 1000, 60, &layout));
+                DWRITE_TEXT_METRICS metrics{};
+                verify(layout->GetMetrics(&metrics));
+                return metrics.width <= maxWidth;
+            };
+            check(fits(step.title, 14, 162, true) &&
+                      all_of(step.lines.begin(), step.lines.end(),
+                             [&](auto &line) { return fits(line, 13, 185, false); }),
+                  "Guide text fits");
+        }
         auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 1000, 700, nullptr,
                                       nullptr, inst, nullptr);
         SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);

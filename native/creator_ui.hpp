@@ -145,7 +145,7 @@ W prompt(W idea, int bits, bool chinese) {
 #include <uxtheme.h>
 #pragma comment(lib, "uxtheme.lib")
 namespace creator {
-constexpr int width = 880, height = 605;
+constexpr int width = 880, guideHeight = 122, height = 570 + guideHeight;
 struct View {
     float scale = 1, headerScale = 1;
     Surface background, button;
@@ -187,7 +187,7 @@ void layout(HWND w, View &v) {
     int marginX = (r.right - px(width)) / 2, marginY = (r.bottom - px(height)) / 2;
     SetWindowPos(w, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
     auto place = [&](int id, int a, int b, int c, int d) {
-        MoveWindow(GetDlgItem(w, id), marginX + px(a), marginY + px(b), px(c), px(d), FALSE);
+        MoveWindow(GetDlgItem(w, id), marginX + px(a), marginY + px(b + guideHeight), px(c), px(d), FALSE);
     };
     v.headerScale = manager::centerZoom(r.right, r.bottom, GetDpiForWindow(parent) / 96.f);
     auto logicalWidth = r.right / v.headerScale;
@@ -206,7 +206,7 @@ void layout(HWND w, View &v) {
     place(321, 476, 123, 352, 220);
     place(311, 464, 399, 376, 34);
     for (int i = 0; i < 4; i++)
-        place(313 + i, 40 + i * 203, 531, 191, 36);
+        place(313 + i, 40 + i * 203, 505, 191, 36);
     if (!v.font || round(15 * previous) != px(15)) {
         auto old = v.font;
         v.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -217,6 +217,45 @@ void layout(HWND w, View &v) {
             DeleteObject(old);
     }
     RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+// Fixed line breaks keep the instructions readable at the smallest supported window size.
+struct Step {
+    W title;
+    array<W, 3> lines;
+};
+array<Step, 4> instructions() {
+    if (zh())
+        return {{{L"設計角色", {L"在「角色構想」描述外型、", L"配色和個性，再勾選動作、", L"音效與提示詞語言。"}},
+                 {L"交給 AI 製作", {L"按「複製完整提示詞」，", L"貼到能製圖和打包檔案的", L"AI 對話中，再送出。"}},
+                 {L"取得精靈模組",
+                  {L"儲存 AI 交付的 .aimon-pet", L"檔案，無須解壓縮。若只拿到", L"圖片，請 AI 繼續打包。"}},
+                 {L"匯入並套用",
+                  {L"回到精靈管理中心，按", L"「匯入模組」選取檔案，再按", L"「套用至 Codex」或 Claude。"}}}};
+    return {{{L"Design your companion",
+              {L"Describe its look and colors.", L"Choose poses, sounds and", L"your prompt language."}},
+             {L"Send to an AI",
+              {L"Click Copy full prompt. Paste", L"and send it to an AI that can", L"draw and package files."}},
+             {L"Save the pack",
+              {L"Save the .aimon-pet file as is.", L"Only got an image? Ask the", L"AI to finish packaging it."}},
+             {L"Import and apply",
+              {L"Go back to the center. Click", L"Import pack, select the file,",
+               L"then Apply to Codex or Claude."}}}};
+}
+void drawGuide(bool copied) {
+    auto &p = ui::colors;
+    rect(22, 68, 836, guideHeight - 14, 12, p.surface, 1, p.edge, 1);
+    auto steps = instructions();
+    for (int i = 0; i < 4; ++i) {
+        float x = 22 + 209.f * i;
+        if (i)
+            line(x, 83, x, 161, p.edge);
+        bool next = copied && i == 1;
+        dot(x + 25, 91, 11, next ? p.accent : p.selected);
+        label(to_wstring(i + 1), x + 14, 80, 22, 22, next ? p.field : p.accent, 13, true, 1);
+        label(steps[i].title, x + 43, 78, 162, 26, next ? p.accent : p.ink, 14, true);
+        for (int j = 0; j < 3; j++)
+            label(steps[i].lines[j], x + 13, 106 + 19.f * j, 185, 19, p.muted, 13);
+    }
 }
 void repaint(HWND w, View &v, HDC dc) {
     auto &p = ui::colors;
@@ -233,6 +272,10 @@ void repaint(HWND w, View &v, HDC dc) {
     rt->SetTransform(Mat::Scale(v.scale, v.scale) *
                      Mat::Translation(float((r.right - int(round(width * v.scale))) / 2),
                                       float((r.bottom - int(round(height * v.scale))) / 2)));
+    drawGuide(v.copied);
+    Mat body;
+    rt->GetTransform(&body);
+    rt->SetTransform(Mat::Translation(0, guideHeight) * body);
     for (float x : {22.f, 446.f})
         rect(x, 68, 412, 383, 12, p.surface, 1, p.edge, 1);
     label(tr(L"Character concept", L"角色構想"), 40, 76, 365, 35, p.ink, 16, true);
@@ -248,13 +291,19 @@ void repaint(HWND w, View &v, HDC dc) {
         rect(40 + i * 424, 112, 376, i ? 242 : 91, 8, p.field, 1, focused ? p.accent : p.edge,
              focused ? 2.f : 1.f);
     }
-    label(tr(L"✓  Pack specs and build instructions included", L"✓  自動附上 AIMonitor 模組規格與製作指引"), 464,
-          358, 376, 34, p.accent, 13, true, 1);
-    rect(22, 465, 836, 120, 12, p.surface, 1, p.edge, 1);
-    label(tr(L"Pack tools", L"模組工具"), 40, 473, 262, 28, p.ink, 16, true);
-    label(tr(L"Choose manifest.json or an .aimon-pet file after selecting a tool.",
-             L"選擇工具後，開啟 manifest.json 或 .aimon-pet 模組檔。"),
-          40, 499, 785, 23, p.muted, 13);
+    label(v.copied
+              ? tr(L"Paste into your AI chat and send to start creating.",
+                   L"請貼到 AI 對話中並送出，讓 AI 開始製作。")
+              : tr(L"✓  Pack specs and build instructions included", L"✓  自動附上 AIMonitor 模組規格與製作指引"),
+          464, 358, 376, 34, p.accent, 13, true, 1);
+    rect(22, 465, 836, 89, 12, p.surface, 1, p.edge, 1);
+    label(tr(L"Pack tools", L"模組工具"), 40, 470, 112, 31, p.ink, 16, true);
+    label(demo ? tr(L"Demo only. Import the pack in the regular app to keep it for new companions.",
+                    L"示範模式不會儲存設定。請在一般模式匯入並套用，讓新出現的精靈換上造型。")
+               : tr(L"Only new companions change. Dismiss your current one and start another task to see the new "
+                    L"look.",
+                    L"造型只套用至新出現的精靈。想立即試用，請先收起原本的精靈，再送出新任務。"),
+          150, 470, 690, 31, p.muted, 13, false, 2);
     s.finish();
     BitBlt(dc, 0, 0, s.w, s.h, s.dc, 0, 0, SRCCOPY);
 }
