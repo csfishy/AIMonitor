@@ -561,6 +561,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             return 0;
         }
         graphics();
+        if (creatorOnly || viewer) {
+            auto appearance = loadJson(storage / L"panel-appearance.json");
+            pref.light = flag(appearance, "Light", false);
+            pref.alpha = clamp(int(val(appearance, "Opacity", 100)), 20, 100);
+            pref.lang = clamp(int(val(appearance, "Language", 2)), 0, 2);
+        }
         if (demo)
             packs::restore({});
         if (validate)

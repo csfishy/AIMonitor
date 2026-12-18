@@ -192,23 +192,27 @@ int target(float x, float y) {
             return b.code;
     return 0;
 }
-void button(int code, float x, float y, float w, float h, W text, bool chosen = false, bool enabled = true,
-            bool solid = false) {
+void buttonFace(float x, float y, float w, float h, const W &text, bool chosen, bool enabled, bool solid,
+                bool over, bool focused, bool remove) {
     auto &p = ui::colors;
-    if (enabled)
-        buttons.push_back({code, box(x, y, w, h)});
-    bool over = enabled && (hover == code || down == code);
     auto color = enabled ? (chosen || over ? p.accent : p.ink) : p.muted;
-    if (code == Remove && enabled)
+    if (remove && enabled)
         color = pref.light ? 0xb74142 : 0xff9394;
     rect(x, y, w, h, 7,
          solid && enabled ? p.accent
          : chosen || over ? p.selected
                           : p.surface,
-         1, chosen || over || focus == code ? p.accent : p.edge, focus == code ? 2.f : 1.f);
+         1, chosen || over || focused ? p.accent : p.edge, focused ? 2.f : 1.f);
     label(text, x + 4, y, w - 8, h, solid && enabled ? p.field : color, 13, chosen || solid, 1);
     if (!enabled)
         rect(x, y, w, h, 7, p.field, .52f);
+}
+void button(int code, float x, float y, float w, float h, W text, bool chosen = false, bool enabled = true,
+            bool solid = false) {
+    if (enabled)
+        buttons.push_back({code, box(x, y, w, h)});
+    bool over = enabled && (hover == code || down == code);
+    buttonFace(x, y, w, h, text, chosen, enabled, solid, over, focus == code, code == Remove);
 }
 void preview(float x, float y, float w, float h) {
     auto &p = ui::colors;

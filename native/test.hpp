@@ -183,12 +183,57 @@ int selfTest() {
     manager::init();
     manager::render(1000, 700, 1);
     saveFile(L"packs.png", manager::screen.png());
-    check(res(301).size>10000,"Embedded creator kit");
-    check(creator::prompt(L"Cloud",1,false).find(L"work.desktop")!=W::npos && creator::prompt(L"Cloud",1,false).find(L"work.write")==W::npos,"Selected prompt actions");
-    check(creator::prompt(L"小雲",2,true).find(L"小雲")!=W::npos,"Chinese creator prompt");
-    auto dialog=CreateDialogParamW(inst,MAKEINTRESOURCEW(300),nullptr,creator::dialog,0);
-    check(dialog&&GetDlgItem(dialog,321)&&IsDlgButtonChecked(dialog,302),"Creator controls");
-    if(dialog)DestroyWindow(dialog);
+    check(res(301).size > 10000, "Embedded creator kit");
+    check(creator::prompt(L"Cloud", 1, false).find(L"work.desktop") != W::npos &&
+              creator::prompt(L"Cloud", 1, false).find(L"work.write") == W::npos,
+          "Selected prompt actions");
+    check(creator::prompt(L"小雲", 2, true).find(L"小雲") != W::npos, "Chinese creator prompt");
+    for (bool light : {true, false}) {
+        pref.light = light;
+        pref.lang = light ? 1 : 2;
+        auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), nullptr, creator::dialog, 0);
+        check(dialog && GetDlgItem(dialog, 321) && IsDlgButtonChecked(dialog, 302), "Creator controls");
+        check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
+        auto &v = *creator::view(dialog);
+        auto pt = cursor();
+        creator::layout(dialog, v, pt, 1);
+        RECT bounds{};
+        GetClientRect(dialog, &bounds);
+        Surface shot;
+        shot.resize(bounds.right, bounds.bottom);
+        SendDlgItemMessageW(dialog, 320, EM_SETSEL, 0, 0);
+        SendMessageW(dialog, WM_PRINTCLIENT, WPARAM(shot.dc), PRF_CLIENT);
+        bool within = true;
+        for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            RECT r{};
+            GetWindowRect(child, &r);
+            MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
+            within &= r.left >= 0 && r.top >= 0 && r.right <= bounds.right && r.bottom <= bounds.bottom;
+            int saved = SaveDC(shot.dc);
+            IntersectClipRect(shot.dc, r.left, r.top, r.right, r.bottom);
+            SetViewportOrgEx(shot.dc, r.left, r.top, nullptr);
+            SendMessageW(child, WM_PRINT, WPARAM(shot.dc), PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND);
+            RestoreDC(shot.dc, saved);
+        }
+        check(within, "Creator controls inside client area");
+        BYTE alpha = 0;
+        DWORD flags = 0;
+        check(GetLayeredWindowAttributes(dialog, nullptr, &alpha, &flags) &&
+                  alpha == (ui::contrast ? 255 : pref.alpha * 255 / 100),
+              "Creator opacity");
+        for (int i = 0; i < shot.w * shot.h; i++)
+            shot.bits[i] |= 0xff000000;
+        check(saveFile(light ? L"creator-light.png" : L"creator-dark.png", shot.png()), "Creator preview");
+        SetDlgItemTextW(dialog, 320, L"Test Pet");
+        SendDlgItemMessageW(dialog, 305, BM_CLICK, 0, 0);
+        SendDlgItemMessageW(dialog, light ? 323 : 322, BM_CLICK, 0, 0);
+        wchar_t text[4096]{};
+        GetDlgItemTextW(dialog, 321, text, 4096);
+        check(W(text).find(L"Test Pet") != W::npos && W(text).find(L"work.sweep") != W::npos &&
+                  W(text).find(light ? L"原創精靈" : L"original") != W::npos,
+              "Creator live preview");
+        DestroyWindow(dialog);
+    }
     pref.lang = 2;
     pref.light = false;
     ui::theme();
