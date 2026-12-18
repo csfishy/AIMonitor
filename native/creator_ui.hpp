@@ -20,15 +20,15 @@ fs::path choose(HWND w, bool save, W ext, W filename = L"") {
     return buf;
 }
 // Read the exact offline kit shipped with this build. No user files or account data.
-const W &kitJson() {
-    static const W appendix = [] {
+W kitJson(int bits) {
+    static const auto appendix = [] {
         auto r = res(301);
         struct Reader {
             mz_zip_archive z{};
             ~Reader() { mz_zip_reader_end(&z); }
         } zip;
         require(mz_zip_reader_init_mem(&zip.z, r.data, r.size, 0) != 0, "Cannot read embedded creator kit");
-        W text;
+        map<S, J> refs;
         for (S name : {"manifest-v1.schema.json", "actions.json", "Starter/manifest.json", "Luma/manifest.json",
                        "Luma/character/identity.json"}) {
             S path = name;
@@ -44,14 +44,57 @@ const W &kitJson() {
             S raw(size_t(info.m_uncomp_size), '\0');
             require(mz_zip_reader_extract_to_mem(&zip.z, index, raw.data(), raw.size(), 0) != 0,
                     "Cannot extract " + name);
-            text += L"\r\n\r\n" + wide(name) + L"\r\n" + wide(J::parse(raw).dump());
+            refs[name] = J::parse(raw);
         }
-        require(text.size() < 120000, "Reference exceeds prompt capacity");
-        return text;
+        return refs;
     }();
-    return appendix;
+    W text;
+    auto add = [&](S name, const J &value) { text += L"\r\n\r\n" + wide(name) + L"\r\n" + wide(value.dump()); };
+    for (S name :
+         {"manifest-v1.schema.json", "actions.json", "Starter/manifest.json", "Luma/character/identity.json"})
+        add(name, appendix.at(name));
+    // Include only relevant timeline examples, keeping their original filenames and keys.
+    if (bits & 511) {
+        auto sample = appendix.at("Luma/manifest.json");
+        auto &actions = sample["actions"];
+        actions.erase("work.bake");
+        if (!(bits & 15))
+            actions.erase("work.starlight");
+        if (!(bits & 16))
+            actions.erase("carried");
+        if (!(bits & 32))
+            actions.erase("blink");
+        if (!(bits & 64))
+            actions.erase("success");
+        if (!(bits & 128))
+            actions.erase("wave");
+        if (!(bits & 256)) {
+            sample.erase("sounds");
+            for (auto &action : actions) {
+                action.erase("markers");
+                action.erase("sound");
+            }
+        }
+        add("Luma/manifest.json", sample);
+    }
+    return text;
 }
-W prompt(W idea, int bits, bool chinese, bool includeJson = true) {
+W summaryText(const W &idea, int bits, bool chinese) {
+    W result = chinese ? L"請為我製作一隻原創精靈。\r\n" : L"Create an original companion for me.\r\n";
+    result += idea;
+    result += chinese ? L"\r\n\r\n希望的動作\r\n待機" : L"\r\n\r\nRequested poses\r\nIdle";
+    const pair<W, W> names[] = {{L"Computer", L"操作電腦"}, {L"Writing", L"寫作"},     {L"Machine", L"操作機器"},
+                                {L"Sweeping", L"大掃除"},   {L"Lift", L"拎起"},        {L"Blink", L"瞇眼"},
+                                {L"Success", L"完工"},      {L"Together", L"雙人互動"}};
+    for (int i = 0; i < 8; i++)
+        if (bits & (1 << i))
+            result += (chinese ? L"、" + names[i].second : L", " + names[i].first);
+    result += chinese ? (bits & 256 ? L"\r\n\r\n搭配內建音效。" : L"\r\n\r\n不新增音效。")
+                      : (bits & 256 ? L"\r\n\r\nUse built-in sounds." : L"\r\n\r\nDo not add sounds.");
+    return result + (chinese ? L"\r\n請提供可匯入的精靈模組、動作總覽圖與替代動作報告。"
+                             : L"\r\nDeliver an importable pack, a contact sheet and a fallback report.");
+}
+W prompt(W idea, int bits, bool chinese) {
     W result = chinese ? L"請依 AIMonitor Companion Pack v1 製作原創精靈，構想如下。\r\n"
                        : L"Create an original AIMonitor Companion Pack v1. Concept follows.\r\n";
     result += idea + (chinese ? L"\r\n\r\n指定動作與聲音  idle" : L"\r\n\r\nRequested poses and sounds  idle");
@@ -83,7 +126,7 @@ W prompt(W idea, int bits, bool chinese, bool includeJson = true) {
                   L"--validate-pack, --missing-actions, --contact-sheet and --pack folder --output new.aimon-pet, "
                   L"then validate the archive. Otherwise check locally and disclose that native validation was "
                   L"not run. Stay offline. No chat logs, credentials, bundled scripts or uploads.";
-    if (includeJson) {
+    {
         result += chinese ? L"\r\n\r\n下方已附規格與範例，無須向使用者索取工具包。Schema "
                             L"和動作清單供查閱，不放入模組。Starter 與 Luma 僅示範格式，請勿沿用其角色、id "
                             L"或授權。只製作上方指定動作並自行產生對應素材，移除未使用的檔案引用。"
@@ -91,7 +134,10 @@ W prompt(W idea, int bits, bool chinese, bool includeJson = true) {
                             L"action catalog outside the pack. Starter and Luma are format examples only. Do not "
                             L"copy their identity, IDs or licenses. Create assets for the requested actions only "
                             L"and remove unused file references.";
-        result += kitJson();
+        if (bits & 511)
+            result += chinese ? L" 進階範例僅示範時間軸與動作結構，請改為指定動作 ID。"
+                              : L" Adapt the advanced timeline examples to the requested action IDs.";
+        result += kitJson(bits);
     }
     return result;
 }
@@ -125,26 +171,23 @@ void appearance(HWND w, View &v) {
         DeleteObject(v.fill);
     v.fill = CreateSolidBrush(rgb(ui::colors.field));
     BOOL dark = !pref.light && !ui::contrast;
-    DwmSetWindowAttribute(w, 20, &dark, sizeof(dark));
-    SetLayeredWindowAttributes(w, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
+
     for (int id : {320, 321})
         SetWindowTheme(GetDlgItem(w, id), dark ? L"DarkMode_Explorer" : nullptr, nullptr);
 }
-void layout(HWND w, View &v, POINT pt, float dpi) {
-    auto area = workArea(pt);
-    RECT border{};
-    AdjustWindowRectExForDpi(&border, DWORD(GetWindowLongPtrW(w, GWL_STYLE)), FALSE,
-                             DWORD(GetWindowLongPtrW(w, GWL_EXSTYLE)), UINT(96 * dpi));
-    int bw = border.right - border.left, bh = border.bottom - border.top;
-    v.scale = min({dpi, (area.right - area.left - bw - 8) / float(width),
-                   (area.bottom - area.top - bh - 8) / float(height)});
+void layout(HWND w, View &v) {
+    RECT r{};
+    auto parent = GetParent(w);
+    GetClientRect(parent, &r);
+    if (!r.right || !r.bottom)
+        return;
+    float previous = v.scale;
+    v.scale = min(r.right / float(width), r.bottom / float(height));
     auto px = [&](int x) { return int(round(x * v.scale)); };
-    int Wd = px(width) + bw, Ht = px(height) + bh;
-    int x = clamp(int(pt.x) - Wd / 2, int(area.left), max(int(area.left), int(area.right) - Wd));
-    int y = clamp(int(pt.y) - Ht / 2, int(area.top), max(int(area.top), int(area.bottom) - Ht));
-    SetWindowPos(w, nullptr, x, y, Wd, Ht, SWP_NOZORDER | SWP_NOACTIVATE);
+    int marginX = (r.right - px(width)) / 2, marginY = (r.bottom - px(height)) / 2;
+    SetWindowPos(w, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
     auto place = [&](int id, int a, int b, int c, int d) {
-        MoveWindow(GetDlgItem(w, id), px(a), px(b), px(c), px(d), FALSE);
+        MoveWindow(GetDlgItem(w, id), marginX + px(a), marginY + px(b), px(c), px(d), FALSE);
     };
     place(312, 682, 16, 176, 36);
     place(320, 52, 123, 352, 69);
@@ -152,18 +195,20 @@ void layout(HWND w, View &v, POINT pt, float dpi) {
         place(302 + i, 40 + i % 3 * 128, 249 + i / 3 * 45, 120, 36);
     place(323, 212, 399, 100, 34);
     place(322, 320, 399, 96, 34);
-    place(321, 476, 123, 352, 252);
-    place(324, 464, 399, 164, 34);
-    place(311, 636, 399, 204, 34);
+    place(321, 476, 123, 352, 220);
+    place(317, 22, 16, 134, 36);
+    place(311, 464, 399, 376, 34);
     for (int i = 0; i < 4; i++)
         place(313 + i, 40 + i * 203, 531, 191, 36);
-    auto old = v.font;
-    v.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                         CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-    for (int id : {320, 321})
-        SendDlgItemMessageW(w, id, WM_SETFONT, WPARAM(v.font), FALSE);
-    if (old)
-        DeleteObject(old);
+    if (!v.font || round(15 * previous) != px(15)) {
+        auto old = v.font;
+        v.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                             CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        for (int id : {320, 321})
+            SendDlgItemMessageW(w, id, WM_SETFONT, WPARAM(v.font), FALSE);
+        if (old)
+            DeleteObject(old);
+    }
     RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 void repaint(HWND w, View &v, HDC dc) {
@@ -174,10 +219,13 @@ void repaint(HWND w, View &v, HDC dc) {
         return;
     auto &s = v.background;
     s.begin(r.right, r.bottom, v.scale);
-    rect(0, 0, width + 1, height + 1, 0, p.field);
-    label(tr(L"Create & share", L"創作與分享"), 22, 13, 275, 40, p.ink, 23, true);
-    dot(319, 34, 4, p.accent);
-    label(tr(L"Offline  ·  No data sent to AI services", L"離線創作  ·  不會傳送資料給 AI 服務"), 332, 17, 346, 34,
+    rect(0, 0, r.right / v.scale + 1, r.bottom / v.scale + 1, 0, p.field);
+    rt->SetTransform(Mat::Scale(v.scale, v.scale) *
+                     Mat::Translation(float((r.right - int(round(width * v.scale))) / 2),
+                                      float((r.bottom - int(round(height * v.scale))) / 2)));
+    label(tr(L"Create & share", L"創作與分享"), 173, 13, 193, 40, p.ink, 23, true);
+    dot(382, 34, 4, p.accent);
+    label(tr(L"Offline  ·  No data sent to AI services", L"離線創作  ·  不會傳送資料給 AI 服務"), 395, 17, 282, 34,
           p.muted, 13);
     for (float x : {22.f, 446.f})
         rect(x, 68, 412, 383, 12, p.surface, 1, p.edge, 1);
@@ -191,9 +239,11 @@ void repaint(HWND w, View &v, HDC dc) {
         label(tr(L"Copied", L"已複製"), 704, 76, 136, 35, p.accent, 13, true, 2);
     for (int i = 0; i < 2; i++) {
         bool focused = GetFocus() == GetDlgItem(w, 320 + i);
-        rect(40 + i * 424, 112, 376, i ? 274 : 91, 8, p.field, 1, focused ? p.accent : p.edge,
+        rect(40 + i * 424, 112, 376, i ? 242 : 91, 8, p.field, 1, focused ? p.accent : p.edge,
              focused ? 2.f : 1.f);
     }
+    label(tr(L"✓  Pack specs and build instructions included", L"✓  自動附上 AIMonitor 模組規格與製作指引"), 464,
+          358, 376, 34, p.accent, 13, true, 1);
     rect(22, 465, 836, 120, 12, p.surface, 1, p.edge, 1);
     label(tr(L"Pack tools", L"模組工具"), 40, 473, 262, 28, p.ink, 16, true);
     label(tr(L"Choose manifest.json or an .aimon-pet file after selecting a tool.",
@@ -221,9 +271,9 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
             GetWindowTextW(b, txt, 120);
             s.begin(rc.right, rc.bottom, v.scale);
             float a = rc.right / v.scale, h = rc.bottom / v.scale;
-            rect(0, 0, a + 1, h + 1, 0, id == 312 ? p.field : p.surface);
+            rect(0, 0, a + 1, h + 1, 0, (id == 312 || id == 317) ? p.field : p.surface);
             manager::buttonFace(1, 1, a - 2, h - 2, txt, on, true, id == 311, over, focus, false);
-            if (on && (id <= 310 || id == 324)) {
+            if (on && id <= 310) {
                 line(9, h / 2, 12, h / 2 + 3, p.accent, 1.7f);
                 line(12, h / 2 + 3, 17, h / 2 - 3, p.accent, 1.7f);
             }
@@ -256,19 +306,47 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
         InvalidateRect(b, nullptr, FALSE);
     return result;
 }
-W compose(HWND w) {
+W compose(HWND w, bool full = false) {
     wchar_t idea[2048]{};
     GetDlgItemTextW(w, 320, idea, 2048);
     int mask = 0;
     for (int j = 0; j < 9; j++)
         if (IsDlgButtonChecked(w, 302 + j))
             mask |= 1 << j;
-    return prompt(idea, mask, !IsDlgButtonChecked(w, 322), IsDlgButtonChecked(w, 324) == BST_CHECKED);
+    bool chinese = !IsDlgButtonChecked(w, 322);
+    return full ? prompt(idea, mask, chinese) : summaryText(idea, mask, chinese);
 }
 
+bool copyPrompt(HWND w, const W &value) {
+    size_t bytes = (value.size() + 1) * sizeof(wchar_t);
+    auto mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!mem)
+        return false;
+    auto buffer = GlobalLock(mem);
+    if (buffer) {
+        memcpy(buffer, value.c_str(), bytes);
+        GlobalUnlock(mem);
+        if (OpenClipboard(w)) {
+            bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem);
+            CloseClipboard();
+            if (ok)
+                return true;
+        }
+    }
+    GlobalFree(mem);
+    return false;
+}
+void back(HWND w) {
+    auto parent = GetParent(w);
+    ShowWindow(w, SW_HIDE);
+    SetFocus(parent);
+    InvalidateRect(parent, nullptr, FALSE);
+}
 INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     auto v = view(w);
     if (m == WM_NCDESTROY) {
+        if (page == w)
+            page = nullptr;
         SetWindowLongPtrW(w, DWLP_USER, 0);
         delete v;
         return FALSE;
@@ -292,11 +370,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             SetBkColor(HDC(wp), rgb(ui::colors.field));
             return INT_PTR(v->fill);
         }
-        if (m == WM_DPICHANGED && v->ready) {
-            auto r = reinterpret_cast<RECT *>(lp);
-            layout(w, *v, {(r->left + r->right) / 2, (r->top + r->bottom) / 2}, LOWORD(wp) / 96.f);
-            return TRUE;
-        }
         if (m == WM_SETTINGCHANGE && v->ready) {
             appearance(w, *v);
             RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -317,8 +390,8 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             SetWindowLongPtrW(w, DWLP_USER, LONG_PTR(v));
             SetDialogDpiChangeBehavior(w, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
             appearance(w, *v);
-            for (int j = 302; j <= 324; j++)
-                if (j <= 316 || j >= 322)
+            for (int j = 302; j <= 323; j++)
+                if (j <= 317 || j >= 322)
                     SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
             SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
             SetWindowTextW(w, tr(L"Create & share", L"創作與分享").c_str());
@@ -327,27 +400,18 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             for (auto s :
                  {tr(L"Computer", L"操作電腦"), tr(L"Writing", L"寫作"), tr(L"Machine", L"操作機器"),
                   tr(L"Sweeping", L"大掃除"), tr(L"Lift", L"拎起"), tr(L"Blink", L"瞇眼"), tr(L"Success", L"完工"),
-                  tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"), tr(L"Copy prompt", L"複製提示詞"),
+                  tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"), tr(L"Copy full prompt", L"複製完整提示詞"),
                   tr(L"Save creator kit", L"儲存創作工具包"), tr(L"Validate", L"驗證模組"),
                   tr(L"Preview", L"試演"), tr(L"Contact sheet", L"動作總覽圖"), tr(L"Build pack", L"打包模組")})
                 put(i++, s);
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
             put(323, L"繁體中文");
-            put(324, tr(L"Include JSON", L"附上 JSON 規格"));
-            CheckDlgButton(w, 324, BST_CHECKED);
+            put(317, tr(L"‹  My companions", L"‹  我的精靈"));
             CheckRadioButton(w, 322, 323, zh() ? 323 : 322);
             for (int j : {302, 303, 306, 308, 310})
                 CheckDlgButton(w, j, BST_CHECKED);
-            POINT pt = cursor();
-            RECT parent{};
-            if (GetWindowRect(GetParent(w), &parent))
-                pt = {(parent.left + parent.right) / 2, (parent.top + parent.bottom) / 2};
-            else {
-                auto r = workArea(pt);
-                pt = {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
-            }
-            layout(w, *v, pt, dpiAt(pt));
+            layout(w, *v);
             SetDlgItemTextW(w, 321, compose(w).c_str());
             v->ready = true;
             return TRUE;
@@ -356,11 +420,15 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return FALSE;
         if (manager::processing && (m == WM_CLOSE || m == WM_COMMAND))
             return TRUE;
+        if (m == WM_CLOSE) {
+            back(w);
+            return TRUE;
+        }
         if (m != WM_COMMAND)
             return FALSE;
         int id = LOWORD(wp);
-        if (id == IDCANCEL) {
-            EndDialog(w, 0);
+        if (id == IDCANCEL || id == 317) {
+            back(w);
             return TRUE;
         }
         if ((id == 320 || id == 321) && (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS)) {
@@ -368,18 +436,15 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return FALSE;
         }
         bool copy = id == 311 || id == IDOK;
-        if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323 ||
-            id == 324) {
+        if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323) {
             v->report = false;
             v->copied = false;
             SetDlgItemTextW(w, 321, compose(w).c_str());
             if (copy) {
-                auto edit = GetDlgItem(w, 321);
-                DWORD before = GetClipboardSequenceNumber();
-                SendMessageW(edit, EM_SETSEL, 0, -1);
-                SendMessageW(edit, WM_COPY, 0, 0);
-                SendMessageW(edit, EM_SETSEL, 0, 0);
-                v->copied = before != GetClipboardSequenceNumber();
+                v->copied = copyPrompt(w, compose(w, true));
+                if (!v->copied)
+                    put(321,
+                        tr(L"Clipboard busy. Please retry.", L"剪貼簿忙碌中，請再按一次「複製完整提示詞」。"));
             }
             InvalidateRect(w, nullptr, FALSE);
             return TRUE;
@@ -451,7 +516,18 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return TRUE;
     }
 }
-void open(HWND w) {
-    require(DialogBoxParamW(inst, MAKEINTRESOURCEW(300), w, dialog, 0) != -1, "Cannot open creator");
+void fit() {
+    if (page && view(page))
+        layout(page, *view(page));
+}
+void open(HWND parent) {
+    if (!page)
+        page = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, dialog, 0);
+    require(page && view(page) && view(page)->ready, "Cannot open creator");
+    manager::down = manager::hover = 0;
+    fit();
+    ShowWindow(page, SW_SHOW);
+    SetFocus(GetDlgItem(page, 320));
+    SendDlgItemMessageW(page, 320, EM_SETSEL, -1, 0);
 }
 } // namespace creator

@@ -184,19 +184,21 @@ int selfTest() {
     manager::render(1000, 700, 1);
     saveFile(L"packs.png", manager::screen.png());
     check(res(301).size > 10000, "Embedded creator kit");
-    check(creator::prompt(L"Cloud", 1, false, false).find(L"work.desktop") != W::npos &&
-              creator::prompt(L"Cloud", 1, false, false).find(L"work.write") == W::npos,
+    check(creator::summaryText(L"Cloud", 1, false).find(L"Computer") != W::npos &&
+              creator::summaryText(L"Cloud", 1, false).find(L"Writing") == W::npos,
           "Selected prompt actions");
     check(creator::prompt(L"小雲", 2, true).find(L"小雲") != W::npos, "Chinese creator prompt");
     for (bool light : {true, false}) {
         pref.light = light;
         pref.lang = light ? 1 : 2;
-        auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), nullptr, creator::dialog, 0);
+        auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 880, 605, nullptr,
+                                      nullptr, inst, nullptr);
+        SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
+        auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, creator::dialog, 0);
         check(dialog && GetDlgItem(dialog, 321) && IsDlgButtonChecked(dialog, 302), "Creator controls");
         check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
         auto &v = *creator::view(dialog);
-        auto pt = cursor();
-        creator::layout(dialog, v, pt, 1);
+        creator::layout(dialog, v);
         RECT bounds{};
         GetClientRect(dialog, &bounds);
         Surface shot;
@@ -218,7 +220,7 @@ int selfTest() {
         check(within, "Creator controls inside client area");
         BYTE alpha = 0;
         DWORD flags = 0;
-        check(GetLayeredWindowAttributes(dialog, nullptr, &alpha, &flags) &&
+        check(GetLayeredWindowAttributes(parent, nullptr, &alpha, &flags) &&
                   alpha == (ui::contrast ? 255 : pref.alpha * 255 / 100),
               "Creator opacity");
         for (int i = 0; i < shot.w * shot.h; i++)
@@ -229,23 +231,38 @@ int selfTest() {
         SendDlgItemMessageW(dialog, light ? 323 : 322, BM_CLICK, 0, 0);
         wchar_t text[4096]{};
         GetDlgItemTextW(dialog, 321, text, 4096);
-        check(W(text).find(L"Test Pet") != W::npos && W(text).find(L"work.sweep") != W::npos &&
-                  W(text).find(light ? L"原創精靈" : L"original") != W::npos,
+        check(W(text).find(L"Test Pet") != W::npos && W(text).find(light ? L"大掃除" : L"Sweeping") != W::npos,
               "Creator live preview");
-        auto full = creator::compose(dialog);
-        check(IsDlgButtonChecked(dialog, 324) && full.ends_with(creator::kitJson()) &&
-                  GetWindowTextLengthW(GetDlgItem(dialog, 321)) == int(full.size()),
-              "Full JSON preview without truncation");
-        SendDlgItemMessageW(dialog, 324, BM_CLICK, 0, 0);
-        auto brief = creator::compose(dialog);
-        check(brief.find(L"schema.json") == W::npos && brief.find(L"work.sweep") != W::npos &&
-                  GetWindowTextLengthW(GetDlgItem(dialog, 321)) == int(brief.size()),
-              "Optional compact prompt");
-        SendDlgItemMessageW(dialog, 324, BM_CLICK, 0, 0);
-        check(creator::compose(dialog) == full, "Restore all references");
+        auto full = creator::compose(dialog, true);
+        check(!GetDlgItem(dialog, 324) && W(text).find(L"schema.json") == W::npos &&
+                  W(text) == creator::compose(dialog),
+              "Readable preview only");
+        check(full.find(L"work.sweep") != W::npos && full.find(L"manifest-v1.schema.json") != W::npos &&
+                  full.find(L"Luma/manifest.json") != W::npos,
+              "Full prompt reference");
+        check(creator::kitJson(0).find(L"Luma/manifest.json") == W::npos &&
+                  creator::kitJson(0).find(L"identity.json") != W::npos,
+              "Idle only prompt");
+        check(creator::kitJson(16).find(L"lift1.png") != W::npos &&
+                  creator::kitJson(16).find(L"work0.png") == W::npos,
+              "Filtered example");
         check(saveFile(light ? L"example-zh.txt" : L"example-en.txt", utf(full)),
               "Write reference prompt fixture");
-        DestroyWindow(dialog);
+        for (auto [width, height] : {pair{704, 516}, pair{1200, 720}, pair{960, 910}}) {
+            SetWindowPos(parent, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+            creator::layout(dialog, v);
+            RECT client{};
+            GetClientRect(dialog, &client);
+            bool ok = client.right == width && client.bottom == height;
+            for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                RECT r{};
+                GetWindowRect(child, &r);
+                MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
+                ok &= r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height;
+            }
+            check(ok && creator::compose(dialog, true) == full, "Creator resize preserves draft and layout");
+        }
+        DestroyWindow(parent);
     }
     pref.lang = 2;
     pref.light = false;

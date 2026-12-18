@@ -306,6 +306,22 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     test(manager::left, "Mirror preview");
                     press(manager::Next);
                     test(manager::action == 2, "Change preview action");
+                    auto selectedId = manager::id;
+                    press(manager::CreatePack);
+                    auto page = creator::page;
+                    test(page && creator::active() && GetParent(page) == center &&
+                             GetAncestor(page, GA_ROOT) == center,
+                         "Creator inside center");
+                    if (page) {
+                        SetDlgItemTextW(page, 320, L"Draft pet");
+                        SendMessageW(page, WM_COMMAND, 317, 0);
+                        test(!creator::active() && manager::id == selectedId && manager::action == 2,
+                             "Return preserves selection");
+                        press(manager::CreatePack);
+                        test(creator::active() && creator::compose(page).find(L"Draft pet") != W::npos,
+                             "Reopen preserves draft");
+                        SendMessageW(page, WM_COMMAND, IDCANCEL, 0);
+                    }
                     press(manager::Stage, true);
                     test(!manager::lift.held && manager::lift.dropped, "Preview release");
                     press(manager::Candidate0);
@@ -573,10 +589,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             return creator::cli(op, selectedPack, output);
         if (preview)
             packs::preview(fs::absolute(selectedPack));
-        if (creatorOnly) {
-            creator::open(nullptr);
-            return 0;
-        }
         if (testing)
             return selfTest();
         if (!demo)
@@ -613,8 +625,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             if (centerDemo) {
                 ui::theme();
                 ui::layout(workArea(cursor()), dpiAt(cursor()));
-                manager::viewerOnly = viewer;
+                manager::viewerOnly = viewer || creatorOnly;
                 manager::open();
+                if (creatorOnly && manager::window)
+                    manager::change(manager::CreatePack);
                 if (viewer && manager::window) {
                     manager::reveal(packs::library.selected(packs::installed[0].empty() ? 1 : 0));
                     InvalidateRect(manager::window, nullptr, FALSE);
@@ -636,6 +650,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         }
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (creator::active() && (msg.hwnd == creator::page || IsChild(creator::page, msg.hwnd)) &&
+                IsDialogMessageW(creator::page, &msg))
+                continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

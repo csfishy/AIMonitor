@@ -1,8 +1,14 @@
 #pragma once
 #include <future>
 namespace creator {
+HWND page{};
 void open(HWND);
+void fit();
+bool active() {
+    return page && (GetWindowLongPtrW(page, GWL_STYLE) & WS_VISIBLE);
 }
+
+} // namespace creator
 namespace manager {
 using namespace packs;
 constexpr wchar_t klass[] = L"AiNative.CompanionCenter";
@@ -835,11 +841,29 @@ void problem(const exception &e) {
 }
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
+        if (creator::active()) {
+            if (m == WM_PAINT) {
+                ValidateRect(w, nullptr);
+                return 0;
+            }
+            if (m == WM_DROPFILES) {
+                DragFinish(HDROP(a));
+                return 0;
+            }
+            if (m == WM_TIMER || m == WM_MOUSEWHEEL || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP ||
+                m == WM_MOUSEMOVE)
+                return 0;
+            if (m == WM_KEYDOWN) {
+                if (a == VK_ESCAPE)
+                    SendMessageW(creator::page, WM_COMMAND, IDCANCEL, 0);
+                return 0;
+            }
+        }
         switch (m) {
         case WM_CLOSE:
             if (processing)
                 cancelRequested = true;
-            if (!busy)
+            if (!busy && !processing)
                 close();
             return 0;
         case WM_ERASEBKGND:
@@ -856,6 +880,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 0;
         }
         case WM_SIZE:
+            if (creator::active())
+                creator::fit();
             InvalidateRect(w, nullptr, FALSE);
             return 0;
         case WM_TIMER:
@@ -1031,11 +1057,11 @@ void open() {
         auto z = dpiAt(point);
         int width = min(int(area.right - area.left), int(1016 * z)),
             height = min(int(area.bottom - area.top), int(742 * z));
-        window = CreateWindowExW(WS_EX_LAYERED | WS_EX_ACCEPTFILES, klass,
-                                 tr(L"AI Monitor  ·  Companion Center", L"AI Monitor  ·  精靈管理中心").c_str(),
-                                 WS_OVERLAPPEDWINDOW, area.left + (area.right - area.left - width) / 2,
-                                 area.top + (area.bottom - area.top - height) / 2, width, height, nullptr, nullptr,
-                                 inst, nullptr);
+        window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_ACCEPTFILES, klass,
+            tr(L"AI Monitor  ·  Companion Center", L"AI Monitor  ·  精靈管理中心").c_str(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, area.left + (area.right - area.left - width) / 2,
+            area.top + (area.bottom - area.top - height) / 2, width, height, nullptr, nullptr, inst, nullptr);
         require(window != nullptr, "Cannot create window");
         SetLayeredWindowAttributes(window, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
         ShowWindow(panel, SW_HIDE);
