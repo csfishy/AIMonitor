@@ -15,7 +15,16 @@ struct Frame {
     int end = 0;
     shared_ptr<array<Lid, 2>> lids;
 };
+struct Emitter {
+    S kind;
+    P at;
+    int interval, life, count;
+    float radius;
+    Color color;
+};
 struct Action {
+    W english, chinese;
+    vector<Emitter> emitters;
     vector<Frame> frames;
     vector<pair<int, S>> markers;
     int duration = 0, blinkPeriod = 0, blinkStart = 0, blinkLength = 0;
@@ -173,7 +182,38 @@ struct Art {
             auto &a = actions[key];
             a.loop = v.value("loop", true);
             a.fallback = v.value("fallback", "");
-            a.effect = v.value("particles", "");
+            if (v.contains("displayName")) {
+                auto &names = v.at("displayName");
+                a.english = clean(wide(str(names, "en")), 64);
+                a.chinese = clean(wide(str(names, "zh-TW")), 64);
+            }
+            if (v.contains("particles") && v.at("particles").is_array()) {
+                for (auto &e : v.at("particles")) {
+                    require(a.emitters.size() < 8 && e.is_object(), "Particle limit");
+                    auto type = str(e, "type"), key = str(e, "anchor");
+                    require(type == "waterDrop" || type == "star" || type == "heart" || type == "steam" ||
+                                type == "dust",
+                            "Particle type");
+                    auto &local = field(v, "anchors");
+                    auto &anchors = local.contains(key) ? local : field(m, "anchors");
+                    if (!anchors.contains(key))
+                        continue;
+                    int every = e.contains("intervalMs") ? number(e.at("intervalMs"), 50, 60000) : 300;
+                    int life = e.contains("lifetimeMs") ? number(e.at("lifetimeMs"), 50, 5000) : 600;
+                    int count = e.contains("count") ? number(e.at("count"), 1, 16) : 4;
+                    float radius = e.contains("size")    ? real(e.at("size"), .5f, 16)
+                                   : type == "waterDrop" ? 2.f
+                                                         : 5.f;
+                    Color color = type == "waterDrop" ? 0xadfaff
+                                  : type == "heart"   ? 0xff86a8
+                                  : type == "star"    ? 0xffdf7a
+                                                      : 0xfffbe0;
+                    if (e.contains("color"))
+                        color = Color(number(e.at("color"), 0, 16777215));
+                    a.emitters.push_back({type, point(anchors.at(key)), every, life, count, radius, color});
+                }
+            } else
+                a.effect = v.value("particles", "");
             if (v.contains("markers"))
                 require(v.at("markers").is_array(), "Expected marker array");
             if (v.contains("blink")) {
@@ -264,8 +304,20 @@ struct Art {
         }
         if (jobs.empty())
             jobs.push_back("work.original");
+        if (!deferTextures)
+            for (auto &[file, img] : textures)
+                vector<DWORD>().swap(img.pixels);
+    }
+    void uploadPending() {
         for (auto &[file, img] : textures)
-            vector<DWORD>().swap(img.pixels);
+            if (!img.bitmap) {
+                img.upload();
+                vector<DWORD>().swap(img.pixels);
+            }
+        for (auto &[key, pair] : masks)
+            for (auto &lid : *pair)
+                if (lid.img.w && !lid.img.bitmap)
+                    lid.img.upload();
     }
     S variant(const vector<S> &choices, const S &preferred) const {
         if (choices.empty() || actions.contains(preferred))
@@ -353,6 +405,25 @@ struct Art {
             for (auto &lid : *f.lids)
                 if (lid.img.bitmap)
                     lid.img.paint(box(l + k * lid.x, y + k * lid.y, k * 43, k * 43), box(0, 0, 43, 43));
+        // Coordinates are relative to the same clipped frame as the sprite.
+        for (auto &e : a.emitters) {
+            float cx = l + e.at.x * w, cy = y + e.at.y * size;
+            LL clock = a.loop ? elapsed : min<LL>(elapsed, a.duration + e.life);
+            for (int j = 0; j < e.count; j++) {
+                LL age = clock % e.interval + j * e.interval;
+                if (age > clock || age >= e.life || (!a.loop && clock - age >= a.duration))
+                    continue;
+                float f = age / float(e.life), k = size / 128.f, alpha = sinf(pi * f);
+                float dx = sin(f * 5 + j) * 6 * k, dy = (e.kind == "waterDrop" ? 24 * f * f : -30 * f) * k;
+                float r = e.radius * k * alpha;
+                if (e.kind == "star")
+                    star(cx + dx, cy + dy, r, e.color);
+                else if (e.kind == "heart")
+                    heart(cx + dx, cy + dy, r, e.color);
+                else
+                    dot(cx + dx, cy + dy, r, e.color, alpha, e.kind == "waterDrop" ? 1.5f * r : r);
+            }
+        }
     }
     void job(int index, LL elapsed, float x, float y, float size, bool left, bool closed,
              bool mini = false) const {
@@ -371,6 +442,8 @@ struct Art {
         if (mini)
             return;
         bool drops = a.at(elapsed).src.left != a.frames.front().src.left;
+        if (effect.empty())
+            return;
         int b = phase;
         Transform m(Mat::Scale((left ? -size : size) / 128, size / 128) * Mat::Translation(x, y));
         if (effect == "desktop" && phase < 1640) {

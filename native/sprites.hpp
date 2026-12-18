@@ -71,10 +71,10 @@ void star(float x, float y, float r, Color c = 0xffdf7a, float a = 1) {
           {x - r * .28f, y - r * .28f}},
          c, a);
 }
-void heart(float x, float y, float r) {
-    dot(x - r * .43f, y - r * .22f, r * .57f, 0xff86a8);
-    dot(x + r * .43f, y - r * .22f, r * .57f, 0xff86a8);
-    poly({{x - r * .95f, y}, {x + r * .95f, y}, {x, y + r}}, 0xff86a8);
+void heart(float x, float y, float r, unsigned color = 0xff86a8) {
+    dot(x - r * .43f, y - r * .22f, r * .57f, color);
+    dot(x + r * .43f, y - r * .22f, r * .57f, color);
+    poly({{x - r * .95f, y}, {x + r * .95f, y}, {x, y + r}}, color);
     dot(x - r * .55f, y - r * .4f, r * .14f, 0xffffff);
 }
 void plane(float x, float y, float angle = 0) {

@@ -233,11 +233,123 @@ POINT between(POINT a, POINT b, float t, float arc = 0) {
     float f = t * t * (3 - 2 * t);
     return {long(a.x + f * (b.x - a.x)), long(a.y + f * (b.y - a.y) - arc * sinf(t * 3.14159f))};
 }
+// Shared animation path. In the manager only the event clock is simulated.
+void animate(Pet &p, LL now, float x, float y, float size, bool left, bool shut, bool audible) {
+    auto &g = *p.art;
+    LL age = now - p.born, t = p.finished ? now - p.finished : 0, back = p.exitAt ? now - p.exitAt : 0;
+    LL signal = p.guide ? now - p.guide : 9999, meeting = p.met ? now - p.met : 9999;
+    bool landing = p.lift.landing(now);
+    float sec = age * .001f;
+    auto playPose = [&](const S &key, LL elapsed, float px, float py, float sz, bool face, bool closed,
+                        float tilt = 0.f) {
+        g.paint(key, elapsed, px, py, sz, face, closed, tilt);
+        if (audible && !p.mini)
+            p.playback.tick(g, g.resolve(key), elapsed);
+    };
+    if (landing && g.actions.contains("landing"))
+        playPose("landing", now - p.lift.dropped - Lift::impact, x, y, size, left, shut);
+    else if (p.exitAt || now - p.hello < 650)
+        playPose("wave", p.exitAt ? back : now - p.hello, x, y - 4, size, left, shut, 7 * sinf(sec * 16));
+    else if (p.walk && now - p.walk < 820)
+        playPose("carry", now - p.walk, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut,
+                 4 * cosf(sec * 16));
+    else if (signal < 1950 && !p.finished) {
+        float f = min(1.f, signal / 480.f);
+        if (f < 1)
+            plane(x + (left ? 1 : -1) * 83 * (1 - f), y - size - 49 + 39 * f, 25);
+        playPose(g.actions.contains("guidance") ? "guidance"
+                 : f < 1                        ? "wave"
+                                                : "paper",
+                 signal, x, y - 5 * sinf(f * 3.14f), size, left, shut);
+        star(x + 37, y - size, 4 + 3 * sinf(sec * 8));
+    } else if (meeting < 2400 && (!p.finished || t > 1450)) {
+        float f = meeting / 2400.f, b = sinf(f * 3.1416f);
+        left = p.side < 0;
+        playPose("meeting." + to_string(p.meeting), meeting, x + 4 * b * p.side, y - 5 * abs(sinf(f * 12.56f)),
+                 size, left, shut, p.side * 4 * b);
+        if (p.side > 0) {
+            if (p.meeting == 0)
+                heart(x + 44, y - 122 - 19 * b, 10 * b);
+            else if (p.meeting == 2)
+                plane(x + 45 - 52 * cosf(f * 6.28f), y - 121 - 25 * abs(sinf(f * 6.28f)), 0);
+            else if (p.meeting == 3) {
+                float btm = y - 30 - 4 * sinf(f * 12.56f);
+                rect(x + 23, btm - 29, 44, 30, 3, 0xefbe82, 1, 0x9b7159, 2);
+                rect(x + 41, btm - 29, 7, 30, 1, 0xffe4ab);
+                heart(x + 44, btm - 16, 5);
+            } else if (p.meeting == 4) {
+                rect(x + 21, y - 51, 44, 40, 6, 0x78cbbd, 1, 0x3d8278, 2);
+                dot(x + 43, y - 31, 13, 0xecfcf4);
+                for (int k = 0; k < 6; k++) {
+                    float a = k * 1.047f + f * 12;
+                    dot(x + 43 + 8 * cosf(a), y - 31 + 8 * sinf(a), 3, 0x627b83);
+                }
+                star(x + 40, y - 62, 8 * b);
+            } else if (p.meeting == 5) {
+                for (int k = 0; k < 6; k++)
+                    dot(x + 36 + 14 * cosf(k * 3.f), y - 20 - k * 8 * b, 6 * b, 0xffebc6, .7f);
+            } else if (p.meeting == 1)
+                star(x + 42, y - 90 - 30 * b, 12 * b);
+        }
+    } else if (p.finished) {
+        float rise = 0, angle = 1.6f * sinf(sec * 2.4f);
+        S pose = "success";
+        LL phaseTime = t;
+        if (p.e.phase == Fail || p.e.phase == Abort)
+            pose = p.e.phase == Fail ? "fail" : "abort";
+        else if (t < 1450) {
+            pose = p.celebration;
+            float f = t / 1450.f, b = sinf(f * 3.14f);
+            rise = (p.party == 3 ? 26 : 13) * abs(sinf(f * 6.28f));
+            angle = 7 * sinf(f * 12.56f) * b;
+            for (int k = 0; k < 8; k++) {
+                float a = k * .785f + f, dx = cosf(a) * (45 + 41 * f), dy = sinf(a) * (52 + 39 * f);
+                if (p.party == 0)
+                    heart(x + dx, y - 77 + dy, 6 * b);
+                else if (p.party == 1)
+                    rect(x + dx, y - 77 + dy, 4 * b, 8 * b, 1, k % 2 ? 0xf9926f : 0x50d3ba);
+                else
+                    star(x + dx, y - 77 + dy, 7 * b);
+            }
+        } else if (p.alarm && now - p.alarm < 2900) {
+            float f = (now - p.alarm) / 2900.f, b = sinf(f * 3.14f);
+            if (p.reminder == 0)
+                rise = 27 * abs(sinf(f * 12.56f));
+            if (p.reminder == 1)
+                angle = 13 * sinf(f * 19) * b;
+            if (p.reminder == 2)
+                x += 18 * sinf(f * 18.85f) * b;
+            pose = p.remindPose;
+            phaseTime = now - p.alarm;
+            star(x + 42, y - 144, 10 * b);
+        } else if (t % 13000 < 1400)
+            pose = "wave";
+        playPose(pose, phaseTime, x, y - rise - 2 - 2 * sinf(sec * 2.8f), size, left, shut, angle);
+        if (t > 1450)
+            star(x + (left ? -1 : 1) * 47, y - 91 + 4 * sinf(sec * 3), 3 + 2 * cosf(sec * 3));
+    } else if (p.e.phase == Wait || now - p.activeAt > 45000) {
+        bool wait = p.e.phase == Wait;
+        playPose(wait ? "wait" : "blink", age, x, y - 2 * sinf(sec * 3), size, left, shut);
+        if (wait)
+            label(L"?", x + 24, y - size - 12, 26, 28, 0xea9252, 23, true);
+        else
+            for (int k = 0; k < 3; k++)
+                dot(x + 19 + k * 8, y - size - 6 - 5 * sinf(sec * 2 + k), 2.4f, 0x8fcec5);
+    } else {
+        g.job(p.job, age, x, y, size, left, shut, p.mini);
+        // An unrestricted pack can appear for both providers at once.
+        if (audible && g.role == "any" && !p.mini && age > 1310) {
+            dot(x - 40, y - 15, 7, 0xffffff);
+            dot(x - 40, y - 15, 5, p.e.who ? 0xe68551 : 0x27ab9e);
+        }
+        if (audible && !p.mini && age > 1310)
+            p.playback.tick(g, g.resolve(g.jobs[p.job]), age);
+    }
+}
 void frame(Pet &p, LL now) {
     auto &g = *p.art;
     auto &i = p.img;
-    LL age = now - p.born, t = p.finished ? now - p.finished : 0, back = p.exitAt ? now - p.exitAt : 0;
-    LL signal = p.guide ? now - p.guide : 9999, meeting = p.met ? now - p.met : 9999;
+    LL age = now - p.born, back = p.exitAt ? now - p.exitAt : 0;
     float x = 122, y = 242, size = p.mini ? 69 : 128, sec = age * .001f;
     POINT q = p.at;
     auto r = workArea(q);
@@ -274,12 +386,6 @@ void frame(Pet &p, LL now) {
             q.y = popup.top - p.px(10);
     }
     i.begin(p.px(244), p.px(252), p.z);
-    auto playPose = [&](const S &key, LL elapsed, float px, float py, float sz, bool face, bool closed,
-                        float tilt = 0.f) {
-        g.paint(key, elapsed, px, py, sz, face, closed, tilt);
-        if (!p.mini)
-            p.playback.tick(g, g.resolve(key), elapsed);
-    };
     if (suspended) {
         if (!p.mini && p.lift.held)
             p.playback.tick(g, g.resolve("carried"), now - p.lift.held);
@@ -299,105 +405,7 @@ void frame(Pet &p, LL now) {
             size *= max(0.f, 1 - (1 - f) * (1 - f) + .09f * sinf(f * 3.14f));
             mist(p.e.who, x, y - size * .44f, 38 * (1 - f), sec);
         }
-        if (landing && g.actions.contains("landing"))
-            playPose("landing", now - p.lift.dropped - Lift::impact, x, y, size, left, shut);
-        else if (p.exitAt || now - p.hello < 650)
-            playPose("wave", p.exitAt ? back : now - p.hello, x, y - 4, size, left, shut, 7 * sinf(sec * 16));
-        else if (p.walk && now - p.walk < 820)
-            playPose("carry", now - p.walk, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut,
-                     4 * cosf(sec * 16));
-        else if (signal < 1950 && !p.finished) {
-            float f = min(1.f, signal / 480.f);
-            if (f < 1)
-                plane(x + (left ? 1 : -1) * 83 * (1 - f), y - size - 49 + 39 * f, 25);
-            playPose(g.actions.contains("guidance") ? "guidance"
-                     : f < 1                        ? "wave"
-                                                    : "paper",
-                     signal, x, y - 5 * sinf(f * 3.14f), size, left, shut);
-            star(x + 37, y - size, 4 + 3 * sinf(sec * 8));
-        } else if (meeting < 2400 && (!p.finished || t > 1450)) {
-            float f = meeting / 2400.f, b = sinf(f * 3.1416f);
-            left = p.side < 0;
-            playPose("meeting." + to_string(p.meeting), meeting, x + 4 * b * p.side, y - 5 * abs(sinf(f * 12.56f)),
-                     size, left, shut, p.side * 4 * b);
-            if (p.side > 0) {
-                if (p.meeting == 0)
-                    heart(x + 44, y - 122 - 19 * b, 10 * b);
-                else if (p.meeting == 2)
-                    plane(x + 45 - 52 * cosf(f * 6.28f), y - 121 - 25 * abs(sinf(f * 6.28f)), 0);
-                else if (p.meeting == 3) {
-                    float btm = y - 30 - 4 * sinf(f * 12.56f);
-                    rect(x + 23, btm - 29, 44, 30, 3, 0xefbe82, 1, 0x9b7159, 2);
-                    rect(x + 41, btm - 29, 7, 30, 1, 0xffe4ab);
-                    heart(x + 44, btm - 16, 5);
-                } else if (p.meeting == 4) {
-                    rect(x + 21, y - 51, 44, 40, 6, 0x78cbbd, 1, 0x3d8278, 2);
-                    dot(x + 43, y - 31, 13, 0xecfcf4);
-                    for (int k = 0; k < 6; k++) {
-                        float a = k * 1.047f + f * 12;
-                        dot(x + 43 + 8 * cosf(a), y - 31 + 8 * sinf(a), 3, 0x627b83);
-                    }
-                    star(x + 40, y - 62, 8 * b);
-                } else if (p.meeting == 5) {
-                    for (int k = 0; k < 6; k++)
-                        dot(x + 36 + 14 * cosf(k * 3.f), y - 20 - k * 8 * b, 6 * b, 0xffebc6, .7f);
-                } else if (p.meeting == 1)
-                    star(x + 42, y - 90 - 30 * b, 12 * b);
-            }
-        } else if (p.finished) {
-            float rise = 0, angle = 1.6f * sinf(sec * 2.4f);
-            S pose = "success";
-            LL phaseTime = t;
-            if (p.e.phase == Fail || p.e.phase == Abort)
-                pose = p.e.phase == Fail ? "fail" : "abort";
-            else if (t < 1450) {
-                pose = p.celebration;
-                float f = t / 1450.f, b = sinf(f * 3.14f);
-                rise = (p.party == 3 ? 26 : 13) * abs(sinf(f * 6.28f));
-                angle = 7 * sinf(f * 12.56f) * b;
-                for (int k = 0; k < 8; k++) {
-                    float a = k * .785f + f, dx = cosf(a) * (45 + 41 * f), dy = sinf(a) * (52 + 39 * f);
-                    if (p.party == 0)
-                        heart(x + dx, y - 77 + dy, 6 * b);
-                    else if (p.party == 1)
-                        rect(x + dx, y - 77 + dy, 4 * b, 8 * b, 1, k % 2 ? 0xf9926f : 0x50d3ba);
-                    else
-                        star(x + dx, y - 77 + dy, 7 * b);
-                }
-            } else if (p.alarm && now - p.alarm < 2900) {
-                float f = (now - p.alarm) / 2900.f, b = sinf(f * 3.14f);
-                if (p.reminder == 0)
-                    rise = 27 * abs(sinf(f * 12.56f));
-                if (p.reminder == 1)
-                    angle = 13 * sinf(f * 19) * b;
-                if (p.reminder == 2)
-                    x += 18 * sinf(f * 18.85f) * b;
-                pose = p.remindPose;
-                phaseTime = now - p.alarm;
-                star(x + 42, y - 144, 10 * b);
-            } else if (t % 13000 < 1400)
-                pose = "wave";
-            playPose(pose, phaseTime, x, y - rise - 2 - 2 * sinf(sec * 2.8f), size, left, shut, angle);
-            if (t > 1450)
-                star(x + (left ? -1 : 1) * 47, y - 91 + 4 * sinf(sec * 3), 3 + 2 * cosf(sec * 3));
-        } else if (p.e.phase == Wait || now - p.activeAt > 45000) {
-            bool wait = p.e.phase == Wait;
-            playPose(wait ? "wait" : "blink", age, x, y - 2 * sinf(sec * 3), size, left, shut);
-            if (wait)
-                label(L"?", x + 24, y - size - 12, 26, 28, 0xea9252, 23, true);
-            else
-                for (int k = 0; k < 3; k++)
-                    dot(x + 19 + k * 8, y - size - 6 - 5 * sinf(sec * 2 + k), 2.4f, 0x8fcec5);
-        } else {
-            g.job(p.job, age, x, y, size, left, shut, p.mini);
-            // An unrestricted pack can appear for both providers at once.
-            if (g.role == "any" && !p.mini && age > 1310) {
-                dot(x - 40, y - 15, 7, 0xffffff);
-                dot(x - 40, y - 15, 5, p.e.who ? 0xe68551 : 0x27ab9e);
-            }
-            if (!p.mini && age > 1310)
-                p.playback.tick(g, g.resolve(g.jobs[p.job]), age);
-        }
+        animate(p, now, x, y, size, left, shut, true);
     }
     if (!suspended && !p.finished && !p.exitAt && !p.notice.empty()) {
         rect(4, 73, 236, 30, 12, 0xfffcf2, 1, 0x27ab9e, 1);

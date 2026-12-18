@@ -225,8 +225,27 @@ int selfTest() {
         check(saveFile(scratch / L"Packs" / wide(snapshot) / L"manifest.json", "{}"), "Corrupt test snapshot");
         packs::restore(scratch);
         check(packs::active[0] == packs::defaults[0] && !packs::error[0].empty(), "Corruption restores built-in");
-        check(saveFile(scratch / L"Packs" / wide(snapshot) / L"manifest.json", files.at("manifest.json")),
-              "Repair test snapshot");
+        auto changed = packs::library;
+        changed.entries.at("test.pet").favorite = true;
+        packs::commit(changed);
+        check(str(loadJson(scratch / L"PackSettings.json"), "codex") == snapshot, "Retain damaged selection");
+        manager::importFile(output, false);
+        check(packs::installed[0] == snapshot && fs::exists(scratch / L"Quarantine") &&
+                  packs::collect(scratch / L"Packs" / wide(snapshot)) == files,
+              "Reimport repairs matching snapshot");
+        packs::commit(packs::library);
+        check(saveFile(scratch / L"PackSettings.json", "{"), "Damage settings");
+        packs::restore(scratch);
+        check(packs::installed[0] == snapshot && !packs::warning.empty(), "Recover backup index");
+        manager::init();
+        manager::change(manager::Reload);
+        check(manager::selected && manager::selected->id == "test.pet" &&
+                  manager::selected->textures.begin()->second.bitmap.Get(),
+              "Reload uploads background textures");
+        auto repetitive = files;
+        repetitive["README.md"] = S(400000, 'A');
+        auto zipped = packs::zip(repetitive);
+        check(packs::collect({}, &zipped) == repetitive, "Highly compressible export round trip");
         check(saveFile(scratch / L"PackSettings.json", J{{"codex", snapshot}, {"claude", ""}}.dump()),
               "Write v0.4.0 settings");
         packs::restore(scratch);
@@ -242,10 +261,18 @@ int selfTest() {
         auto m = J::parse(files.at("manifest.json"));
         m["version"] = "1.1.0";
         m["name"] = "Updated";
+        auto &idle = m["actions"]["idle"];
+        idle["displayName"] = {{"en", "Rest"}, {"zh-TW", "休息"}};
+        idle["anchors"] = {{"toolTip", {0.25, 0.75}}};
+        idle["particles"] =
+            J::parse(R"([{"type":"heart","anchor":"toolTip"},{"type":"dust","anchor":"missing"}])");
         updated["manifest.json"] = m.dump();
         auto update = scratch / L"update.aimon-pet";
         check(saveFile(update, packs::zip(updated)), "Build upgrade");
         manager::importFile(update, false, true);
+        auto &pose = packs::active[0]->resolve("idle");
+        check(pose.emitters.size() == 1 && pose.emitters.at(0).at.x == .25f && pose.chinese == L"休息",
+              "Named action and particle anchor");
         check(original->ver == "1.0.0" && packs::forTask(0)->ver == "1.1.0", "Upgrade pins existing pets");
         packs::restore(scratch);
         check(packs::library.shuffle[0] && packs::library.entries.at("test.pet").favorite &&
@@ -261,6 +288,14 @@ int selfTest() {
         packs::restore(scratch);
         check(packs::active[0]->ver == "1.1.0" && packs::active[0]->id == "test.pet",
               "Recover last valid edition");
+        check(packs::library.config().at("codex") == broken &&
+                  packs::library.entries.at("test.pet").effective().ver == "1.1.0",
+              "Fallback preserves preferred version");
+        manager::importFile(output, false);
+        check(packs::installed[0] == broken, "Repair restores preferred version");
+        auto again = packs::library;
+        again.rollback("test.pet", 1);
+        packs::commit(again);
         auto working = packs::active[0];
         auto dir = scratch / L"Packs" / wide(packs::installed[0]);
         auto erase = packs::library;
@@ -268,9 +303,10 @@ int selfTest() {
         packs::commit(erase);
         check(fs::is_directory(dir) && working->ver == "1.1.0" && packs::forTask(0) == packs::defaults[0],
               "Delayed cleanup");
+        check(!field(loadJson(scratch / L"PackSettings.json"), "pending").empty(), "Persist deferred removal");
         working.reset();
         manager::selected.reset();
-        packs::cleanup();
+        packs::restore(scratch);
         check(!fs::exists(dir), "Retire unused snapshot");
         bool failed = false;
         try {
@@ -279,6 +315,22 @@ int selfTest() {
             failed = true;
         }
         check(failed, "Built-in removal rejected");
+        auto large = packs::library.config();
+        for (int i = 0; i < 100; i++) {
+            auto hash = updates::hash(to_string(i)).substr(7);
+            J item = {{"id", "lazy." + to_string(i)}, {"keys", J::array({hash})}};
+            item["meta"][hash] = {{"name", "Lazy"}, {"version", "1.0.0"}};
+            large["items"].push_back(item);
+        }
+        check(saveFile(scratch / L"PackSettings.json", large.dump()), "Create 100-entry index");
+        packs::restore(scratch);
+        check(packs::library.entries.size() == 102 && !packs::library.entries.at("lazy.99").broken(),
+              "Lazy restore without reading unselected packs");
+        try {
+            packs::library.current("lazy.99");
+        } catch (...) {
+        }
+        check(packs::library.entries.at("lazy.99").broken(), "Validate when selected");
         packs::restore({});
     }
     Surface sheet;

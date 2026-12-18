@@ -34,6 +34,14 @@ with tempfile.TemporaryDirectory(dir=here/'bin') as tmp:
     fixture('future',minAppVersion='0.5.0')
     fixture('reserved',id='builtin.poka')
     fixture('invalid-schema',schemaVersion=2)
+    def emitters(items):
+        return {'idle': {**minimal['actions']['idle'], 'anchors': {'tip': [0.4, 0.5]}, 'particles': items}}
+    star = {'type': 'star', 'anchor': 'tip'}
+    fixture('particles', True, actions=emitters([star]))
+    fixture('missing-anchor', True, actions=emitters([{**star, 'anchor': 'missing'}]))
+    fixture('bad-interval', actions=emitters([{**star, 'intervalMs': 0}]))
+    fixture('bad-emitter', actions=emitters([{**star, 'type': 'unknown'}]))
+    fixture('too-many-emitters', actions=emitters([star] * 9))
     fixture('bad-role',role='unknown')
     fixture('no-idle',actions={})
     fixture('missing-file',actions={'idle':{'frames':[{'file':'sprites/missing.png'}]}})

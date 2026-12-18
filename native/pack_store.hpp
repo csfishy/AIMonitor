@@ -36,7 +36,7 @@ S fingerprint(const Files &files) {
     return key;
 }
 
-S zip(const Files &files) {
+S compressFiles(const Files &files, const set<S> &stored) {
     struct Writer {
         mz_zip_archive z{};
         ~Writer() { mz_zip_writer_end(&z); }
@@ -44,7 +44,9 @@ S zip(const Files &files) {
     auto z = &writer.z;
     require(mz_zip_writer_init_heap(z, 0, 0) != 0, "ZIP writer");
     for (auto &[name, data] : files)
-        require(mz_zip_writer_add_mem(z, name.c_str(), data.data(), data.size(), 6) != 0, "ZIP entry");
+        require(mz_zip_writer_add_mem(z, name.c_str(), data.data(), data.size(), stored.contains(name) ? 0 : 6) !=
+                    0,
+                "ZIP entry");
     void *ptr = nullptr;
     size_t size = 0;
     require(mz_zip_writer_finalize_heap_archive(z, &ptr, &size) != 0, "ZIP finalization");
@@ -53,17 +55,79 @@ S zip(const Files &files) {
     return S((char *)ptr, size);
 }
 
+S zip(const Files &files) {
+    S result = compressFiles(files, {});
+    mz_zip_archive z{};
+    require(mz_zip_reader_init_mem(&z, result.data(), result.size(), 0) != 0, "Cannot check export");
+    set<S> stored;
+    for (unsigned i = 0; i < mz_zip_reader_get_num_files(&z); ++i) {
+        mz_zip_archive_file_stat stat{};
+        if (mz_zip_reader_file_stat(&z, i, &stat) && stat.m_uncomp_size > stat.m_comp_size * 250 + 65536)
+            stored.insert(stat.m_filename);
+    }
+    mz_zip_reader_end(&z);
+    if (!stored.empty())
+        result = compressFiles(files, stored);
+    require(collect({}, &result) == files, "ZIP round trip failed");
+    return result;
+}
+void storeSnapshot(const fs::path &root, const S &key, const Files &data) {
+    if (root.empty())
+        return;
+    auto base = root / L"Packs";
+    fs::create_directories(base);
+    auto dir = base / wide(key);
+    if (fs::exists(dir))
+        try {
+            if (collect(dir) == data)
+                return;
+        } catch (...) {
+        }
+    auto suffix = wide(key + "-" + to_string(GetCurrentProcessId()) + "-" + to_string(ms()));
+    auto temp = base / suffix;
+    require(fs::create_directory(temp), "Cannot create snapshot");
+    for (auto &[file, content] : data) {
+        auto path = temp / wide(file);
+        fs::create_directories(path.parent_path());
+        require(saveFile(path, content), "Cannot save pack");
+    }
+    require(fingerprint(collect(temp)) == key, "Staged pack invalid");
+    auto quarantine = root / L"Quarantine" / suffix;
+    bool replacing = fs::exists(dir);
+    if (replacing) {
+        fs::create_directories(quarantine.parent_path());
+        fs::rename(dir, quarantine);
+    }
+    try {
+        fs::rename(temp, dir);
+    } catch (...) {
+        if (replacing)
+            fs::rename(quarantine, dir);
+        throw;
+    }
+}
 struct Edition {
     S key, ver, minimum;
     size_t bytes = 0;
     weak_ptr<Art> texture;
     shared_ptr<Files> memory;
+    bool failed = false;
+    W name;
 };
 struct Entry {
     W title;
     vector<Edition> versions; // Newest selection first, prior versions remain available.
     bool favorite = false;
     int mask = 0;
+    bool broken() const {
+        return any_of(versions.begin(), versions.end(), [](auto &e) { return e.failed; });
+    }
+    const Edition &effective() const {
+        for (auto &v : versions)
+            if (!v.failed)
+                return v;
+        return versions.front();
+    }
     bool builtin() const { return versions.front().key.empty(); }
 };
 struct Catalog {
@@ -88,14 +152,48 @@ struct Catalog {
         e.texture = a;
         return a;
     }
-    shared_ptr<Art> current(const S &id) { return load(entries.at(id).versions.front()); }
+    shared_ptr<Art> current(const S &id) {
+        auto &item = entries.at(id);
+        for (auto &v : item.versions) {
+            if (v.failed)
+                continue;
+            try {
+                auto a = load(v);
+                require(a->id == id, "Unexpected pack ID");
+                v.ver = a->ver;
+                v.name = clean(wide(a->name));
+                item.title = v.name;
+                return a;
+            } catch (...) {
+                v.failed = true;
+            }
+        }
+        throw runtime_error("Pack unavailable. Reimport the original file.");
+    }
     S selected(int who) const { return fixed[who].empty() ? defaults[who]->id : fixed[who]; }
-    void add(const Files &data, shared_ptr<Art> a, bool persist = true) {
-        auto key = fingerprint(data);
+    void add(const Files &data, shared_ptr<Art> a, bool persist = true, S key = {}) {
+        if (key.empty())
+            key = fingerprint(data);
+        auto missing = entries.find("missing." + key);
+        if (missing != entries.end() && missing->first != a->id && missing->second.versions.front().key == key) {
+            for (auto &choice : fixed)
+                if (choice == missing->first)
+                    choice = a->id;
+            entries.erase(missing);
+        }
         auto &entry = entries[a->id];
         for (auto &v : entry.versions) {
-            if (v.key == key)
+            if (v.key == key) {
+                if (persist && !transient())
+                    storeSnapshot(root, key, data);
+                v.failed = false;
+                v.texture = a;
+                v.ver = a->ver;
+                v.name = clean(wide(a->name));
+                if (&v == &entry.versions.front())
+                    entry.title = v.name;
                 return;
+            }
             require(v.ver != a->ver, "Same ID and version with different content. Increase version.");
         }
         auto m = manifest(data.at("manifest.json"));
@@ -104,23 +202,9 @@ struct Catalog {
             e.bytes += content.size();
         if (transient())
             e.memory = make_shared<Files>(data);
-        else if (persist) {
-            auto base = root / L"Packs";
-            fs::create_directories(base);
-            auto dir = base / wide(key);
-            if (fs::exists(dir))
-                require(collect(dir) == data, "Stored copy differs");
-            else {
-                auto temp = base / wide(key + "-" + to_string(GetCurrentProcessId()) + "-" + to_string(ms()));
-                require(fs::create_directory(temp), "Cannot create snapshot");
-                for (auto &[file, content] : data) {
-                    auto path = temp / wide(file);
-                    fs::create_directories(path.parent_path());
-                    require(saveFile(path, content), "Cannot save pack");
-                }
-                fs::rename(temp, dir);
-            }
-        }
+        else if (persist)
+            storeSnapshot(root, key, data);
+        e.name = clean(wide(a->name));
         entry.mask &= (a->supports(0) ? 1 : 0) | (a->supports(1) ? 2 : 0);
         entry.title = clean(wide(a->name));
         entry.versions.insert(entry.versions.begin(), e);
@@ -138,6 +222,7 @@ struct Catalog {
         require(a->id == id, "Different pack ID");
         entries.at(id).mask &= (a->supports(0) ? 1 : 0) | (a->supports(1) ? 2 : 0);
         entries.at(id).title = clean(wide(a->name));
+        versions[n].failed = false;
         versions[n].texture = a;
         rotate(versions.begin(), versions.begin() + n, versions.begin() + n + 1);
     }
@@ -154,76 +239,166 @@ struct Catalog {
         for (int i = 0; i < 2; i++)
             settings[i ? "claude" : "codex"] = entries.at(selected(i)).versions.front().key;
         for (auto &[id, item] : entries) {
-            J keys = J::array();
+            J keys = J::array(), meta = J::object();
             for (auto &v : item.versions)
-                if (!v.key.empty())
+                if (!v.key.empty()) {
                     keys.push_back(v.key);
+                    meta[v.key] = {{"name", utf(v.name.empty() ? item.title : v.name)},
+                                   {"version", v.ver},
+                                   {"minimum", v.minimum},
+                                   {"bytes", v.bytes}};
+                }
             settings["items"].push_back(
-                {{"id", id}, {"favorite", item.favorite}, {"mask", item.mask}, {"keys", keys}});
+                {{"id", id}, {"favorite", item.favorite}, {"mask", item.mask}, {"keys", keys}, {"meta", meta}});
         }
         return settings;
     }
 };
 Catalog library;
-map<S, weak_ptr<Art>> retiring;
-void cleanup() {
-    if (library.transient())
+
+bool digestKey(const S &key) {
+    return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == S::npos;
+}
+W warning;
+using Pending = map<S, weak_ptr<Art>>;
+Pending retiring;
+bool validIndex(const J &cfg) {
+    if (!cfg.is_object() || !field(cfg, "codex").is_string() || !field(cfg, "claude").is_string())
+        return false;
+    if (!cfg.contains("items"))
+        return !cfg.contains("schema");
+    if (!cfg.at("items").is_array())
+        return false;
+    set<S> ids, keys;
+    for (auto &j : cfg.at("items")) {
+        auto key = str(j, "id");
+        if (key.empty() || !ids.insert(key).second || !field(j, "keys").is_array())
+            return false;
+        for (auto &v : j.at("keys"))
+            if (!v.is_string() || !digestKey(v.get<S>()) || !keys.insert(v.get<S>()).second)
+                return false;
+    }
+    return true;
+}
+void persist(const Catalog &catalog, const Pending &queue, bool backup) {
+    if (catalog.transient())
         return;
+    auto root = catalog.root;
+    J cfg = catalog.config();
+    cfg["pending"] = J::array();
+    for (auto &[key, ref] : queue)
+        cfg["pending"].push_back(key);
+    auto path = root / L"PackSettings.json";
+    auto old = loadJson(path);
+    if (backup && validIndex(old))
+        require(saveFile(root / L"PackSettings.bak.json", old.dump(2)), "Cannot back up settings");
+    require(saveFile(path, cfg.dump(2)), "Cannot save settings");
+}
+void cleanup() {
+    if (library.transient() || retiring.empty())
+        return;
+    bool changed = false;
     for (auto it = retiring.begin(); it != retiring.end();) {
         if (!it->second.expired()) {
             ++it;
             continue;
         }
         auto key = it->first;
-        it = retiring.erase(it);
         try {
             auto dir = library.root / L"Packs" / wide(key);
-            if (!fs::is_directory(dir))
-                continue;
-            auto data = collect(dir);
-            if (fingerprint(data) != key)
-                continue;
-            // Only remove verified files owned by this immutable snapshot.
-            set<fs::path> parents;
-            for (auto &[name, contents] : data) {
-                auto path = dir / wide(name);
-                fs::remove(path);
-                for (auto p = path.parent_path(); p != dir && p.native().size() > dir.native().size();
-                     p = p.parent_path())
-                    parents.insert(p);
+            auto trash = library.root / L"Retired" / wide(key);
+            // A receipt binds each file to the original snapshot even if a previous
+            // run stopped halfway through removal. Never delete unknown files.
+            auto receipt = trash.parent_path() / wide(key + ".json");
+            if (fs::exists(dir)) {
+                auto data = collect(dir);
+                if (fingerprint(data) != key) {
+                    // Preserve a manually edited snapshot instead of repeatedly trying to erase it.
+                    auto dest = library.root / L"Quarantine" / wide(key + "-removed-" + to_string(ms()));
+                    fs::create_directories(dest.parent_path());
+                    fs::rename(dir, dest);
+                    it = retiring.erase(it);
+                    changed = true;
+                    continue;
+                }
+                fs::create_directories(trash.parent_path());
+                require(!fs::exists(trash), "Previous removal pending");
+                J hashes = J::object();
+                for (auto &[file, content] : data)
+                    hashes[file] = updates::hash(content);
+                require(saveFile(receipt, hashes.dump()), "Cannot save cleanup receipt");
+                fs::rename(dir, trash);
             }
-            for (auto p = parents.rbegin(); p != parents.rend(); ++p)
-                fs::remove(*p);
-            fs::remove(dir);
-        } catch (...) { /* Preserve unexpected files and locked folders. */
+            if (fs::exists(trash)) {
+                require(!(GetFileAttributesW(trash.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT), "Invalid trash");
+                auto hashes = loadJson(receipt);
+                require(hashes.is_object(), "Missing receipt");
+                S digest;
+                for (auto &[name, hash] : hashes.items())
+                    digest += name + ":" + hash.get<S>() + "\n";
+                require(updates::hash(digest) == "sha256:" + key, "Invalid receipt");
+                vector<fs::path> paths;
+                for (auto &entry : fs::recursive_directory_iterator(trash)) {
+                    auto &path = entry.path();
+                    require(!(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT), "Unexpected link");
+                    if (!entry.is_directory()) {
+                        auto name = utf(path.lexically_relative(trash).generic_wstring());
+                        require(hashes.contains(name) &&
+                                    updates::hash(bytes(path, 16 * MiB)) == hashes.at(name).get<S>(),
+                                "Unexpected file");
+                    }
+                    paths.push_back(path);
+                }
+                for (auto p = paths.rbegin(); p != paths.rend(); ++p)
+                    fs::remove(*p);
+                fs::remove(trash);
+            }
+            if (fs::exists(receipt))
+                fs::remove(receipt);
+            it = retiring.erase(it);
+            changed = true;
+        } catch (...) {
+            ++it;
         }
+    }
+    if (changed)
+        try {
+            persist(library, retiring, false);
+        } catch (...) {
+        }
+}
+void activate(Catalog &next, shared_ptr<Art> (&chosen)[2]) {
+    for (int i = 0; i < 2; i++) {
+        auto id = next.selected(i);
+        if (next.entries.contains(id))
+            try {
+                auto a = next.current(id);
+                if (a->supports(i))
+                    chosen[i] = a;
+            } catch (...) {
+            }
+        if (!chosen[i])
+            chosen[i] = defaults[i];
     }
 }
 void commit(Catalog next) {
     shared_ptr<Art> chosen[2];
-    for (int i = 0; i < 2; i++) {
-        auto id = next.selected(i);
-        if (next.entries.contains(id))
-            chosen[i] = next.current(id);
-        if (!chosen[i] || !chosen[i]->supports(i)) {
-            next.fixed[i].clear();
-            chosen[i] = defaults[i];
-        }
-    }
-    auto cfg = next.config();
-    if (!next.transient())
-        require(saveFile(next.root / L"PackSettings.json", cfg.dump(2)), "Cannot save settings");
+    activate(next, chosen);
+    auto queue = retiring;
     for (auto &[id, entry] : library.entries)
         if (!next.entries.contains(id) && !entry.builtin() && !library.transient())
             for (auto &v : entry.versions)
-                retiring[v.key] = v.texture;
+                queue[v.key] = v.texture;
     for (auto &[id, entry] : next.entries)
         for (auto &v : entry.versions)
-            retiring.erase(v.key);
+            queue.erase(v.key);
+    persist(next, queue, true);
+    retiring = move(queue);
     library = move(next);
     for (int i = 0; i < 2; i++) {
         active[i] = chosen[i];
-        installed[i] = str(cfg, i ? "claude" : "codex");
+        installed[i] = library.entries.at(active[i]->id).effective().key;
+        error[i] = active[i]->id == library.selected(i) ? "" : "Unavailable";
     }
     cleanup();
 }
@@ -246,97 +421,126 @@ shared_ptr<Art> forTask(int who) {
     }
     return defaults[who];
 }
-bool digestKey(const S &key) {
-    return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == S::npos;
-}
-W warning;
+
 void restore(const fs::path &location = storage) {
     loadDefaults();
     warning.clear();
+    retiring.clear();
     Catalog next;
     next.root = location;
     for (auto &a : defaults) {
         next.entries[a->id].title = wide(a->name);
         next.entries[a->id].versions.push_back({"", a->ver, "0.4.0", 0, a});
     }
-    J cfg = J::object();
-    if (!location.empty())
+    J cfg;
+    if (!location.empty()) {
         cfg = loadJson(location / L"PackSettings.json");
-    map<S, S> owners;
-    S selectedKeys[] = {str(cfg, "codex"), str(cfg, "claude")};
-    shared_ptr<Art> pinned[2];
-    auto recover = [&](S key, S expected) {
-        try {
-            require(digestKey(key), "Invalid snapshot");
-            auto data = collect(location / L"Packs" / wide(key));
-            require(fingerprint(data) == key, "Snapshot changed");
-            auto a = decode(data, -1);
-            require(expected.empty() || a->id == expected, "Wrong ID");
-            next.add(data, a, false);
-            owners[key] = a->id;
-            for (int i = 0; i < 2; i++)
-                if (key == selectedKeys[i])
-                    pinned[i] = a;
-        } catch (const exception &) {
-            warning = tr(L"Some files could not be loaded. Using available versions.",
-                         L"部分檔案無法載入，已改用可用版本。");
+        if (!validIndex(cfg)) {
+            cfg = loadJson(location / L"PackSettings.bak.json");
+            if (validIndex(cfg))
+                warning = tr(L"Recovered backup settings.", L"已從備份還原模組設定。");
+            else
+                cfg = J::object();
         }
+    }
+    map<S, S> owners;
+    auto registerKey = [&](S key, S id, const J &meta) {
+        if (!digestKey(key))
+            return;
+        Edition v;
+        v.key = key;
+        W title;
+        try {
+            if (!str(meta, "version").empty() && !str(meta, "name").empty()) {
+                v.ver = str(meta, "version");
+                v.minimum = str(meta, "minimum");
+                title = clean(wide(str(meta, "name")));
+                v.bytes = size_t(max(0LL, val(meta, "bytes")));
+            } else {
+                // Old indexes have only hashes. Read just the manifest, never PNGs.
+                auto dir = location / L"Packs" / wide(key);
+                auto path = dir / L"manifest.json";
+                require(!((GetFileAttributesW(dir.c_str()) | GetFileAttributesW(path.c_str())) &
+                          FILE_ATTRIBUTE_REPARSE_POINT),
+                        "Missing manifest");
+                auto m = manifest(bytes(path, MiB));
+                S found = str(m, "id");
+                require(!found.empty() && !lower(wide(found)).starts_with(L"builtin.") &&
+                            (id.empty() || id == found),
+                        "ID mismatch");
+                id = found;
+                v.ver = str(m, "version");
+                v.minimum = str(m, "minAppVersion", "0.0.0");
+                title = clean(wide(str(m, "name")));
+            }
+            version(v.ver);
+        } catch (...) {
+            v.failed = true;
+            warning = tr(L"Some packs need repair.", L"部分模組需要修復。");
+        }
+        if (id.empty())
+            id = "missing." + key;
+        if (id.starts_with("builtin."))
+            return;
+        auto &item = next.entries[id];
+        if (item.versions.empty())
+            item.title = title.empty() ? wide(id) : title;
+        v.name = title;
+        item.versions.push_back(move(v));
+        owners[key] = id;
     };
-    if (!location.empty() && field(cfg, "items").is_array()) {
+    if (field(cfg, "items").is_array()) {
         for (auto &j : cfg.at("items")) {
-            S id = str(j, "id");
-            if (id.empty())
-                continue;
-            auto &keys = field(j, "keys");
-            if (keys.is_array())
-                for (auto it = keys.rbegin(); it != keys.rend(); ++it)
-                    if (it->is_string()) {
-                        auto key = it->get<S>();
-                        recover(key, id);
-                        if (!owners.contains(key) && next.entries.contains(id))
-                            owners[key] = id;
-                    }
+            auto id = str(j, "id");
+            for (auto &key : j.at("keys")) {
+                S hash = key.get<S>();
+                registerKey(hash, id, field(field(j, "meta"), hash.c_str()));
+            }
             if (next.entries.contains(id)) {
-                auto &item = next.entries.at(id);
-                item.favorite = flag(j, "favorite");
-                item.mask = item.favorite ? int(val(j, "mask") & 3) : 0;
+                auto &e = next.entries.at(id);
+                e.favorite = flag(j, "favorite");
+                e.mask = e.favorite ? int(val(j, "mask") & 3) : 0;
             }
         }
         next.shuffle[0] = flag(cfg, "randomCodex");
         next.shuffle[1] = flag(cfg, "randomClaude");
+        for (auto &v : field(cfg, "pending"))
+            if (v.is_string()) {
+                S k = v.get<S>();
+                if (digestKey(k) && !owners.contains(k))
+                    retiring[k] = {};
+            }
     } else if (!location.empty()) {
-        // v0.4.0 selected hashes and previously imported snapshots.
         error_code ec;
-        auto base = location / L"Packs";
-        for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
-            S key = utf(it->path().filename().wstring());
-            if (digestKey(key))
-                recover(key, "");
-        }
+        for (fs::directory_iterator it(location / L"Packs", ec), end; !ec && it != end; it.increment(ec))
+            registerKey(utf(it->path().filename().wstring()), "", J());
     }
     for (int i = 0; i < 2; i++) {
-        active[i] = defaults[i];
-        installed[i].clear();
-        error[i].clear();
-        auto key = selectedKeys[i];
+        auto key = str(cfg, i ? "claude" : "codex");
         if (key.empty())
             continue;
-        try {
-            auto id = owners.at(key);
-            auto &versions = next.entries.at(id).versions;
-            auto v = find_if(versions.begin(), versions.end(), [&](auto &x) { return x.key == key; });
-            if (v != versions.end() && v != versions.begin() && !field(cfg, "items").is_array())
-                rotate(versions.begin(), v, v + 1);
-            auto a = next.current(id);
-            require(a->supports(i), "Incompatible role");
-            active[i] = a;
-            next.fixed[i] = id;
-            installed[i] = versions.front().key;
-        } catch (...) {
-            error[i] = "Pack unavailable";
-        }
+        if (!owners.contains(key))
+            registerKey(key, "", J());
+        if (!owners.contains(key))
+            continue;
+        auto id = owners.at(key);
+        auto &versions = next.entries.at(id).versions;
+        auto v = find_if(versions.begin(), versions.end(), [&](auto &x) { return x.key == key; });
+        if (v != versions.end())
+            rotate(versions.begin(), v, v + 1);
+        next.fixed[i] = id;
     }
+    shared_ptr<Art> chosen[2];
+    activate(next, chosen);
     library = move(next);
+    for (int i = 0; i < 2; i++) {
+        active[i] = chosen[i];
+        installed[i] = library.entries.at(chosen[i]->id).effective().key;
+        error[i] = chosen[i]->id == library.selected(i) ? "" : "Unavailable";
+        if (!error[i].empty() || library.entries.at(chosen[i]->id).broken())
+            warning = tr(L"Pack unavailable. Using a fallback.", L"部分模組異常，已使用替代版本。");
+    }
+    cleanup();
 }
 void preview(fs::path path) {
     auto files = collect(path);

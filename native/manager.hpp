@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 namespace manager {
 using namespace packs;
 constexpr wchar_t klass[] = L"AiNative.CompanionCenter";
@@ -35,6 +36,7 @@ enum Command {
     PageDown,
     Reset0,
     Reset1,
+    Reload,
     CheckLocal,
     Details,
     Card = 100
@@ -65,8 +67,44 @@ void refreshList() {
             listing.push_back(key);
     scroll = clamp(scroll, 0, max(0, int(listing.size()) - rows));
 }
+W actionName(const Art &a, const S &key, W fallback = {}) {
+    if (auto it = a.actions.find(key); it != a.actions.end()) {
+        auto &act = it->second;
+        if (zh() && !act.chinese.empty())
+            return act.chinese;
+        if (!act.english.empty())
+            return act.english;
+    }
+    if (!fallback.empty())
+        return fallback;
+    static const map<S, pair<W, W>> names = {{"starlight", {L"Starlight laptop", L"星光筆電"}},
+                                             {"party.0", {L"Hearts", L"愛心慶祝"}},
+                                             {"party.1", {L"Confetti", L"彩帶慶祝"}},
+                                             {"party.2", {L"Stars", L"星光慶祝"}},
+                                             {"party.3", {L"Jump", L"開心跳躍"}},
+                                             {"meeting.1", {L"High five", L"擊掌"}},
+                                             {"meeting.2", {L"Paper plane", L"傳紙飛機"}},
+                                             {"meeting.3", {L"Carry a box", L"一起搬箱子"}},
+                                             {"meeting.4", {L"Team machining", L"一起操作機器"}},
+                                             {"meeting.5", {L"Sweep together", L"一起打掃"}},
+                                             {"meeting.6", {L"Greeting", L"互相打招呼"}},
+                                             {"reminder.1", {L"Sway", L"搖擺提醒"}},
+                                             {"reminder.2", {L"Shuffle", L"踏步提醒"}}};
+    auto it = names.find(key == "work.starlight" ? "starlight" : key);
+    if (it != names.end())
+        return zh() ? it->second.second : it->second.first;
+    return tr(L"Custom action ", L"自訂動作 ") + to_wstring(choices.size());
+}
 void selectId(S key) {
-    auto a = library.current(key);
+    shared_ptr<Art> a;
+    try {
+        a = library.current(key);
+    } catch (...) {
+        selected.reset();
+        id = key;
+        choices.clear();
+        return;
+    }
     selected = a;
     id = key;
     choices = {{"idle", tr(L"Idle", L"待機")}};
@@ -77,8 +115,8 @@ void selectId(S key) {
             {"work.water", {L"Watering", L"澆花"}},        {"work.bake", {L"Baking", L"烘焙"}},
             {"work.machine", {L"Machine", L"操作機器"}}};
         auto it = jobs.find(job);
-        W name = it == jobs.end() ? wide(job.substr(5)) : (zh() ? it->second.second : it->second.first);
-        choices.push_back({job, tr(L"Work · ", L"工作 · ") + name});
+        W name = it == jobs.end() ? W() : (zh() ? it->second.second : it->second.first);
+        choices.push_back({job, tr(L"Work · ", L"工作 · ") + actionName(*a, job, name)});
     }
     choices.push_back({"guidance", tr(L"Guidance", L"收到引導")});
     choices.push_back({"mini", tr(L"Helper", L"子精靈")});
@@ -96,7 +134,9 @@ void selectId(S key) {
     for (auto &[k, v] : a->actions)
         if ((k.starts_with("party.") || k.starts_with("reminder.") || k.starts_with("meeting.")) &&
             k != "meeting.0" && k != "reminder.0")
-            choices.push_back({k, wide(k)});
+            choices.push_back({k, actionName(*a, k)});
+    for (auto &c : choices)
+        c.name = actionName(*a, c.key, c.name);
     action = 1;
     started = ms();
     lift = {};
@@ -127,7 +167,7 @@ void init() {
     reveal(library.selected(0));
 }
 void thumbnail(const S &item) {
-    if (icons.contains(item))
+    if (icons.contains(item) || library.entries.at(item).effective().failed)
         return;
     auto a = library.current(item);
     Surface tmp;
@@ -180,7 +220,6 @@ void preview(float x, float y, float w, float h) {
         for (float dy = 18; dy < h; dy += 22)
             dot(x + dx, y + dy, 1, p.accent, .14f);
     dot(mid, bottom - 3, 76, p.accent, .12f, 9);
-    float sec = t * .001f;
     float size = min(174.f, h - 42);
     bool shut = hover == Stage && abs(px - mid) < 72 && py > bottom - size && py < bottom;
     bool landing = lift.landing(now);
@@ -192,34 +231,58 @@ void preview(float x, float y, float w, float h) {
         float squash = landing ? lift.squash(now) : 0;
         Transform settle(Mat::Scale(1 + squash, 1 - squash, {mid, bottom}));
         auto key = c.key;
-        if (landing && a.actions.contains("landing"))
-            key = "landing";
-        if (key.starts_with("work."))
-            a.job(action - 1, t, mid, bottom, size, left, shut);
-        else if (key.starts_with("meeting.")) {
-            a.paint(key, t, mid - 61, bottom - abs(sinf(sec * 4)) * 6, 148, false, shut);
-            a.paint(key, t, mid + 61, bottom - abs(cosf(sec * 4)) * 6, 148, true, shut);
-            heart(mid, bottom - 142 + 5 * sinf(sec * 4), 10);
-        } else if (key == "carried") {
-            Transform grip(Mat::Translation(mid, bottom - 117));
+        if (key == "carried") {
+            Transform grip(Mat::Translation(mid, bottom - 118));
             a.paint(key, t, 0, 0, 146, left, false, 0, true);
+        } else if (key == "idle" || key == "blink" || key == "wave") {
+            a.paint(key, t, mid, bottom, size, left, shut);
         } else {
-            bool finish = key == "success" || key.starts_with("party.");
-            bool remind = key.starts_with("reminder.");
-            if (key == "mini" && (!a.miniPose || !a.actions.contains("mini"))) {
-                a.job(0, t, mid, bottom - 28, size * .55f, left, shut, true);
-                size = 0;
-            } else if (key == "mini")
-                size *= .55f;
-            if (key == "guidance") {
-                plane(mid - 84 + 18 * sinf(sec * 4), bottom - 158, 15);
-                if (!a.actions.contains(key))
-                    key = "paper";
+            static pets::Pet simulated;
+            auto &p = simulated;
+            p.art = selected;
+            p.born = now - t;
+            p.activeAt = now;
+            p.hello = p.exitAt = p.guide = p.walk = p.met = p.alarm = p.finished = 0;
+            p.e.phase = Begin;
+            p.lift = lift;
+            p.mini = key == "mini";
+            p.job = key.starts_with("work.") ? action - 1 : 0;
+            auto index = [&](int cap) {
+                return key.back() >= '0' && key.back() < '0' + cap ? key.back() - '0' : 0;
+            };
+            if (key == "guidance")
+                p.guide = now - t % 1950;
+            if (key == "wait")
+                p.e.phase = Wait;
+            if (key == "carry") {
+                p.walk = now - t % 820;
+                p.at.x = left ? -1 : 1;
             }
-            if (finish || remind)
-                star(mid + 83, bottom - 140, 7 + 3 * sinf(sec * 4));
-            float rise = abs(sinf(sec * 4)) * (remind ? 26 : finish ? 11 : 2);
-            a.paint(key, t, mid, bottom - rise, size, left, shut, remind ? 11 * sinf(sec * 5) : 0);
+            if (key.starts_with("meeting.")) {
+                p.met = now - t % 2400;
+                p.meeting = index(7);
+            }
+            if (key.starts_with("party.") || key == "success") {
+                p.finished = now - t % 4200;
+                p.party = index(4);
+                p.celebration = key;
+            }
+            if (key.starts_with("reminder.")) {
+                p.finished = now - 45000;
+                p.alarm = now - t % 2900;
+                p.reminder = index(3);
+                p.remindPose = key;
+            }
+            float factor = size / 128.f;
+            Transform stage(Mat::Scale(factor, factor) * Mat::Translation(mid, bottom));
+            if (p.met) {
+                p.side = 1;
+                pets::animate(p, now, -45, 0, 128, false, shut, false);
+                p.side = -1;
+                pets::animate(p, now, 45, 0, 128, true, shut, false);
+            } else
+                pets::animate(p, now, 0, p.mini ? -22.f : 0.f, p.mini ? 69.f : 128.f, left, shut, false);
+            p.art.reset();
         }
     }
     bool own = a.actions.contains(c.key) && a.actions.at(c.key).duration;
@@ -274,7 +337,7 @@ void render(int width, int height, float dpi) {
     for (int i = 0; i < rows && i + scroll < int(listing.size()); i++) {
         auto key = listing[i + scroll];
         auto &entry = library.entries.at(key);
-        auto &v = entry.versions.front();
+        auto &v = entry.effective();
         float y = 195 + i * 83.f;
         bool on = id == key;
         buttons.push_back({Card + i, box(22, y, split - 22, 74)});
@@ -282,7 +345,7 @@ void render(int width, int height, float dpi) {
              on || focus == Card + i ? p.accent : p.edge, on || focus == Card + i ? 2.f : 1.f);
         if (icons.contains(key))
             icons.at(key).paint(box(30, y + 5, 64, 64), box(0, 0, 120, 120));
-        auto name = entry.title;
+        auto name = entry.broken() ? tr(L"⚠ Repair · ", L"⚠ 異常 · ") + entry.title : entry.title;
         label(name, 103, y + 10, split - 144, 25, p.ink, 15, true);
         label((entry.builtin() ? tr(L"Built-in", L"內建") : tr(L"Local", L"本機")) + L"  ·  v" + wide(v.ver), 103,
               y + 36, split - 128, 23, p.muted, 12);
@@ -296,15 +359,22 @@ void render(int width, int height, float dpi) {
     button(PageUp, split - 74, h - 42, 33, 30, L"↑", false, scroll > 0);
     button(PageDown, split - 36, h - 42, 33, 30, L"↓", false, scroll + rows < int(listing.size()));
     rect(r, 148, rw, h - 160, 12, p.surface, 1, p.edge, 1);
+    if (!id.empty() && library.entries.at(id).broken()) {
+        button(Reload, r + rw - 237, 165, 109, 32, tr(L"Reload", L"重新載入"));
+        if (!selected) {
+            button(Import, r + 18, 165, 150, 32, tr(L"Repair pack", L"匯入原檔修復"));
+            button(Remove, r + rw - 118, 165, 100, 32, tr(L"Remove", L"移除"));
+        }
+    }
     if (selected) {
         auto &entry = library.entries.at(id);
-        auto &v = entry.versions.front();
+        auto &v = entry.effective();
         float x = r + 18, len = rw - 36;
-        label(clean(wide(selected->name)), x, 158, len - 166, 29, p.ink, 18, true);
+        label(clean(wide(selected->name)), x, 158, len - 242, 29, p.ink, 18, true);
         label(clean(wide(selected->author)) + L"   ·   " + wide(v.ver) + L"   ·   " +
                   clean(wide(selected->license)) +
                   (v.bytes ? L"   ·   " + to_wstring((v.bytes + 1023) / 1024) + L" KiB" : L""),
-              x, 186, len - 104, 22, p.muted, 12);
+              x, 186, len - (entry.broken() ? 232 : 104), 22, p.muted, 12);
         button(Star, r + rw - 118, 165, 100, 32,
                entry.favorite ? tr(L"★ Saved", L"★ 已收藏") : tr(L"☆ Save", L"☆ 加入收藏"), entry.favorite);
         animatedArea = box(x, 217, len, h - 425);
@@ -340,8 +410,10 @@ void render(int width, int height, float dpi) {
                               : message,
               x, y + 157, len, 23, p.muted, 12);
     } else
-        label(tr(L"Select a companion to preview", L"選取精靈後即可預覽"), r + 16, 200, rw - 32, 100, p.muted, 16,
-              true, 1);
+        label(id.empty() ? tr(L"Select a companion to preview", L"選取精靈後即可預覽")
+                         : tr(L"Unavailable. Reload or import the original pack.",
+                              L"模組異常，請重新載入或匯入原始檔案。"),
+              r + 16, 200, rw - 32, 100, p.muted, 16, true, 1);
     screen.finish();
 }
 
@@ -358,9 +430,84 @@ bool ask(W text) {
     return MessageBoxW(window, text.c_str(), tr(L"Companion Center", L"精靈管理中心").c_str(),
                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
+struct Cancelled {};
+bool processing = false, cancelRequested = false;
+template <class F> auto background(W progress, F fn, bool cancellable = true) {
+    struct Scope {
+        W title;
+        Scope(W text) {
+            processing = true;
+            cancelRequested = false;
+            if (window) {
+                wchar_t old[256]{};
+                GetWindowTextW(window, old, 256);
+                title = old;
+                SetWindowTextW(window, text.c_str());
+                status(text);
+                InvalidateRect(window, nullptr, FALSE);
+            }
+        }
+        ~Scope() {
+            processing = false;
+            message.clear();
+            if (window)
+                SetWindowTextW(window, title.c_str());
+        }
+    } guard(progress);
+    auto job = std::async(std::launch::async, [task = move(fn)]() mutable {
+        verify(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        struct Apartment {
+            ~Apartment() {
+                wic.Reset();
+                CoUninitialize();
+            }
+        } apartment;
+        verify(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
+        deferTextures = true;
+        return task();
+    });
+    if (window)
+        while (job.wait_for(chrono::milliseconds(8)) != future_status::ready) {
+            MSG msg{};
+            for (int i = 0; i < 32 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); i++) {
+                if (msg.message == WM_QUIT) {
+                    PostQuitMessage(int(msg.wParam));
+                    cancelRequested = true;
+                    job.wait();
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    auto result = job.get();
+    if (cancellable && cancelRequested)
+        throw Cancelled{};
+    return result;
+}
 void importFile(fs::path path, bool confirm = true, bool update = false) {
-    auto f = collect(path);
-    auto a = decode(f, -1);
+    struct Prepared {
+        Files data;
+        shared_ptr<Art> art;
+        S hash;
+        bool matches;
+    };
+    auto prepared = background(tr(L"Checking pack… (Esc to cancel)", L"正在驗證模組…（Esc 取消）"),
+                               [path, root = library.root] {
+                                   auto data = collect(path);
+                                   auto art = decode(data, -1);
+                                   auto hash = fingerprint(data);
+                                   bool matches = root.empty();
+                                   if (!matches)
+                                       try {
+                                           matches = collect(root / L"Packs" / wide(hash)) == data;
+                                       } catch (...) {
+                                       }
+                                   return Prepared{move(data), move(art), hash, matches};
+                               });
+    auto &f = prepared.data;
+    auto a = prepared.art;
+    bool repair = false;
     if (update) {
         if (a->id != id) {
             status(tr(L"This file belongs to another companion.", L"這個檔案屬於另一隻精靈，未進行更新。"));
@@ -375,8 +522,12 @@ void importFile(fs::path path, bool confirm = true, bool update = false) {
     if (library.entries.contains(a->id)) {
         auto &old = library.entries.at(a->id);
         for (auto &e : old.versions)
-            if (e.ver == a->ver) {
-                require(e.key == fingerprint(f), "Duplicate version with different content");
+            if (e.key == prepared.hash || e.ver == a->ver) {
+                require(e.key == prepared.hash, "Duplicate version with different content");
+                if (!prepared.matches || e.failed) {
+                    repair = true;
+                    break;
+                }
                 favorites = false;
                 reveal(a->id);
                 status(tr(L"Already installed. Use Rollback for an earlier version.",
@@ -387,16 +538,31 @@ void importFile(fs::path path, bool confirm = true, bool update = false) {
                   L"要切換到匯入的版本嗎？原版本將保留，可隨時還原。");
         note += L"\n" + clean(old.title) + L"  v" + wide(old.versions.front().ver) + L" → v" + wide(a->ver);
     }
+    if (repair)
+        note = tr(L"Repair this version from the original file?", L"要用原始檔修復此版本嗎？");
     note += L"\n\n" + clean(wide(a->name)) + L"   v" + wide(a->ver) + L"\n" + clean(wide(a->author)) + L"   ·   " +
             clean(wide(a->license)) + L"\n" + wide(a->id);
     if (confirm && !ask(note))
         return;
     Catalog next = library;
-    next.add(f, a);
+    a->uploadPending();
+    next.add(f, a, false, prepared.hash);
+    if (!next.transient())
+        background(
+            tr(L"Saving pack…", L"正在儲存模組…"),
+            [&] {
+                storeSnapshot(next.root, prepared.hash, f);
+                return true;
+            },
+            false);
     commit(move(next));
     icons.erase(a->id);
     favorites = false;
     reveal(a->id);
+    if (repair) {
+        status(tr(L"Pack repaired.", L"已修復模組。"));
+        return;
+    }
     status(update
                ? tr(L"Updated. Existing companions keep their appearance.", L"已更新，現有精靈會保留原本的造型。")
                : tr(L"Imported. Choose a provider below the preview.", L"已匯入，可在預覽下方選擇套用來源。"));
@@ -422,8 +588,17 @@ void chooseFile(bool save, bool update = false) {
         wcscpy_s(file, wide(id + "-" + selected->ver + ".aimon-pet").c_str());
         if (GetSaveFileNameW(&o)) {
             require(lower(fs::path(file).extension().wstring()) == L".aimon-pet", "Expected .aimon-pet");
-            auto data = library.files(library.entries.at(id).versions.front());
-            require(saveFile(file, packs::zip(data)), "Export failed");
+            auto data = background(tr(L"Compressing… (Esc to cancel)", L"正在壓縮…（Esc 取消）"),
+                                   [catalog = library, edition = library.entries.at(id).effective()] {
+                                       return packs::zip(catalog.files(edition));
+                                   });
+            background(
+                tr(L"Saving…", L"正在儲存…"),
+                [&] {
+                    require(saveFile(file, data), "Export failed");
+                    return true;
+                },
+                false);
             status(tr(L"Exported successfully.", L"模組已匯出。"));
         }
     }
@@ -454,7 +629,7 @@ void listen() {
 }
 void details() {
     auto &e = library.entries.at(id);
-    auto &v = e.versions.front();
+    auto &v = e.effective();
     W description = clean(wide(selected->name)) + L"   v" + wide(v.ver) + L"\n" + wide(id) + L"\n" +
                     tr(L"Author  ", L"作者　") + clean(wide(selected->author)) + L"\n" +
                     tr(L"License  ", L"授權　") + clean(wide(selected->license)) + L"\n" +
@@ -511,7 +686,38 @@ void change(int code) {
         }
         return;
     }
-    if (!selected)
+    if (code == Reload && !id.empty() && !library.entries.at(id).builtin()) {
+        auto next = library;
+        auto &versions = next.entries.at(id).versions;
+        auto recovered = background(tr(L"Checking versions… (Esc to cancel)", L"正在重新檢查版本…（Esc 取消）"),
+                                    [&next, &versions, key = id] {
+                                        shared_ptr<Art> first;
+                                        for (auto &v : versions) {
+                                            v.failed = false;
+                                            try {
+                                                auto files = next.files(v);
+                                                auto art = decode(files, -1);
+                                                require(art->id == key, "Wrong companion");
+                                                if (!first) {
+                                                    first = art;
+                                                    v.texture = first;
+                                                }
+                                            } catch (...) {
+                                                v.failed = true;
+                                            }
+                                        }
+                                        return first;
+                                    });
+        if (recovered)
+            recovered->uploadPending();
+        commit(move(next));
+        icons.erase(id);
+        reveal(id);
+        status(library.entries.at(id).broken() ? tr(L"Reimport original to repair.", L"請匯入原始模組修復。")
+                                               : tr(L"Reloaded", L"已重新載入"));
+        return;
+    }
+    if (!selected && (id.empty() || code != Remove))
         return;
     if (code == CheckLocal) {
         chooseFile(false, true);
@@ -613,6 +819,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
         switch (m) {
         case WM_CLOSE:
+            if (processing)
+                cancelRequested = true;
             if (!busy)
                 close();
             return 0;
@@ -699,6 +907,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             down = 0;
             break;
         case WM_KEYDOWN: {
+            if (processing && a == VK_ESCAPE)
+                cancelRequested = true;
             if (busy)
                 break;
             if (a == VK_ESCAPE) {
@@ -775,6 +985,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         default:
             return DefWindowProcW(w, m, a, b);
         }
+        InvalidateRect(w, nullptr, FALSE);
+    } catch (const Cancelled &) {
+        busy = false;
+        status(tr(L"Cancelled.", L"已取消。"));
         InvalidateRect(w, nullptr, FALSE);
     } catch (const exception &e) {
         if (m == WM_PAINT || m == WM_TIMER) {

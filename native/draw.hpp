@@ -16,7 +16,8 @@ void verify(HRESULT hr) {
 }
 ComPtr<ID2D1Factory> factory;
 ComPtr<IDWriteFactory> fonts;
-ComPtr<IWICImagingFactory> wic;
+thread_local ComPtr<IWICImagingFactory> wic;
+thread_local bool deferTextures = false;
 ComPtr<ID2D1DCRenderTarget> rt;
 ComPtr<ID2D1SolidColorBrush> ink;
 void graphics() {
@@ -196,13 +197,13 @@ struct Sprite {
     int w = 0, h = 0;
     vector<DWORD> pixels;
     void upload() {
+        if (deferTextures)
+            return;
         auto props =
             BitmapProperties(PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
         verify(rt->CreateBitmap(SizeU(w, h), pixels.data(), w * 4, props, &bitmap));
     }
-    void load(int id, unsigned alphaFloor = 0) {
-        loadBytes(res(id), alphaFloor);
-    }
+    void load(int id, unsigned alphaFloor = 0) { loadBytes(res(id), alphaFloor); }
     void loadBytes(Resource resource, unsigned alphaFloor = 0) {
         ComPtr<IWICStream> stream;
         verify(wic->CreateStream(&stream));
@@ -217,7 +218,8 @@ struct Sprite {
                               WICBitmapPaletteTypeCustom));
         UINT x, y;
         verify(cv->GetSize(&x, &y));
-        if (!x || !y || x > 4096 || y > 4096) throw runtime_error("Image size");
+        if (!x || !y || x > 4096 || y > 4096)
+            throw runtime_error("Image size");
         w = x;
         h = y;
         pixels.resize(w * h);

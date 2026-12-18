@@ -48,7 +48,7 @@ void validateWave(const S &s) {
                 s.size() <= 44 + 48000 * 5,
             "WAV: PCM 24 kHz, mono, 16-bit, 5 s max");
 }
-Files collect(fs::path source) {
+Files collect(fs::path source, const S *archiveBytes = nullptr) {
     Files files;
     set<W> names;
     size_t total = 0, pixels = 0;
@@ -65,7 +65,7 @@ Files collect(fs::path source) {
     };
     if (lower(source.filename().wstring()) == L"manifest.json" && !fs::is_directory(source))
         source = source.parent_path();
-    if (fs::is_directory(source)) {
+    if (!archiveBytes && fs::is_directory(source)) {
         require(!(GetFileAttributesW(source.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT), "Invalid folder");
         size_t entries = 0;
         for (auto &entry : fs::recursive_directory_iterator(source)) {
@@ -81,7 +81,8 @@ Files collect(fs::path source) {
             files.emplace(name, bytes(p, size));
         }
     } else {
-        S raw = bytes(source, 32 * MiB);
+        S buffer = archiveBytes ? S() : bytes(source, 32 * MiB);
+        const S &raw = archiveBytes ? *archiveBytes : buffer;
         struct Archive {
             mz_zip_archive z{};
             ~Archive() { mz_zip_reader_end(&z); }

@@ -196,6 +196,7 @@ void menu() {
         break;
     }
 }
+int resultCode = 0;
 LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     if (m == created && created) {
         installed = false;
@@ -220,12 +221,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
         dispatch();
         return 0;
     case WM_TIMER:
+        if (manager::processing && (a == 6 || a == 8))
+            return 0;
         if (a == 6)
             packs::cleanup();
         if (a == 8) {
             static int step = 0;
             static bool ok = true;
             ofstream log("smoke.log", step ? ios::app : ios::trunc);
+            ok &= log.good();
             auto test = [&](bool value, const char *name) {
                 ok &= value;
                 log << name << " " << (value ? "OK" : "FAIL") << endl;
@@ -459,6 +463,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (step++ == 18) {
                 test(pets::pool.empty() && companionWindows() == 0, "No leftover companion windows");
                 log << (ok ? "PASS" : "FAIL") << endl;
+                resultCode = ok && log.good() ? 0 : 1;
                 DestroyWindow(host);
             }
             return 0;
@@ -495,7 +500,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
         running = false;
         audio.stop();
         Shell_NotifyIconW(NIM_DELETE, &icon);
-        PostQuitMessage(0);
+        PostQuitMessage(resultCode);
         return 0;
     }
     return DefWindowProcW(w, m, a, b);
@@ -563,12 +568,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
                         if (&action == &target && candidate != key)
                             fallback[key] = candidate;
                 }
-                saveFile(L"pack-report.json", J{{"id", a->id},
-                                                {"version", a->ver},
-                                                {"jobs", a->jobs},
-                                                {"fallback", fallback},
-                                                {"valid", true}}
-                                                  .dump(2));
+                packs::require(saveFile(L"pack-report.json", J{{"id", a->id},
+                                                               {"version", a->ver},
+                                                               {"jobs", a->jobs},
+                                                               {"fallback", fallback},
+                                                               {"valid", true}}
+                                                                 .dump(2)),
+                               "Cannot write report");
                 return 0;
             }
         }
@@ -601,8 +607,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         refreshTray();
         SetTimer(host, 6, 5000, nullptr);
         if (demo) {
-            if (smoke)
+            if (smoke) {
+                resultCode = 1;
                 pref.sound = false;
+            }
             if (centerDemo) {
                 ui::theme();
                 ui::layout(workArea(cursor()), dpiAt(cursor()));
@@ -627,7 +635,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        ExitProcess(0);
+        ExitProcess(int(msg.wParam));
     } catch (const exception &e) {
         if (validate)
             saveFile(L"pack-report.json",
