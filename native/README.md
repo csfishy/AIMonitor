@@ -1,6 +1,27 @@
-# AI Monitor 原生 C++ 版 v0.3.3
+# AI Monitor 原生 C++ 版 v0.4.2
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
+
+## 自己做一隻桌面精靈
+
+從「設定 → 精靈模組」進入[精靈管理中心](CENTER.zh-TW.md)。可先匯入 [露瑪 Luma](../creator-kit/Luma.aimon-pet)，預覽動作、試聽音效，再為 Codex 和 Claude 分別指定固定造型或隨機名單。變更會套用到新出現的精靈。
+
+![管理中心預覽露瑪](../docs/screenshots/v042-center.png)
+
+1. 按「創作與分享」，選擇文字創作或參考圖片。點標題列的燈泡可開始 11 步導覽。
+2. 選擇創作方案。右側列出含快取的輸入、輸出與總用量。圖片完整方案各有一筆實測，其他方案依動作數與各模型的實測比例推估。[查看估算方式](../creator-kit/README.md)
+3. 選「交給 Codex」或「交給 Claude」。請使用桌面版的本機程式開發模式，確認草稿、資料夾及圖片路徑後自行送出。若無法填入，先檢查輸入框，再用「複製提示詞」和「複製圖片」手動貼上。
+4. 指令會要求 AI 完工時列出檔案完整路徑。從「創作紀錄」查看驗證結果，或將 `.aimon-pet` 拖入管理中心，匯入並預覽後再套用。
+
+![參考圖片與模型用量](../docs/screenshots/v042-reference-dark.png)
+
+![操作指南示範創作方案](../docs/screenshots/v042-tour-plan.png)
+
+建立草稿或複製提示詞會將規格、草稿和參考圖副本保留在 `%LOCALAPPDATA%\AiMonitorNative\Creations`。送出前請確認所選 AI 可以讀取這些檔案。一般模式會依創作識別碼配對本機任務紀錄。可匯出模組檔分享，請先檢查內含素材及授權。此版尚未開放雲端投稿。[模組規格](PACKS.zh-TW.md)
+
+手動更新前請先結束所有舊版系統匣程序。`--help`、`-h`、`/?` 只顯示說明，未知參數不再啟動監測。
+
+## 桌面互動
 
 點一下完工精靈或結果卡，就能請求開啟對話。系統接受請求或喚回視窗後，精靈會揮手飛回系統匣。若開啟失敗，結果卡會留下來讓你重試。只想收起精靈，請按 ×。一般聊天只能切回原視窗，未必能切回指定對話。[查看各模式的支援範圍](NAVIGATION.zh-TW.md)
 
@@ -55,4 +76,4 @@ Start-Process .\bin\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 
 ## 授權
 
-AIMonitor 沿用儲存庫的 MIT 授權。內嵌 nlohmann/json 3.12.0 和 Zstandard 1.5.7 解碼器，授權列於 json-LICENSE 和 zstd-LICENSE。音效由原版 CompanionFoley 合成後保存為 16 份 WAV。精靈沿用原始圖集，以原生程式實作動畫、位置、瞇眼與互動。字型排版、動作曲線和視窗避讓可能與原版有差異。
+AIMonitor 沿用儲存庫的 MIT 授權。內嵌 nlohmann/json 3.12.0 、miniz 和 Zstandard 1.5.7 解碼器，授權見 [vendor](vendor)。音效由原版 CompanionFoley 合成後保存為 21 份 WAV。精靈沿用原始圖集，以原生程式實作動畫、位置、瞇眼與互動。字型排版、動作曲線和視窗避讓可能與原版有差異。

@@ -8,9 +8,22 @@ Tokens usage(const J &u, bool claude = false) {
     return {in, val(u, "cached_input_tokens"), out, val(u, "reasoning_output_tokens"),
             val(u, "total_tokens", in + out)};
 }
+// Codex can put a long file list in front of the request. Extract the
+// request before applying the panel's 170-character display limit.
+W promptExcerpt(const S &text) {
+    if (text.starts_with("# Files mentioned")) {
+        auto pos = text.find("## My request:");
+        if (pos != S::npos) {
+            auto start = text.find_first_not_of(" \t\r\n", pos + 14);
+            if (start != S::npos && text.compare(start, 11, "[AIMonitor-") == 0)
+                return clean(wide(text.substr(start)));
+        }
+    }
+    return clean(wide(text));
+}
 W excerpt(const J &content) {
     if (content.is_string())
-        return clean(wide(content.get_ref<const S &>()));
+        return promptExcerpt(content.get_ref<const S &>());
     W t;
     for (auto &part : content)
         if (str(part, "type") == "text") {
@@ -28,7 +41,19 @@ bool has(const J &arr, const S &type) {
 }
 using Tasks = map<S, TaskRow>;
 map<S, S> parents;
+// Complete scans only. The panel also publishes a partial preview while loading.
+vector<TaskRow> ledger[2];
+unsigned revision[2]{};
+atomic<unsigned> changeId{0};
+struct Billing {
+    map<S, S> owners;
+    map<S, Tokens> messages;
+    S source, tool, agent, parent, session;
+    LL first = 0;
+};
 struct Reader {
+    Billing *bill = nullptr;
+    size_t serial = 0;
     bool claude = false, child = false, desktop = false, active = false, partial = false, live = false,
          direct = false;
     // Only the first header identifies the file. Forks embed copied session headers.
@@ -54,6 +79,8 @@ struct Reader {
             e.target.cwd = originalDirectory;
             e.target.entry = entrypoint;
         }
+        if (p == Begin || p == Done || p == Fail || p == Abort || p == Wait || p == Guide)
+            ++changeId;
         emit(move(e));
     }
     void start(S id, S parent, LL at, bool mid = false) {
@@ -216,12 +243,35 @@ struct Reader {
             return;
         threadId = str(r, "sessionId", threadId);
         if (live && !child) {
-            if (originalDirectory.empty()) originalDirectory = wide(str(r, "cwd"));
-            if (entrypoint.empty()) entrypoint = str(r, "entrypoint");
+            if (originalDirectory.empty())
+                originalDirectory = wide(str(r, "cwd"));
+            if (entrypoint.empty())
+                entrypoint = str(r, "entrypoint");
         }
         auto &m = field(r, "message");
         auto &c = field(m, "content");
         S parent = str(r, "parentUuid"), group;
+        if (tasks && bill && child) {
+            // Sidechains can repeat the parent's messages. Only bill unique assistant IDs.
+            if (bill->session.empty())
+                bill->session = threadId;
+            if (bill->agent.empty())
+                bill->agent = str(r, "agentId");
+            if (bill->tool.empty())
+                bill->tool = str(r, "parentToolUseID", str(r, "parentToolUseId", str(r, "parent_tool_use_id")));
+            if (bill->source.empty())
+                bill->source = str(r, "sourceToolAssistantUUID");
+            if (bill->parent.empty() && !parent.empty())
+                bill->parent = parent;
+            if (!bill->first && at)
+                bill->first = at;
+            if (type == "assistant") {
+                auto &u = field(m, "usage");
+                if (u.contains("input_tokens") && u.contains("output_tokens"))
+                    bill->messages[str(m, "id", str(r, "requestId", uuid))] = usage(u, true);
+            }
+            return;
+        }
         if (tasks && ancestry.count(parent))
             group = ancestry[parent];
         if (tasks)
@@ -235,12 +285,22 @@ struct Reader {
                 W text = excerpt(c);
                 if (text.empty() && c.is_array() && !c.empty())
                     text = L"Attachment";
-                if (!text.empty() && !text.starts_with(L"<local-command-") &&
-                    !text.starts_with(L"<task-notification") && !text.starts_with(L"<system-reminder")) {
+                if (text.starts_with(L"[Request interrupted by user")) {
+                    if (!group.empty()) {
+                        auto &t = (*tasks)[group];
+                        t.failed = true;
+                        t.end = at;
+                        t.waiting = false;
+                    }
+                } else if (!text.empty() && !text.starts_with(L"<local-command-") &&
+                           !text.starts_with(L"<task-notification") && !text.starts_with(L"<system-reminder")) {
                     group = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
                     t.prompt = text;
+                    t.session = threadId;
+                    t.began = at;
+                    t.sequence = ++serial;
                 }
             } else if (type == "assistant") {
                 S key = str(m, "id", str(r, "requestId", uuid));
@@ -256,11 +316,30 @@ struct Reader {
                         t.used = t.used - costs[key] + a;
                         t.known = true;
                         costs[key] = a;
+                        if (bill)
+                            bill->messages[key] = a;
                     }
                     auto stop = str(m, "stop_reason");
-                    if (stop == "end_turn" || stop == "stop_sequence")
+                    t.waiting = has(c, "tool_use") && any_of(c.begin(), c.end(), [](auto &b) {
+                                    return str(b, "name") == "AskUserQuestion";
+                                });
+                    t.failed = flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" ||
+                               stop == "error";
+                    if (t.failed || stop == "end_turn" || stop == "stop_sequence")
                         t.end = at;
                 }
+            }
+            if (type == "user" && !group.empty() && has(c, "tool_result"))
+                (*tasks)[group].waiting = false;
+            if (bill && !group.empty()) {
+                bill->owners["u:" + uuid] = group;
+                if (type == "assistant" && c.is_array())
+                    for (auto &b : c)
+                        if (str(b, "type") == "tool_use" && !str(b, "id").empty())
+                            bill->owners["t:" + str(b, "id")] = group;
+                auto agent = str(field(r, "toolUseResult"), "agentId");
+                if (!agent.empty())
+                    bill->owners["a:" + agent] = group;
             }
             turn.id = ancestry[uuid] = group;
             return;
@@ -369,6 +448,9 @@ struct Reader {
         auto create = [&]() -> TaskRow & {
             TaskRow &t = (*tasks)[id];
             t = {id, root != id ? root : ""};
+            t.session = threadId;
+            t.began = at;
+            t.sequence = ++serial;
             if (child || root != id)
                 nested.insert(id);
             return t;
@@ -419,17 +501,31 @@ struct Reader {
         } else if ((k == "task_complete" || k == "turn_completed") && tasks->count(id)) {
             auto &t = (*tasks)[id];
             t.end = at ? at : val(p, "completed_at");
+            auto status = str(p, "status");
+            t.failed =
+                status == "failed" || status == "interrupted" || status == "aborted" || status == "cancelled";
+            t.waiting = false;
             if (id == selected)
                 selected.clear();
         } else if (k == "task_aborted" || k == "turn_aborted") {
+            if (tasks->count(id)) {
+                auto &t = (*tasks)[id];
+                t.failed = true;
+                t.end = at;
+                t.waiting = false;
+            }
             if (id == selected)
                 selected.clear();
         } else if (!selected.empty()) {
+            if (k == "request_user_input" || k == "exec_approval_request" || k == "apply_patch_approval_request")
+                (*tasks)[selected].waiting = true;
+            if (k == "user_message" || k == "user_input_response")
+                (*tasks)[selected].waiting = false;
             auto &item = field(p, "item");
             auto it = str(item, "type");
             if (k == "user_message" || (k == "item_completed" && (it == "UserMessage" || it == "user_message"))) {
                 auto &t = (*tasks)[selected];
-                if (t.prompt.empty())
+                if (t.prompt.empty() || t.prompt == L"Attachment or other input")
                     t.prompt = excerpt(k == "user_message" ? field(p, "message") : field(item, "content"));
                 if (t.prompt.empty())
                     t.prompt = L"Attachment or other input";
@@ -444,11 +540,13 @@ struct Reader {
             size_t ix = l.find("\"payload\"");
             if (ix != S::npos) {
                 auto s = string_view(l).substr(ix, 100);
-                if (s.find("task_started") == S::npos && s.find("turn_started") == S::npos &&
-                    s.find("user_message") == S::npos && s.find("token_count") == S::npos &&
-                    s.find("task_complete") == S::npos && s.find("turn_completed") == S::npos &&
-                    s.find("turn_aborted") == S::npos && s.find("task_aborted") == S::npos &&
-                    s.find("item_completed") == S::npos && s.find("type") < 40)
+                if (s.find("approval_request") == S::npos && s.find("request_user_input") == S::npos &&
+                    s.find("user_input_response") == S::npos && s.find("task_started") == S::npos &&
+                    s.find("turn_started") == S::npos && s.find("user_message") == S::npos &&
+                    s.find("token_count") == S::npos && s.find("task_complete") == S::npos &&
+                    s.find("turn_completed") == S::npos && s.find("turn_aborted") == S::npos &&
+                    s.find("task_aborted") == S::npos && s.find("item_completed") == S::npos &&
+                    s.find("type") < 40)
                     return;
             }
         }
@@ -540,7 +638,42 @@ struct Cached {
     uintmax_t size = 0;
     fs::file_time_type modified;
     Tasks tasks;
+    Billing billing;
 };
+// Prefer explicit parent UUID / tool-use / agent links. A session-only fallback is
+// safe only for a single possible parent. Never charge ambiguous concurrent turns.
+void mergeChildren(Tasks &all, const map<S, S> &links, const vector<const Billing *> &children, set<S> seen) {
+    map<S, vector<const TaskRow *>> sessions;
+    for (auto &[id, t] : all)
+        if (!t.session.empty())
+            sessions[t.session].push_back(&t);
+    for (auto child : children) {
+        set<S> candidates;
+        for (auto k : {"u:" + child->source, "u:" + child->parent, "t:" + child->tool, "a:" + child->agent})
+            if (links.contains(k))
+                candidates.insert(links.at(k));
+        if (candidates.empty() && !child->session.empty()) {
+            for (auto *row : sessions[child->session]) {
+                const auto &t = *row;
+                if (t.parent.empty() && (!child->first || !t.began || t.began <= child->first) &&
+                    (!child->first || !t.end || t.end >= child->first))
+                    candidates.insert(t.id);
+            }
+        }
+        if (candidates.size() != 1 || !all.contains(*candidates.begin())) {
+            for (auto &id : candidates)
+                if (all.contains(id))
+                    all.at(id).partialUsage = true;
+            continue;
+        }
+        auto &t = all.at(*candidates.begin());
+        if (!child->session.empty() && child->session != t.session)
+            continue;
+        for (auto &[key, cost] : child->messages)
+            if (seen.insert(key).second)
+                t.child = t.child + cost;
+    }
+}
 void scan() {
     if (scanning || demo || (testing && panel))
         return;
@@ -551,9 +684,15 @@ void scan() {
         set<fs::path> seen;
         for (int who = 1; who >= 0; who--) {
             Tasks all;
+            map<S, S> links;
+            set<S> charged;
+            vector<const Billing *> subfiles;
             int bad = 0;
             auto process = [&](fs::path file) {
-                if (who && file.parent_path().parent_path() != claudeRoot / L"projects")
+                auto folder = file.parent_path();
+                bool side = who && folder.filename() == L"subagents" &&
+                            folder.parent_path().parent_path().parent_path() == claudeRoot / L"projects";
+                if (who && !side && folder.parent_path() != claudeRoot / L"projects")
                     return;
                 seen.insert(file);
                 error_code ec;
@@ -565,21 +704,44 @@ void scan() {
                     Reader r;
                     r.claude = who;
                     r.tasks = &next.tasks;
+                    if (who) {
+                        r.bill = &next.billing;
+                        r.child = side;
+                    }
+
                     try {
                         if (!scanFile(file, r)) {
                             bad++;
                             return;
                         }
+                        if (side) {
+                            auto &b = next.billing;
+                            b.session = utf(folder.parent_path().filename().wstring());
+                            if (b.agent.empty()) {
+                                auto name = utf(file.filename().wstring());
+                                if (name.starts_with("agent-"))
+                                    b.agent = name.substr(6, name.find(".jsonl") - 6);
+                            }
+                        }
                         if (!who)
                             erase_if(next.tasks, [&](auto &pair) {
                                 auto &t = pair.second;
-                                return r.nested.count(pair.first) ? t.parent.empty() : !t.end;
+                                return r.nested.count(pair.first) && t.parent.empty();
                             });
                         ref = move(next);
                     } catch (...) {
                         bad++;
                         return;
                     }
+                }
+                if (side) {
+                    subfiles.push_back(&ref.billing);
+                    return;
+                }
+                if (who) {
+                    links.insert(ref.billing.owners.begin(), ref.billing.owners.end());
+                    for (auto &[id, cost] : ref.billing.messages)
+                        charged.insert(id);
                 }
                 for (auto &[id, t] : ref.tasks) {
                     auto &o = all[id];
@@ -588,19 +750,32 @@ void scan() {
                         o = t;
                 }
             };
-            auto publish = [&] {
+            auto publish = [&](bool complete = true) {
+                if (who)
+                    mergeChildren(all, links, subfiles, move(charged));
                 map<S, Tokens> children;
                 for (auto &[id, t] : all)
                     if (!t.parent.empty())
                         children[t.parent] = children[t.parent] + t.used;
-                vector<TaskRow> list;
+                vector<TaskRow> list, history;
                 for (auto &[id, t] : all)
-                    if (t.end && t.parent.empty() && !t.prompt.empty()) {
-                        t.child = children[id];
-                        list.push_back(t);
+                    if (t.parent.empty() && !t.prompt.empty()) {
+                        if (!who)
+                            t.child = children[id];
+                        if (complete)
+                            history.push_back(t);
+                        if (t.end && !t.failed)
+                            list.push_back(t);
                     }
                 sort(list.begin(), list.end(), [](auto &a, auto &b) { return a.end > b.end; });
-                post([who, bad, list = move(list)]() mutable {
+                post([who, bad, complete, history = move(history), list = move(list)]() mutable {
+                    if (complete) {
+                        if (bad)
+                            for (auto &t : history)
+                                t.partialUsage = true;
+                        ledger[who] = move(history);
+                        ++revision[who];
+                    }
                     rows[who] = move(list);
                     unread[who] = bad;
                     refreshPanel();
@@ -618,7 +793,7 @@ void scan() {
                 for (auto &file : files) {
                     process(file);
                     if (!shown && ms() >= preview && all.size() >= 12) {
-                        publish();
+                        publish(false);
                         shown = true;
                     }
                 }

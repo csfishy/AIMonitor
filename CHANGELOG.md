@@ -1,5 +1,11 @@
 # AI Monitor
 
+## [v0.4.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.4.2) · 2026-12-18
+
+- Import, preview, favorite and export local companion packs. Choose a fixed character or a random selection for each provider.
+- Turn text or an image into a draft for Codex or Claude. Review token estimates and send the draft yourself. Local files persist after handoff. Review usage and validate the result in Creations.
+- Help and invalid commands no longer start monitoring. Stronger single-instance checks prevent duplicate companions. Tests cover linked mini companions and their independent exit.
+
 ## [v0.3.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.3) · 2026-12-15
 
 - Press a main companion to hear a pop. After a drag or long press, a second pop plays on the first landing frame.

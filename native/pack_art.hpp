@@ -270,6 +270,9 @@ struct Art {
                     a.markers.emplace_back(0, "builtin." + cue);
             }
             auto add = [&](int at, S cue) {
+                // Allow unqualified built-in names only when no pack sound shadows them.
+                if (!sounds.contains(cue) && find(cues.begin(), cues.end(), cue) != cues.end())
+                    cue = "builtin." + cue;
                 require(a.duration && a.markers.size() < 64 &&
                             (cue == "mute" || sounds.contains(cue) ||
                              (cue.starts_with("builtin.") &&

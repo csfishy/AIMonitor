@@ -225,8 +225,14 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_TIMER:
         if (manager::processing && (a == 6 || a == 8))
             return 0;
-        if (a == 6)
+        if (a == 6) {
             packs::cleanup();
+            try {
+                creator::jobs::tick();
+            } catch (...) {
+                // Local creator files may be unavailable. Keep the monitor running.
+            }
+        }
         if (a == 8) {
             static int step = 0;
             static bool ok = true;
@@ -302,8 +308,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     press(manager::Favorites);
                     test(manager::favorites && manager::listing.size() == 1, "Favorite filter");
                     press(manager::All);
-                    press(manager::Flip);
-                    test(manager::left, "Mirror preview");
+                    if (manager::selected && manager::selected->mirror) {
+                        press(manager::Flip);
+                        test(manager::left, "Mirror preview");
+                    } else {
+                        test(manager::selected &&
+                                 none_of(manager::buttons.begin(), manager::buttons.end(),
+                                         [](const auto &btn) { return btn.code == manager::Flip; }),
+                             "Non-mirrorable pack disables mirror preview");
+                    }
                     press(manager::Next);
                     test(manager::action == 2, "Change preview action");
                     auto selectedId = manager::id;
@@ -490,7 +503,46 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                          "Accepted retry hides result and starts return flight");
                 }
             }
-            if (step++ == 18) {
+            // Replay the Desktop thread_spawn shape, including copied parent
+            // history, through the live parser and real layered pet windows.
+            static logs::Reader rootLog, childLog;
+            if (step == 18) {
+                for (auto reader : {&rootLog, &childLog}) {
+                    reader->live = true;
+                    reader->emit = [](Event e) { activity(move(e)); };
+                }
+                S header =
+                    R"({"type":"session_meta","payload":{"originator":"Codex Desktop","id":"parent","source":"desktop"}})";
+                S start =
+                    R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"root","root_turn_id":"root"}})";
+                rootLog.line(header);
+                rootLog.line(start);
+                childLog.line(
+                    R"({"type":"session_meta","payload":{"originator":"Codex Desktop","id":"helper","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent","depth":1}}}}})");
+                childLog.line(header);
+                childLog.line(start);
+                childLog.line(
+                    R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"agent","root_turn_id":"root","turn_attribution":{"parent_turn_id":"root","turn_trigger":"composer"}}})");
+            }
+            if (step == 22) {
+                auto root = pets::findId("cx:root"), child = pets::findId("cx:agent");
+                test(root && child && pets::pool.size() == 2 && !root->mini && child->mini &&
+                         child->e.parent == root->e.id && child->art == root->art &&
+                         IsWindowVisible(child->body) && IsWindowVisible(root->body),
+                     "Codex thread_spawn shows one parent and one mini");
+                childLog.line(
+                    R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"agent","root_turn_id":"root"}})");
+                test(root && !root->finished && child && child->exitAt && !child->card,
+                     "Child completion retires only mini");
+            }
+            if (step == 26) {
+                auto root = pets::findId("cx:root");
+                test(root && pets::pool.size() == 1 && IsWindowVisible(root->body),
+                     "Parent remains after mini exits");
+                if (root)
+                    root->leave();
+            }
+            if (step++ == 31) {
                 test(pets::pool.empty() && companionWindows() == 0, "No leftover companion windows");
                 log << (ok ? "PASS" : "FAIL") << endl;
                 resultCode = ok && log.good() ? 0 : 1;
@@ -535,11 +587,59 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     return DefWindowProcW(w, m, a, b);
 }
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
-    W cmd = args;
+// GUI subsystem binaries need explicit output for both pipes and an
+// interactive console. Command discovery must never start the tray host.
+int usageHelp(int code) {
+    static constexpr char help[] = "Usage: AIMonitor-win-x64.exe [command]\r\n"
+                                   "  (no arguments)             Start or show the monitor\r\n"
+                                   "  --help, -h, /?             Show this help and exit\r\n"
+                                   "  --creator                  Open the companion creator\r\n"
+                                   "  --preview-pack FILE        Preview a companion\r\n"
+                                   "  --list-actions             List supported actions\r\n"
+                                   "  --validate-pack PATH       Validate a folder or .aimon-pet\r\n"
+                                   "  --missing-actions PATH     Report missing actions\r\n"
+                                   "  --contact-sheet PATH       Render the contact sheet\r\n"
+                                   "  --init-pack PNG --output FOLDER\r\n"
+                                   "  --pack FOLDER --output FILE.aimon-pet\r\n"
+                                   "  --demo | --demo-center     Optional: --pack FILE\r\n"
+                                   "  --self-test | --scan-check | --smoke-test [--pack FILE]\r\n";
+    auto id = code ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE;
+    HANDLE h = GetStdHandle(id);
+    if (!h || h == INVALID_HANDLE_VALUE || GetFileType(h) == FILE_TYPE_UNKNOWN) {
+        if (AttachConsole(ATTACH_PARENT_PROCESS))
+            h = GetStdHandle(id);
+    }
+    DWORD written{};
+    if (h && h != INVALID_HANDLE_VALUE) {
+        if (code) {
+            static constexpr char error[] = "Invalid command or arguments.\r\n";
+            WriteFile(h, error, sizeof(error) - 1, &written, nullptr);
+        }
+        WriteFile(h, help, sizeof(help) - 1, &written, nullptr);
+    }
+    return code;
+}
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    W op = argv && argc > 1 ? argv[1] : L"";
+    if (!argv || argc < 1)
+        return 2;
+    unique_ptr<LPWSTR, decltype(&LocalFree)> release(argv, LocalFree);
+    W op = argc > 1 ? argv[1] : L"";
+    if (op == L"--help" || op == L"-h" || op == L"/?")
+        return usageHelp(argc == 2 ? 0 : 2);
+    DWORD restart = 0;
+    if (op == L"--restart") {
+        if (argc != 3)
+            return usageHelp(2);
+        W pid = argv[2];
+        if (pid.empty() || pid.size() > 10 || pid.find_first_not_of(L"0123456789") != W::npos)
+            return usageHelp(2);
+        auto number = wcstoull(pid.c_str(), nullptr, 10);
+        if (!number || number > MAXDWORD || number == GetCurrentProcessId())
+            return usageHelp(2);
+        restart = DWORD(number);
+    }
     bool validate = op == L"--validate-pack" || op == L"--missing-actions" || op == L"--contact-sheet" ||
                     op == L"--list-actions" || op == L"--pack" || op == L"--init-pack";
     bool viewer = op == L"--preview-pack";
@@ -562,32 +662,42 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         selectedPack = argv[3];
     if ((op == L"--demo" || op == L"--demo-center" || smoke) && argc != 2 && !preview)
         return 2;
-    if (argv)
-        LocalFree(argv);
-    demo = centerDemo || preview || cmd == L"--demo" || smoke;
-    testing = validate || cmd == L"--scan-check" || cmd == L"--self-test";
+    bool scan = op == L"--scan-check", self = op == L"--self-test";
+    if ((creatorOnly || scan || self) && argc != 2)
+        return usageHelp(2);
+    if (argc != 1 && !validate && !centerDemo && !smoke && op != L"--demo" && !scan && !self && !restart)
+        return usageHelp(2);
+    demo = centerDemo || op == L"--demo" || smoke;
+    testing = validate || scan || self;
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        verify(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
-        initData();
-        if (cmd == L"--scan-check")
-            return checkScan();
-        if (cmd.starts_with(L"--restart ")) {
-            Handle old(OpenProcess(SYNCHRONIZE, FALSE, wcstoul(args + 10, nullptr, 10)));
+        if (restart) {
+            Handle old(OpenProcess(SYNCHRONIZE, FALSE, restart));
             if (old.h && WaitForSingleObject(old.h, 30000) != WAIT_OBJECT_0)
                 return 2;
         }
-        Handle lock(CreateMutexW(nullptr, TRUE,
-                                 testing || viewer || creatorOnly ? nullptr
-                                 : demo                           ? L"Local\\AiMonitorNativeDemo"
-                                                                  : L"Local\\AiMonitorNative"));
-        if (!testing && !viewer && !creatorOnly && GetLastError() == ERROR_ALREADY_EXISTS) {
-            if (smoke)
+        Handle lock;
+        if (!testing && !viewer && !creatorOnly) {
+            // Refuse to monitor if the mutex is inaccessible. A sandbox may
+            // also have a private kernel namespace but share the desktop.
+            lock.h =
+                CreateMutexW(nullptr, FALSE, demo ? L"Local\\AiMonitorNativeDemo" : L"Local\\AiMonitorNative");
+            DWORD err = GetLastError();
+            HWND existing = FindWindowW(L"AiNative.Host", demo ? L"Demo" : L"Native");
+            if (existing || (lock.h && err == ERROR_ALREADY_EXISTS)) {
+                if (smoke)
+                    return 4;
+                if (existing)
+                    PostMessageW(existing, TRAY, 1, WM_LBUTTONUP);
+                return 0;
+            }
+            if (!lock.h)
                 return 4;
-            if (auto w = FindWindowW(L"AiNative.Host", demo ? L"Demo" : L"Native"))
-                PostMessageW(w, TRAY, 1, WM_LBUTTONUP);
-            return 0;
         }
+        verify(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        initData();
+        if (scan)
+            return checkScan();
         graphics();
         if (creatorOnly || viewer) {
             auto appearance = loadJson(storage / L"panel-appearance.json");

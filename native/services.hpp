@@ -61,9 +61,9 @@ W locate(W file) {
     DWORD n = SearchPathW(path.c_str(), file.c_str(), nullptr, 32768, buf, nullptr);
     return n && n < 32768 ? buf : L"";
 }
-W packaged(const wchar_t *relative = L"app/resources/codex.exe") {
+W packaged(const wchar_t *relative = L"app/resources/codex.exe", const wchar_t* fam=L"OpenAI.Codex_2p2nqsd0c76g0") {
     UINT32 n = 0, len = 0;
-    constexpr auto fam = L"OpenAI.Codex_2p2nqsd0c76g0";
+
     if (GetPackagesByPackageFamily(fam, &n, nullptr, &len, nullptr) != ERROR_INSUFFICIENT_BUFFER)
         return L"";
     vector<PWSTR> names(n);

@@ -312,6 +312,9 @@ void preview(float x, float y, float w, float h) {
 float centerZoom(int width, int height, float dpi) {
     return min({dpi, width / 920.f, height / 640.f});
 }
+BoxF pageBounds(float w, float h) {
+    return {22.f, 65.f, w - 22.f, h - 12.f};
+}
 BoxF pageSlot(float w) {
     return box(w - 316, 14, 142, 36);
 }
@@ -327,7 +330,8 @@ void render(int width, int height, float dpi) {
     auto &p = ui::colors;
     zoom = centerZoom(width, height, dpi);
     float w = width / zoom, h = height / zoom;
-    float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = w - r - 22;
+    auto bounds = pageBounds(w, h);
+    float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = bounds.right - r;
     rows = max(1, int((h - 237) / 83));
     refreshList();
     for (int i = scroll; i < min(int(listing.size()), scroll + rows); i++)
@@ -347,8 +351,8 @@ void render(int width, int height, float dpi) {
     button(Import, tool.left, tool.top, tool.right - tool.left, tool.bottom - tool.top,
            tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
     for (int i = 0; i < 2; i++) {
-        float width = (w - 58) / 2, x = 22 + i * (width + 14);
-        rect(x, 65, width, 67, 10, p.surface, 1, p.edge, 1);
+        float width = (bounds.right - bounds.left - 14) / 2, x = bounds.left + i * (width + 14);
+        rect(x, bounds.top, width, 67, 10, p.surface, 1, p.edge, 1);
         dot(x + 18, 86, 5, i ? 0xef9659 : 0x2cbdad);
         label(ui::provider(i), x + 30, 74, 100, 23, p.ink, 14, true);
         int candidates = 0;
@@ -390,7 +394,7 @@ void render(int width, int height, float dpi) {
     label(tr(L"Drop a pack or folder here", L"拖放模組或資料夾至此"), 24, h - 42, split - 107, 32, p.muted, 12);
     button(PageUp, split - 74, h - 42, 33, 30, L"↑", false, scroll > 0);
     button(PageDown, split - 36, h - 42, 33, 30, L"↓", false, scroll + rows < int(listing.size()));
-    rect(r, 148, rw, h - 160, 12, p.surface, 1, p.edge, 1);
+    rect(r, 148, rw, bounds.bottom - 148, 12, p.surface, 1, p.edge, 1);
     if (!id.empty() && library.entries.at(id).broken()) {
         button(Reload, r + rw - 237, 165, 109, 32, tr(L"Reload", L"重新載入"));
         if (!selected) {
@@ -875,6 +879,9 @@ void close() {
 }
 void problem(const exception &e) {
     W msg = tr(L"Unable to complete the operation.", L"無法完成操作。") + W(L"\n\n") + clean(wide(e.what()));
+    if (string_view(e.what()).starts_with("PNG pixel budget"))
+        msg += tr(L"\nReduce PNG dimensions or remove unused images. All PNGs count toward the limit.",
+                  L"\n所有 PNG 的寬 × 高加總超過上限，請縮小圖檔尺寸或移除未使用的圖片。");
     MessageBoxW(window, msg.c_str(), L"AI Monitor", MB_ICONWARNING);
 }
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {

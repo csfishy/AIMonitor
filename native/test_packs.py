@@ -31,6 +31,14 @@ with tempfile.TemporaryDirectory(dir=here/'bin') as tmp:
                 z.writestr(name, value)
         check(path,valid)
     fixture('idle-only', True)
+    # Luma idle is 512 square. Unused references count too.
+    refs = {f'sprites/test{i}.png': data for i in range(95)}
+    fixture('pixel-limit', True, extra=refs)
+    refs['sprites/overflow.png'] = data
+    fixture('pixel-overflow', extra=refs)
+    assert 'PNG pixel budget' in json.loads((base/'pack-report.json').read_text('utf8'))['error']
+    for cue, ok in [('pickup1', True), ('builtin.pickup1', True), ('pickup6', False)]:
+        fixture('cue-' + cue, ok, actions={'idle': {**minimal['actions']['idle'], 'markers': [{'atMs': 0, 'sound': cue}]}})
     fixture('future',minAppVersion='0.5.0')
     fixture('reserved',id='builtin.poka')
     fixture('invalid-schema',schemaVersion=2)

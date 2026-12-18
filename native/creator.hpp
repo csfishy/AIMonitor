@@ -143,6 +143,12 @@ struct Project {
             report["jobs"] = art->jobs;
             report["valid"] = true;
         } catch (const exception &e) {
+            if (string_view(e.what()).starts_with("PNG pixel budget")) {
+                file = utf(path.filename().wstring());
+                fieldName = "png.totalPixels";
+                hint = "Sum width x height for all PNGs including references. Reduce dimensions or remove unused "
+                       "images.";
+            }
             report["error"] = e.what();
             report["errors"].push_back({{"file", file},
                                         {"field", fieldName},

@@ -191,29 +191,20 @@ int selfTest() {
     for (bool light : {true, false}) {
         pref.light = light;
         pref.lang = light ? 1 : 2;
-        auto guide = creator::instructions();
-        check(guide[2].lines[0].find(L".aimon-pet") != W::npos && guide[3].lines[2].find(L"Codex") != W::npos &&
-                  guide[3].lines[2].find(L"Claude") != W::npos,
-              "Guide includes pack and provider actions");
-        for (bool image : {false, true})
-            for (auto &step : creator::instructions(image)) {
-                auto fits = [](const W &copy, float size, float maxWidth, bool bold) {
-                    ComPtr<IDWriteTextFormat> format;
-                    verify(fonts->CreateTextFormat(
-                        L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-TW", &format));
-                    ComPtr<IDWriteTextLayout> layout;
-                    verify(fonts->CreateTextLayout(copy.c_str(), UINT32(copy.size()), format.Get(), 1000, 60,
-                                                   &layout));
-                    DWRITE_TEXT_METRICS metrics{};
-                    verify(layout->GetMetrics(&metrics));
-                    return metrics.width <= maxWidth;
-                };
-                check(fits(step.title, 14, 162, true) &&
-                          all_of(step.lines.begin(), step.lines.end(),
-                                 [&](auto &line) { return fits(line, 13, 185, false); }),
-                      "Guide text fits");
-            }
+        for (int i = 0; i < creator::tour::Count; i++) {
+            auto item = creator::tour::tip(i);
+            ComPtr<IDWriteTextFormat> font;
+            verify(fonts->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+                                           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                           creator::tour::bodyFont, L"zh-TW", &font));
+            ComPtr<IDWriteTextLayout> text;
+            verify(fonts->CreateTextLayout(item.body.c_str(), UINT32(item.body.size()), font.Get(),
+                                           346 - 2 * creator::tour::padding, 1000, &text));
+            DWRITE_TEXT_METRICS metrics{};
+            verify(text->GetMetrics(&metrics));
+            check(metrics.height <= creator::tour::bodyHeight && !item.title.empty(),
+                  "Walkthrough description fits");
+        }
         auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 1000, 700, nullptr,
                                       nullptr, inst, nullptr);
         SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
@@ -225,7 +216,7 @@ int selfTest() {
         check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
         auto &v = *creator::view(dialog);
         creator::layout(dialog, v);
-        auto capture = [&](bool image) {
+        auto capture = [&](bool image, const wchar_t *extra = nullptr) {
             RECT bounds{};
             GetClientRect(dialog, &bounds);
             Surface shot;
@@ -254,7 +245,8 @@ int selfTest() {
                   "Creator opacity");
             for (int i = 0; i < shot.w * shot.h; i++)
                 shot.bits[i] |= 0xff000000;
-            check(saveFile(image   ? (light ? L"reference-light.png" : L"reference-dark.png")
+            check(saveFile(extra   ? extra
+                           : image ? (light ? L"reference-light.png" : L"reference-dark.png")
                            : light ? L"creator-light.png"
                                    : L"creator-dark.png",
                            shot.png()),
@@ -262,8 +254,69 @@ int selfTest() {
         };
         capture(false);
         auto click = [&](int id) { SendDlgItemMessageW(dialog, id, BM_CLICK, 0, 0); };
+        {
+            creator::Layout g(1000, 700);
+            creator::tour::State motion{creator::tour::Text, {650.f, 32.f}, 100};
+            auto a = creator::tour::cursorAt(motion, g, 100), b = creator::tour::cursorAt(motion, g, 330),
+                 c = creator::tour::cursorAt(motion, g, 560);
+            check(a.x > b.x && b.x > c.x && c.y > g.tabs && c.y < g.tabs + 38,
+                  "Tour cursor moves and lands on tab");
+        }
         auto original = creator::compose(dialog);
+        auto expanded = [&] { return (GetWindowLongPtrW(GetDlgItem(dialog, 321), GWL_STYLE) & WS_VISIBLE) != 0; };
+        check(!expanded(), "Creator starts with token breakdown");
+        click(348);
+        check(v.guide.index == 0 && !IsWindowEnabled(GetDlgItem(dialog, 350)), "Tour opens on text");
+        SendMessageW(dialog, WM_COMMAND, 311, 0);
+        SendMessageW(dialog, WM_COMMAND, 342, 0);
+        check(v.plan == 1 && !v.copied && v.guide.index == 0, "Block real creator actions during tour");
+        constexpr creator::tour::Step order[] = {creator::tour::Text,   creator::tour::Brief, creator::tour::Image,
+                                                 creator::tour::Load,   creator::tour::Notes, creator::tour::Style,
+                                                 creator::tour::Plan,   creator::tour::Usage, creator::tour::Draft,
+                                                 creator::tour::Manual, creator::tour::Result};
+        static_assert(size(order) == creator::tour::Count);
+        for (int i = 0; i < creator::tour::Count; i++) {
+            check(v.guide.index == order[i], "Shared steps follow image style");
+            if (i == creator::tour::Image || i == creator::tour::Plan) {
+                click(350);
+                check(v.guide.index == order[i - 1] && v.photoPage() == (i == creator::tour::Plan),
+                      "Previous across sections");
+                click(351);
+            }
+            check(v.guide.index == i && v.photoPage() == (i >= creator::tour::Image), "Walkthrough order");
+            v.guide.start = 0;
+            if (i == creator::tour::Brief)
+                capture(false, light ? L"tour-light.png" : L"tour-dark.png");
+            if (i == creator::tour::Plan && !light)
+                capture(true, L"tour-plan.png");
+            if (i == creator::tour::Usage && !light)
+                capture(false, L"tour-usage.png");
+            if (i == creator::tour::Load && !light)
+                capture(true, L"tour-image.png");
+            if (i + 1 < creator::tour::Count)
+                click(351);
+        }
+        check(!IsWindowEnabled(GetDlgItem(dialog, 351)), "No step after last");
+        click(350);
+        check(v.guide.index == creator::tour::Count - 2, "Previous step");
+        click(352);
+        check(!v.guide.active() && creator::compose(dialog) == original, "Close guide restores text");
+        click(347);
+        click(348);
+        SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
+        check(expanded() && v.detail == 1 && GetWindowTextLengthW(GetDlgItem(dialog, 321)) > 2000,
+              "Show full prompt");
+        click(347);
+        check(!expanded() && creator::compose(dialog) == original, "Collapse without losing draft");
+        check(v.plan == 1 && v.count == 16 && v.estimated > 2000, "Standard plan defaults");
+        click(340);
+        check(v.count == 4, "Light plan");
+        click(342);
+        check(v.count == 37 && creator::compose(dialog, true).find(L"meeting.6, builtin") != W::npos, "Full plan");
+        click(341);
         click(331);
+        if (!light)
+            capture(true, L"image-empty.png");
         check(v.imageMode && !IsWindowEnabled(GetDlgItem(dialog, 335)) &&
                   GetWindowTextLengthW(GetDlgItem(dialog, 320)) == 0,
               "Separate image draft");
@@ -292,7 +345,183 @@ int selfTest() {
                       content.find(L"manifest-v1.schema.json") != W::npos,
                   "Image style and specs");
         }
+        {
+            namespace cj = creator::jobs;
+            auto oldStorage = storage;
+            storage = fs::absolute(L"creator-fixture");
+            auto ticket = cj::prepare(0, 1, v.mask, !light, creator::compose(dialog, true), &v.photo);
+            auto brief = cj::brief(ticket, !light);
+            auto pathHint = creator::reportPath(!light);
+            check(brief.find(pathHint) != W::npos &&
+                      readFile(ticket.dir() / L"request.md").find(utf(pathHint)) != S::npos,
+                  "File path requested in both prompts");
+            check(brief.starts_with(ticket.tag()) && brief.find(L"reference.png") != W::npos &&
+                      brief.find_first_of(L"\r\n") == W::npos && fs::exists(ticket.dir() / L"reference.png") &&
+                      fs::exists(ticket.dir() / L"actions.json") &&
+                      fs::exists(ticket.dir() / L"Luma" / L"character" / L"identity.json") &&
+                      readFile(ticket.dir() / L"request.md").find("manifest-v1.schema.json") != S::npos,
+                  "Draft workspace and image");
+            check(creator::draft::blank(L"\n") && !creator::draft::blank(L"draft") &&
+                      !creator::draft::blank(L" ") && !creator::draft::activate(0, dialog),
+                  "Draft fails closed");
+            TaskRow one{}, other{};
+            one.prompt = brief;
+            one.used.total = 333;
+            one.child.total = 10;
+            one.known = true;
+            other = one;
+            other.prompt = L"unrelated";
+            one.session = "s";
+            one.began = ticket.created + 1;
+            one.end = one.began + 10;
+            one.id = "root";
+            other = one;
+            other.prompt = L"follow up";
+            other.id = "follow";
+            other.began += 12;
+            other.end += 12;
+            other.failed = true;
+            auto outside = other;
+            outside.session = "other";
+            auto after = other;
+            after.began += 30;
+            after.id = "later";
+            ticket.cutoff = other.began + 1;
+            check(cj::reconcile(ticket, {one, other, outside, after}, 0) && ticket.total == 686 &&
+                      ticket.failedCost == 343 && ticket.failures == 1 && ticket.turns == 2,
+                  "Multi-turn session and cutoff");
+            one.used.total = 120;
+            check(cj::reconcile(ticket, {one, other}, 0) && ticket.total == 473, "Correct totals downwards");
+            auto later = other;
+            later.prompt = L"[AIMonitor-1234567890abcdef] new";
+            later.failed = false;
+            check(cj::reconcile(ticket, {one, later, after}, 0) && ticket.total == 130 && ticket.failures == 0,
+                  "Stop at next ticket");
+            auto manual = ticket;
+            manual.anchor.clear();
+            manual.who = -1;
+            manual.cutoff = 0;
+            manual.created -= 172800;
+            manual.closed = false;
+            one.end = 0;
+            one.waiting = true;
+            check(cj::reconcile(manual, {one}, 1) && manual.who == 1 && manual.waiting && manual.live,
+                  "Manual tracking beyond 24 hours");
+            manual.cancelled = true;
+            check(!cj::reconcile(manual, {one, other}, 1), "Cancelled remains frozen");
+            check(!creator::draft::newRoute(0, L"app://-/local/123") &&
+                      !creator::draft::newRoute(1, L"https://claude.ai/epitaxy/local_123") &&
+                      creator::draft::newRoute(0, L"app://-/index.html"),
+                  "Reject existing routes");
+            check(logs::promptExcerpt("# Files mentioned by the user:\n" + S(400, 'a') + "\n## My request:\n" +
+                                      utf(brief))
+                      .starts_with(ticket.tag()),
+                  "Tag after long file preface");
+            logs::Tasks parsed;
+            logs::Reader replay;
+            replay.tasks = &parsed;
+            replay.line(R"({"type":"session_meta","payload":{"id":"thread","originator":"Codex Desktop"}})");
+            replay.line(
+                R"({"timestamp":"2026-12-16T11:01:00Z","type":"event_msg","payload":{"type":"turn_started","turn_id":"bad"}})");
+            replay.line(
+                R"({"type":"event_msg","payload":{"type":"user_message","message":"[AIMonitor-0123456789abcdef] make"}})");
+            replay.line(
+                R"({"type":"token_usage_record","payload":{"turn_id":"bad","turn_token_usage":{"input_tokens":40,"output_tokens":20}}})");
+            replay.line(
+                R"({"timestamp":"2026-12-16T11:01:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"bad","status":"failed"}})");
+            auto &bad = parsed.at("bad");
+            check(bad.failed && bad.used.total == 60 && bad.end && bad.session == "thread",
+                  "Codex failure retains its cost");
+            logs::Tasks parents;
+            parents["one"] = one;
+            parents["other"] = other;
+            logs::Billing child;
+            child.session = "s";
+            child.tool = "x";
+            child.messages["duplicate"].total = 50;
+            child.messages["unique"].total = 320;
+            logs::mergeChildren(parents, {{"t:x", "one"}}, {&child, &child}, {"duplicate"});
+            check(parents["one"].child.total == 330 && parents["other"].child.total == 10,
+                  "Claude child owner and usage deduplication");
+            check(!creator::draft::Guard::cancel(RIM_TYPEMOUSE, 0) &&
+                      creator::draft::Guard::cancel(RIM_TYPEMOUSE, RI_MOUSE_LEFT_BUTTON_DOWN) &&
+                      creator::draft::Guard::cancel(RIM_TYPEMOUSE, RI_MOUSE_WHEEL) &&
+                      creator::draft::Guard::cancel(RIM_TYPEKEYBOARD, 0),
+                  "Motion allowed, clicks and typing interrupt handoff");
+            auto codex = cj::benchmarks[0].breakdown(37, true), claude = cj::benchmarks[1].breakdown(37, true);
+            check(codex.input == 863998 && codex.output == 9530 && claude.input == 2063039 &&
+                      claude.output == 54626,
+                  "Full image input and output include linked usage");
+            for (auto &model : cj::benchmarks) {
+                bool balanced = true;
+                for (int count = 1; count <= 37; count++) {
+                    auto usage = model.breakdown(count, false);
+                    balanced &=
+                        usage.input > 0 && usage.output > 0 && usage.total == model.project(count) &&
+                        usage.input + usage.output == usage.total &&
+                        abs(double(usage.output) - double(usage.total) * model.output / model.tokens) <= 50.;
+                }
+                check(balanced, "Projected input and output match plan total");
+            }
+            auto before = cj::history(0, 1, v.mask, true);
+            check(cj::measured(2, 511, true) && !cj::measured(2, 511, false) && !cj::measured(1, 511, true) &&
+                      !cj::measured(3, 511, true) && !cj::measured(2, 510, true),
+                  "Only full image jobs use measured reference");
+            check(cj::benchmarks[0].tokens == 873528 && cj::benchmarks[1].tokens == 2117665 &&
+                      cj::history(0, 2, 511, true).empty() && cj::history(1, 2, 511, true).empty(),
+                  "Model references separate from history");
+            check(cj::benchmarks[0].project(4) == 289000 && cj::benchmarks[1].project(16) == 1216000 &&
+                      cj::benchmarks[0].project(1) < cj::benchmarks[0].project(2),
+                  "Pose estimates including custom");
+            for (int i = 0; i < 3; i++) {
+                ticket.total = 300 + i;
+                ticket.poses = 5;
+                cj::list.push_back(ticket);
+                if (i == 0)
+                    check(cj::history(0, 1, v.mask, true) == L"300 (1)", "Single local sample");
+                if (i == 1)
+                    check(cj::history(0, 1, v.mask, true) == L"300–301 (2)", "Two local samples");
+            }
+            check(cj::history(0, 1, v.mask, true) != before && cj::history(1, 1, v.mask, true) == before,
+                  "Separate provider history");
+            cj::list.clear();
+            check(cj::stamp(ticket) == 0 && saveFile(ticket.output(), "bad") && cj::stamp(ticket) != 0,
+                  "Creation output discovery");
+            bool invalid = false;
+            try {
+                cj::validate(ticket.output());
+            } catch (...) {
+                invalid = true;
+            }
+            check(invalid, "Reject malformed creation");
+            storage = oldStorage;
+        }
+        click(342);
         capture(true);
+        auto imagePrompt = creator::compose(dialog, true);
+        click(348);
+        check(!v.photoPage() && v.imageMode, "Tour starts in text and preserves photo");
+        SendMessageW(dialog, WM_COMMAND, IDOK, 0);
+        check(v.guide.index == 1, "Enter advances without writing a draft");
+        click(352);
+        check(v.photoPage() && v.photo.w && creator::compose(dialog, true) == imagePrompt, "Image mode restored");
+        HWND bulb = GetDlgItem(dialog, 348);
+        auto bulbPixels = [&] {
+            RECT r{};
+            GetClientRect(bulb, &r);
+            Surface shot;
+            shot.resize(r.right, r.bottom);
+            SendMessageW(bulb, WM_PRINTCLIENT, WPARAM(shot.dc), PRF_CLIENT);
+            GdiFlush();
+            return vector<DWORD>(shot.bits, shot.bits + shot.w * shot.h);
+        };
+        auto rest = bulbPixels();
+        SendMessageW(bulb, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
+        check(GetPropW(bulb, L"Hot") && rest != bulbPixels(), "Guide bulb lights on hover");
+        capture(true, light ? L"hover-light.png" : L"hover-dark.png");
+        SendMessageW(bulb, WM_MOUSELEAVE, 0, 0);
+        check(!GetPropW(bulb, L"Hot") && rest == bulbPixels(), "Guide bulb restores on leave");
+        click(341);
         click(330);
         check(creator::compose(dialog) == original, "Text draft restored");
         click(331);
@@ -300,6 +529,7 @@ int selfTest() {
         click(334);
         check(!v.photo.w && !IsWindowEnabled(GetDlgItem(dialog, 335)), "Remove reference");
         click(330);
+        click(343);
         SetDlgItemTextW(dialog, 320, L"Test Pet");
         SendDlgItemMessageW(dialog, 305, BM_CLICK, 0, 0);
         SendDlgItemMessageW(dialog, light ? 323 : 322, BM_CLICK, 0, 0);
@@ -322,10 +552,57 @@ int selfTest() {
               "Filtered example");
         check(saveFile(light ? L"example-zh.txt" : L"example-en.txt", utf(full)),
               "Write reference prompt fixture");
-        for (auto [width, height] : {pair{704, 516}, pair{1200, 720}, pair{960, 910}}) {
+        for (auto [width, height] : {pair{920, 640}, pair{704, 516}, pair{1200, 720}, pair{960, 910}}) {
             SetWindowPos(parent, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
             creator::layout(dialog, v);
-
+            auto slot = [&](int id) {
+                RECT r{};
+                GetWindowRect(GetDlgItem(dialog, id), &r);
+                return r;
+            };
+            auto tabs = slot(330), preview = slot(321), poses = slot(302);
+            auto help = slot(348), exitButton = slot(317);
+            check(abs((help.right - help.left) - (help.bottom - help.top)) <= 1 && help.top == exitButton.top &&
+                      help.bottom == exitButton.bottom && help.right < exitButton.left,
+                  "Square guide left of return button");
+            check(slot(320).right - slot(320).left > preview.right - preview.left &&
+                      slot(320).right < preview.left && preview.bottom < slot(347).top &&
+                      slot(347).bottom < slot(344).top,
+                  "Creator prioritizes editor");
+            click(331);
+            creator::Layout guideLayout(width / v.scale, height / v.scale);
+            check(abs(guideLayout.editor(true).bottom - guideLayout.edit - guideLayout.preview) < .01f,
+                  "Image notes and preview share baseline");
+            bool clear = true;
+            for (int i = 0; i < creator::tour::Count; i++) {
+                auto scene = creator::tour::scene(guideLayout, i);
+                auto a = scene.focus, b = scene.card;
+                clear &= (a.right + 5 < b.left || b.right + 5 < a.left) && b.left >= 0 &&
+                         b.right <= width / v.scale && b.top > 0 && b.bottom < height / v.scale &&
+                         scene.pointer.x > a.left && scene.pointer.x < a.right && scene.pointer.y > a.top &&
+                         scene.pointer.y < a.bottom;
+            }
+            check(clear, "Tour card clears highlighted region and pointer");
+            click(348);
+            creator::layout(dialog, v);
+            check(!(GetWindowLongPtrW(GetDlgItem(dialog, 320), GWL_STYLE) & WS_VISIBLE) &&
+                      !(GetWindowLongPtrW(GetDlgItem(dialog, 344), GWL_STYLE) & WS_VISIBLE) &&
+                      (GetWindowLongPtrW(GetDlgItem(dialog, 351), GWL_STYLE) & WS_VISIBLE),
+                  "Resize leaves only guide interactive");
+            click(352);
+            auto aligned = [&](int top, int bottom) {
+                auto a = slot(top), b = slot(bottom);
+                return a.left == b.left && a.right == b.right;
+            };
+            check(aligned(344, 311) && aligned(345, 335), "Copy buttons align with provider columns");
+            auto nextTabs = slot(330), nextPreview = slot(321), nextPoses = slot(302);
+            check(EqualRect(&tabs, &nextTabs) && EqualRect(&preview, &nextPreview) &&
+                      EqualRect(&poses, &nextPoses) && slot(320).bottom < slot(336).top &&
+                      slot(336).bottom < nextPoses.top,
+                  "Creator modes share bounds and guide height");
+            click(330);
+            check(slot(344).left == slot(311).left && slot(345).right == slot(311).right,
+                  "Text copy spans both providers");
             RECT client{};
             GetClientRect(dialog, &client);
             bool ok = client.right == width && client.bottom == height;
@@ -341,7 +618,7 @@ int selfTest() {
             GetWindowRect(GetDlgItem(dialog, 317), &back);
             MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&back), 2);
             float z = manager::centerZoom(width, height, GetDpiForWindow(parent) / 96.f);
-            check(v.headerScale == z && abs(back.left - (width - 316 * z)) < 1 && abs(back.top - 14 * z) < 1 &&
+            check(v.scale == z && abs(back.left - (width - 316 * z)) < 1 && abs(back.top - 14 * z) < 1 &&
                       abs(back.right - (width - 174 * z)) < 1 && abs(back.bottom - 50 * z) < 1,
                   "Creator return matches center button bounds");
             check(ok && creator::compose(dialog, true) == full, "Creator resize preserves draft and layout");

@@ -6,13 +6,13 @@ Keep Codex and Claude subscription quotas in the Windows notification area, and 
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.3.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.3.3) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**[v0.4.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.4.2) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
 
-**New in v0.3.3** · Press Moku or Poka for a little pop. Pick them up and let go to hear a second pop as their feet touch down. Five pitches rotate with each interaction. A quick click plays only the first pop and can still open the conversation.
+**New in v0.4.2** · [Create a companion](#create-a-companion) from a description or reference image. Preview its actions, then assign it to Codex or Claude. [Try Luma](creator-kit/Luma.aimon-pet) or [browse the creator kit](creator-kit/README.md).
 
 ![Moku and Poka wiggle when picked up and bounce back to work](docs/screenshots/companion-lift.gif)
 
-The single executable is about **15.2 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and 21 sound clips.
+The single executable is about **16.5 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and 21 sound clips.
 
 **Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch Moku and Poka start work, welcome a helper and show their results. Demo mode uses sample data and leaves your settings unchanged.
 
@@ -32,7 +32,27 @@ https://github.com/user-attachments/assets/83b815fb-abd3-4cd5-bf89-0e42dfa42993
 
 If a provider card shows **Quota unavailable**, select **Setup help** to see its current status, open the official guide, or copy its sign-in command. Select **Retry** after setup to refresh that provider.
 
+## Create a companion
+
+Open **Settings → Companion packs → Create & share**. The light bulb starts an 11-step walkthrough. To try the editor without scanning task logs, run `AIMonitor-win-x64.exe --creator`.
+
+![Text creation with separate Codex and Claude token estimates](docs/screenshots/v042-creator-light.png)
+
+1. **Describe the character** or choose **Reference image** and add details to keep or change. Choose Light (4 poses), Standard (16), Full (37), or Custom.
+2. **Review usage** before drafting. Full image mode shows one recorded run per model. Other plans estimate total tokens from the pose count and split input (including cache) and output using each sample's ratio. Prompt size is separate. [Estimation details](creator-kit/README.md)
+3. **Draft in Codex or Claude** in a local Code workspace. Check the folder, image path and permissions, then send the request yourself. If the editor cannot be verified, check for an existing draft before using **Copy prompt** and **Copy image**.
+4. **Import the result.** The agent is asked to report the finished file path. Open **Creations** to review validation or drag the `.aimon-pet` file into Companion Center. Preview and apply the pack to either provider. New companions use the new selection.
+
+![The light bulb walkthrough highlights the current field](docs/screenshots/v042-tour-light.png)
+
+**Share locally.** Export a pack to share it as a file. Check the included images, character references and licenses first. There is no hosted catalog or submission service in this version.
+
+**Local files.** Drafting or copying creates a workspace under `%LOCALAPPDATA%\AiMonitorNative\Creations`. It can contain a PNG copy of your reference, the instructions and output. They remain until you remove them. Sending the draft lets the selected agent access the referenced files subject to its permissions. Keep the leading tracking ID to match eligible task logs in normal mode.
+
 ## Updates
+
+Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-win-x64.exe --help` to list commands without starting the monitor. Unrecognized arguments exit with an error.
+
 
 ### Upgrading from v0.2.8 or earlier
 
@@ -44,7 +64,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.3.3 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.4.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## System tray
 
@@ -129,7 +149,7 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 | Codex quota | The CLI bundled with the registered Codex Desktop installation, or a standalone Codex CLI on PATH. It reads rate limits using your existing ChatGPT sign-in. |
 | Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app uses the access token for Anthropic's quota request and never writes the credentials file itself; only Claude Code renews it. If that fails, the usage label in the visible Claude desktop Code composer, read through Windows accessibility. |
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
-| Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Separate subagent transcripts are outside these totals. |
+| Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Linked subagent usage is included when the owner can be identified. |
 
 The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
 
@@ -150,6 +170,6 @@ The C++20 source is in [native](native). The build embeds the icon, PNG artwork 
 
 ## License
 
-[MIT](LICENSE). Based on [Tooblippe/codex-usage](https://github.com/Tooblippe/codex-usage) at commit 7801b0445f133bef3d8db0bdae1b9c5670389f4b. The native build includes [nlohmann/json](native/vendor/json-LICENSE) and the [Zstandard decoder](native/vendor/zstd-LICENSE).
+[MIT](LICENSE). Based on [Tooblippe/codex-usage](https://github.com/Tooblippe/codex-usage) at commit 7801b0445f133bef3d8db0bdae1b9c5670389f4b. The native build includes [nlohmann/json](native/vendor/json-LICENSE) [miniz](native/vendor/miniz-LICENSE) and the [Zstandard decoder](native/vendor/zstd-LICENSE).
 
 See the [bundled dependency notices](https://github.com/csfishy/AIMonitor/releases/latest/download/THIRD-PARTY-NOTICES.txt) for the release executable.

@@ -6,6 +6,8 @@
 namespace packs {
 using Files = map<S, S>;
 constexpr size_t MiB = 1024 * 1024;
+// 96 MiB of RGBA pixels per pack, including previews and character references.
+constexpr size_t MaxPackPixels = 24 * MiB;
 void require(bool ok, const S &why) {
     if (!ok)
         throw runtime_error(why);
@@ -115,9 +117,11 @@ Files collect(fs::path source, const S *archiveBytes = nullptr) {
             require(s.size() > 33 && s.starts_with("\x89PNG\r\n\x1a\n") && s.compare(12, 4, "IHDR") == 0,
                     "PNG header");
             auto w = _byteswap_ulong(u32(s, 16)), h = _byteswap_ulong(u32(s, 20));
-            require(w && h && w <= 4096 && h <= 4096 && (pixels += w * h) <= 16 * MiB, "PNG pixel budget");
+            require(w && h && w <= 4096 && h <= 4096, "PNG dimensions (1-4096): " + name);
+            pixels += size_t(w) * h;
         }
     }
+    require(pixels <= MaxPackPixels, format("PNG pixel budget: {} > {}", pixels, MaxPackPixels));
     require(files.contains("manifest.json"), "Missing manifest.json");
     return files;
 }

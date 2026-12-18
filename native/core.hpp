@@ -304,6 +304,10 @@ struct TaskRow {
     LL end = 0;
     Tokens used, child;
     bool known = false;
+    S session;
+    LL began = 0;
+    bool failed = false, waiting = false, partialUsage = false;
+    size_t sequence = 0;
 };
 vector<TaskRow> rows[2];
 bool scanning = false;
