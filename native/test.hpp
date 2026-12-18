@@ -148,10 +148,10 @@ int selfTest() {
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
     J asset = {{"name", "AIMonitor-win-x64.exe"}, {"size", 122}, {"digest", "sha256:" + S(64, '0')}};
-    J current = {{"tag_name", "v0.4.1"}, {"assets", J::array({asset})}};
+    J current = {{"tag_name", "v0.4.2"}, {"assets", J::array({asset})}};
     check(updates::decode(current).tag.empty(), "Ignore current release");
-    J future = {{"tag_name", "v0.4.2"}, {"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.4.2", "Accept next Windows x64 release");
+    J future = {{"tag_name", "v0.4.3"}, {"assets", J::array({asset})}};
+    check(updates::decode(future).tag == "v0.4.3", "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
@@ -183,6 +183,12 @@ int selfTest() {
     manager::init();
     manager::render(1000, 700, 1);
     saveFile(L"packs.png", manager::screen.png());
+    check(res(301).size>10000,"Embedded creator kit");
+    check(creator::prompt(L"Cloud",1,false).find(L"work.desktop")!=W::npos && creator::prompt(L"Cloud",1,false).find(L"work.write")==W::npos,"Selected prompt actions");
+    check(creator::prompt(L"小雲",2,true).find(L"小雲")!=W::npos,"Chinese creator prompt");
+    auto dialog=CreateDialogParamW(inst,MAKEINTRESOURCEW(300),nullptr,creator::dialog,0);
+    check(dialog&&GetDlgItem(dialog,321)&&IsDlgButtonChecked(dialog,302),"Creator controls");
+    if(dialog)DestroyWindow(dialog);
     pref.lang = 2;
     pref.light = false;
     ui::theme();

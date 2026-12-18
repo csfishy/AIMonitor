@@ -13,7 +13,9 @@
 #include "input.hpp"
 #include "companions.hpp"
 #include "updates.hpp"
+#include "creator.hpp"
 #include "manager.hpp"
+#include "creator_ui.hpp"
 #include "test.hpp"
 NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -509,16 +511,29 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
     W cmd = args;
     int argc = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    bool validate = argv && argc == 3 && W(argv[1]) == L"--validate-pack";
-    bool smoke =
-        cmd == L"--smoke-test" || (argv && argc == 4 && W(argv[1]) == L"--smoke-test" && W(argv[2]) == L"--pack");
-    bool centerDemo = argv && ((argc == 2 && W(argv[1]) == L"--demo-center") ||
-                               (argc == 4 && W(argv[1]) == L"--demo-center" && W(argv[2]) == L"--pack"));
+    W op = argv && argc > 1 ? argv[1] : L"";
+    bool validate = op == L"--validate-pack" || op == L"--missing-actions" || op == L"--contact-sheet" ||
+                    op == L"--list-actions" || op == L"--pack" || op == L"--init-pack";
+    bool viewer = op == L"--preview-pack";
+    bool creatorOnly = op == L"--creator";
+    bool smoke = op == L"--smoke-test";
+    bool centerDemo = op == L"--demo-center" || viewer || creatorOnly;
     bool preview =
-        argv && argc == 4 && (W(argv[1]) == L"--demo" || centerDemo || smoke) && W(argv[2]) == L"--pack";
-    fs::path selectedPack;
-    if (validate || preview)
-        selectedPack = argv[argc - 1];
+        viewer || (argv && argc == 4 && (op == L"--demo" || centerDemo || smoke) && W(argv[2]) == L"--pack");
+    fs::path selectedPack, output;
+    if (validate || viewer) {
+        if (op == L"--pack" || op == L"--init-pack") {
+            if (argc != 5 || W(argv[3]) != L"--output")
+                return 2;
+            output = argv[4];
+        } else if (argc != (op == L"--list-actions" ? 2 : 3))
+            return 2;
+        if (argc > 2)
+            selectedPack = argv[2];
+    } else if (preview)
+        selectedPack = argv[3];
+    if ((op == L"--demo" || op == L"--demo-center" || smoke) && argc != 2 && !preview)
+        return 2;
     if (argv)
         LocalFree(argv);
     demo = centerDemo || preview || cmd == L"--demo" || smoke;
@@ -535,10 +550,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
                 return 2;
         }
         Handle lock(CreateMutexW(nullptr, TRUE,
-                                 testing ? nullptr
-                                 : demo  ? L"Local\\AiMonitorNativeDemo"
-                                         : L"Local\\AiMonitorNative"));
-        if (!testing && GetLastError() == ERROR_ALREADY_EXISTS) {
+                                 testing || viewer || creatorOnly ? nullptr
+                                 : demo                           ? L"Local\\AiMonitorNativeDemo"
+                                                                  : L"Local\\AiMonitorNative"));
+        if (!testing && !viewer && !creatorOnly && GetLastError() == ERROR_ALREADY_EXISTS) {
             if (smoke)
                 return 4;
             if (auto w = FindWindowW(L"AiNative.Host", demo ? L"Demo" : L"Native"))
@@ -548,35 +563,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
         graphics();
         if (demo)
             packs::restore({});
-        if (validate || preview) {
+        if (validate)
+            return creator::cli(op, selectedPack, output);
+        if (preview)
             packs::preview(fs::absolute(selectedPack));
-            if (validate) {
-                auto a = packs::active[0] ? packs::active[0] : packs::active[1];
-                Surface sheet;
-                sheet.begin(750, 150);
-                for (int i = 0; i < 5; i++)
-                    a->paint(array<S, 5>{"idle", a->jobs[0], "carried", "success", "wave"}[i], 0, 75.f + i * 150,
-                             143, 133, i == 4, false);
-                sheet.finish();
-                packs::require(saveFile(L"pack-preview.png", sheet.png()), "Cannot write preview");
-                J fallback = J::object();
-                for (S key :
-                     {"typing", "carried", "success", "wave", "worried", "wait", "fail", "work.original",
-                      "work.desktop", "work.machine", "work.sweep", "work.write", "work.water", "work.bake"}) {
-                    auto &target = a->resolve(key);
-                    for (auto &[candidate, action] : a->actions)
-                        if (&action == &target && candidate != key)
-                            fallback[key] = candidate;
-                }
-                packs::require(saveFile(L"pack-report.json", J{{"id", a->id},
-                                                               {"version", a->ver},
-                                                               {"jobs", a->jobs},
-                                                               {"fallback", fallback},
-                                                               {"valid", true}}
-                                                                 .dump(2)),
-                               "Cannot write report");
-                return 0;
-            }
+        if (creatorOnly) {
+            creator::open(nullptr);
+            return 0;
         }
         if (testing)
             return selfTest();
@@ -614,7 +607,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR args, int) {
             if (centerDemo) {
                 ui::theme();
                 ui::layout(workArea(cursor()), dpiAt(cursor()));
+                manager::viewerOnly = viewer;
                 manager::open();
+                if (viewer && manager::window) {
+                    manager::reveal(packs::library.selected(packs::installed[0].empty() ? 1 : 0));
+                    InvalidateRect(manager::window, nullptr, FALSE);
+                }
             } else {
                 ui::show();
                 sample();

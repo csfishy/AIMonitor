@@ -1,9 +1,13 @@
 #pragma once
 #include <future>
+namespace creator {
+void open(HWND);
+}
 namespace manager {
 using namespace packs;
 constexpr wchar_t klass[] = L"AiNative.CompanionCenter";
 HWND window{};
+bool viewerOnly = false;
 Surface screen, animation;
 BoxF animatedArea{};
 constexpr UINT animate = 17;
@@ -39,6 +43,7 @@ enum Command {
     Reload,
     CheckLocal,
     Details,
+    CreatePack,
     Card = 100
 };
 vector<Button> buttons;
@@ -309,10 +314,11 @@ void render(int width, int height, float dpi) {
     buttons.clear();
     screen.begin(width, height, zoom);
     rect(0, 0, w, h, 0, p.field);
-    label(tr(L"Companion Center", L"精靈管理中心"), 24, 14, w - 470, 35, p.ink, 23, true);
+    label(tr(L"Companion Center", L"精靈管理中心"), 24, 14, w - 645, 35, p.ink, 23, true);
     label(demo ? tr(L"Demo  ·  Session only", L"示範模式  ·  本次設定不會儲存")
                : tr(L"Local library  ·  Offline ready", L"本機模組庫  ·  可離線使用"),
-          w - 454, 17, 273, 30, p.muted, 12, false, 2);
+          w - 610, 17, 273, 30, p.muted, 12, false, 2);
+    button(CreatePack, w - 316, 14, 142, 36, tr(L"Create & share", L"創作與分享"));
     button(Import, w - 162, 14, 140, 36, tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
     for (int i = 0; i < 2; i++) {
         float width = (w - 58) / 2, x = 22 + i * (width + 14);
@@ -649,6 +655,10 @@ void details() {
 }
 void change(int code) {
     message.clear();
+    if (code == CreatePack) {
+        creator::open(window);
+        return;
+    }
     if (code == Import) {
         chooseFile(false);
         return;
@@ -804,6 +814,10 @@ void close() {
     icons.clear();
     buttons.clear();
     lift = {};
+    if (viewerOnly) {
+        PostMessageW(host, WM_CLOSE, 0, 0);
+        return;
+    }
     ui::dialog = 1;
     ui::focus = ui::Packs;
     ui::redraw();

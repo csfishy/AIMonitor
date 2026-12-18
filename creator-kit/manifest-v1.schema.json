@@ -1,0 +1,430 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![Bb][Uu][Ii][Ll][Tt][Ii][Nn]\\.)[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "author": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "any",
+        "claude",
+        "codex"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"
+    },
+    "minAppVersion": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"
+    },
+    "useMiniPose": {
+      "type": "boolean"
+    },
+    "useBlinkPose": {
+      "type": "boolean"
+    },
+    "canvas": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "anchor": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 1.5
+        },
+        "mirror": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "anchors": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "sounds": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^(mute|sounds/[A-Za-z0-9_./-]+\\.wav)$"
+      }
+    },
+    "actions": {
+      "type": "object",
+      "required": [
+        "idle"
+      ],
+      "maxProperties": 128,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "properties": {
+        "idle": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/action"
+            },
+            {
+              "required": [
+                "frames"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/action"
+      }
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "actions"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AIMonitor Companion Pack v1",
+  "$defs": {
+    "frame": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -4096,
+            "maximum": 4096
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "eyes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sprites/[A-Za-z0-9_./-]+\\.png$"
+        },
+        "closedFile": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^sprites/[A-Za-z0-9_./-]+\\.png$"
+        },
+        "rect": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4096
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "anchor": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "pickup": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "upright": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4096
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        }
+      },
+      "required": [
+        "file"
+      ]
+    },
+    "particle": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "enum": [
+            "star",
+            "heart",
+            "steam",
+            "waterDrop",
+            "dust"
+          ]
+        },
+        "anchor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intervalMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 60000
+        },
+        "lifetimeMs": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 5000
+        },
+        "size": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 16
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "color": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215
+        }
+      },
+      "required": [
+        "type",
+        "anchor"
+      ]
+    },
+    "action": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -4096,
+            "maximum": 4096
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "eyes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "frames": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frame"
+          },
+          "minItems": 1,
+          "maxItems": 1024
+        },
+        "frameDurationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "fallback": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sound": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "object",
+          "properties": {
+            "zh-TW": {
+              "type": "string",
+              "minLength": 1
+            },
+            "en": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "blink": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "anchors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "atMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 61440000
+              },
+              "sound": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "atMs",
+              "sound"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "particles": {
+          "oneOf": [
+            {
+              "enum": [
+                "desktop",
+                "write",
+                "machine",
+                "sweep",
+                "water",
+                "bake"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/particle"
+              },
+              "minItems": 0,
+              "maxItems": 8
+            }
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "frames"
+          ]
+        },
+        {
+          "required": [
+            "fallback"
+          ]
+        }
+      ]
+    }
+  }
+}

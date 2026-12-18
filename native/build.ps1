@@ -11,6 +11,10 @@ $env:PATH="$vc\bin\Hostx64\x64;$kit\bin\$ver\x64;$env:PATH"
 $env:INCLUDE="$vc\include;$kit\Include\$ver\ucrt;$kit\Include\$ver\shared;$kit\Include\$ver\um;$kit\Include\$ver\winrt"
 $env:LIB="$vc\lib\x64;$kit\Lib\$ver\ucrt\x64;$kit\Lib\$ver\um\x64"
 New-Item -ItemType Directory -Force -Path bin | Out-Null
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive=Join-Path $PSScriptRoot 'bin\creator.zip'
+if(Test-Path -LiteralPath $archive){Remove-Item -LiteralPath $archive}
+[IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path '..\creator-kit').Path,$archive)
 rc.exe /nologo /i "$Assets" /fo bin\app.res app.rc
 if($LASTEXITCODE){exit $LASTEXITCODE}
 if (!(Test-Path bin\zstd.obj) -or (Get-Item vendor\zstddeclib.c).LastWriteTime -gt (Get-Item bin\zstd.obj).LastWriteTime) {

@@ -1,0 +1,218 @@
+{
+  "actions": [
+    {
+      "fallback": "",
+      "id": "idle",
+      "required": true
+    },
+    {
+      "fallback": "idle",
+      "id": "typing",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "tap",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "blink",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "mini",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "carry",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "paper",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "wave",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "carried",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "landing",
+      "required": false
+    },
+    {
+      "fallback": "idle",
+      "id": "guidance",
+      "required": false
+    },
+    {
+      "fallback": "worried",
+      "id": "wait",
+      "required": false
+    },
+    {
+      "fallback": "worried",
+      "id": "fail",
+      "required": false
+    },
+    {
+      "fallback": "worried",
+      "id": "abort",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "success",
+      "required": false
+    },
+    {
+      "fallback": "blink",
+      "id": "worried",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.original",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.desktop",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.machine",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.sweep",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.write",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.water",
+      "required": false
+    },
+    {
+      "fallback": "typing",
+      "id": "work.bake",
+      "required": false
+    },
+    {
+      "fallback": "success",
+      "id": "party.0",
+      "required": false
+    },
+    {
+      "fallback": "success",
+      "id": "party.1",
+      "required": false
+    },
+    {
+      "fallback": "success",
+      "id": "party.2",
+      "required": false
+    },
+    {
+      "fallback": "success",
+      "id": "party.3",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "reminder.0",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "reminder.1",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "reminder.2",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.0",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.1",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.2",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.3",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.4",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.5",
+      "required": false
+    },
+    {
+      "fallback": "wave",
+      "id": "meeting.6",
+      "required": false
+    }
+  ],
+  "schemaVersion": 1,
+  "sounds": [
+    "flight",
+    "return",
+    "guidance",
+    "helper",
+    "original",
+    "desktop",
+    "machine",
+    "sweep",
+    "write",
+    "water",
+    "bake",
+    "carry",
+    "completed",
+    "hop",
+    "sway",
+    "shuffle",
+    "pickup1",
+    "pickup2",
+    "pickup3",
+    "pickup4",
+    "pickup5"
+  ],
+  "variants": [
+    "work.*",
+    "party.*",
+    "reminder.*"
+  ]
+}

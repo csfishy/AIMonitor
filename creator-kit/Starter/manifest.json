@@ -1,0 +1,16 @@
+{
+  "actions": {
+    "idle": {
+      "frames": [
+        {
+          "file": "sprites/idle.png"
+        }
+      ]
+    }
+  },
+  "id": "local.pet-7604249578c7",
+  "name": "idle",
+  "role": "any",
+  "schemaVersion": 1,
+  "version": "1.0.0"
+}

@@ -27,7 +27,7 @@ Release decode(const J &j) {
     unsigned a, b, c;
     char tail;
     if (sscanf_s(tag.c_str(), "v%u.%u.%u%c", &a, &b, &c, &tail, 1) != 3 || format("v{}.{}.{}", a, b, c) != tag ||
-        tuple(a, b, c) <= tuple(0u, 4u, 1u))
+        tuple(a, b, c) <= tuple(0u, 4u, 2u))
         return {};
     for (auto &v : field(j, "assets")) {
         auto d = str(v, "digest");

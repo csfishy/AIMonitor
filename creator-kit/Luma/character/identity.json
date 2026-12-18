@@ -1,0 +1,17 @@
+{
+  "name": "Luma",
+  "silhouette": "Round lilac bunny with long upright ears",
+  "material": "Soft matte pastel",
+  "face": "Dark plum eyes, blush cheeks, tiny smile",
+  "palette": [
+    "#F2E6FF",
+    "#593465",
+    "#FFABCB",
+    "#FFDD79"
+  ],
+  "keep": [
+    "Gold star on viewer left",
+    "Round head",
+    "Two ears"
+  ]
+}

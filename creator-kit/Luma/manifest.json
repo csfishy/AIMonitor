@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "id": "org.aimonitor.luma",
+  "name": "露瑪 Luma",
+  "version": "1.2.1",
+  "author": "AIMonitor",
+  "license": "MIT",
+  "role": "any",
+  "useBlinkPose": false,
+  "minAppVersion": "0.4.1",
+  "canvas": {
+    "width": 512,
+    "height": 512,
+    "anchor": [
+      0.5,
+      0.96
+    ],
+    "mirror": true
+  },
+  "anchors": {
+    "pickup": [
+      0.47,
+      0.23
+    ]
+  },
+  "sounds": {
+    "chime": "sounds/chime.wav",
+    "completed": "sounds/chime.wav"
+  },
+  "actions": {
+    "idle": {
+      "loop": true,
+      "frameDurationMs": 500,
+      "frames": [
+        {
+          "file": "sprites/idle.png",
+          "closedFile": "sprites/blink.png"
+        }
+      ]
+    },
+    "blink": {
+      "loop": true,
+      "frameDurationMs": 500,
+      "frames": [
+        {
+          "file": "sprites/blink.png"
+        }
+      ]
+    },
+    "wave": {
+      "loop": true,
+      "frameDurationMs": 500,
+      "frames": [
+        {
+          "file": "sprites/wave.png"
+        }
+      ]
+    },
+    "work.starlight": {
+      "loop": true,
+      "frameDurationMs": 245,
+      "frames": [
+        {
+          "file": "sprites/work0.png",
+          "closedFile": "sprites/workblink.png"
+        },
+        {
+          "file": "sprites/work1.png",
+          "closedFile": "sprites/workblink.png"
+        }
+      ],
+      "particles": [
+        {
+          "type": "star",
+          "anchor": "toolTip",
+          "intervalMs": 190,
+          "lifetimeMs": 800,
+          "size": 6,
+          "count": 4
+        }
+      ],
+      "markers": [
+        {
+          "atMs": 245,
+          "sound": "chime"
+        }
+      ],
+      "displayName": {
+        "zh-TW": "星光魔法",
+        "en": "Starlight magic"
+      },
+      "anchors": {
+        "toolTip": [
+          0.76,
+          0.43
+        ]
+      }
+    },
+    "carried": {
+      "loop": true,
+      "frameDurationMs": 160,
+      "frames": [
+        {
+          "file": "sprites/lift1.png"
+        },
+        {
+          "file": "sprites/lift2.png"
+        }
+      ]
+    },
+    "success": {
+      "loop": true,
+      "frameDurationMs": 370,
+      "frames": [
+        {
+          "file": "sprites/yay.png"
+        },
+        {
+          "file": "sprites/wave.png"
+        }
+      ]
+    },
+    "work.bake": {
+      "loop": true,
+      "frameDurationMs": 255,
+      "frames": [
+        {
+          "file": "sprites/bake0.png",
+          "closedFile": "sprites/bakeblink.png"
+        },
+        {
+          "file": "sprites/bake1.png",
+          "closedFile": "sprites/bakeblink.png"
+        },
+        {
+          "file": "sprites/bake0.png",
+          "closedFile": "sprites/bakeblink.png"
+        },
+        {
+          "file": "sprites/bake1.png",
+          "closedFile": "sprites/bakeblink.png"
+        }
+      ],
+      "particles": "bake",
+      "sound": "builtin.bake"
+    }
+  }
+}
