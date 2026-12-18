@@ -1,23 +1,16 @@
 #pragma once
 namespace creator {
-fs::path choose(HWND w, bool save, W ext, W filename = L"") {
-    wchar_t buf[32768]{};
-    wcscpy_s(buf, filename.c_str());
-    OPENFILENAMEW o{sizeof(o)};
-    o.hwndOwner = w;
-    o.lpstrFile = buf;
-    o.nMaxFile = 32768;
-    o.lpstrFilter = !save           ? L"Companion Pack\0manifest.json;*.aimon-pet\0"
-                    : ext == L"zip" ? L"ZIP\0*.zip\0"
-                    : ext == L"png" ? L"PNG\0*.png\0"
-                                    : L"Companion Pack\0*.aimon-pet\0";
-    o.lpstrDefExt = ext.c_str();
-    o.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    if (!(save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o)))
-        return {};
-    if (save)
-        require(lower(fs::path(buf).extension().wstring()) == L"." + ext, "Check filename extension.");
-    return buf;
+bool advanced(HWND w) {
+    auto menu = CreatePopupMenu();
+    require(menu != nullptr, "Cannot create menu");
+    auto title = tr(L"Export developer templates (.zip)…", L"匯出開發範本 (.zip)…");
+    AppendMenuW(menu, MF_STRING, 1, title.c_str());
+    RECT anchor{};
+    GetWindowRect(GetDlgItem(w, 312), &anchor);
+    int choice = TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY, anchor.right, anchor.bottom,
+                                0, w, nullptr);
+    DestroyMenu(menu);
+    return choice == 1;
 }
 // Read the exact offline kit shipped with this build. No user files or account data.
 W kitJson(int bits) {
@@ -145,7 +138,7 @@ W prompt(W idea, int bits, bool chinese) {
 #include <uxtheme.h>
 #pragma comment(lib, "uxtheme.lib")
 namespace creator {
-constexpr int width = 880, guideHeight = 122, height = 570 + guideHeight;
+constexpr int width = 880, guideHeight = 122, height = 500 + guideHeight;
 struct View {
     float scale = 1, headerScale = 1;
     Surface background, button;
@@ -205,8 +198,6 @@ void layout(HWND w, View &v) {
     place(322, 320, 399, 96, 34);
     place(321, 476, 123, 352, 220);
     place(311, 464, 399, 376, 34);
-    for (int i = 0; i < 4; i++)
-        place(313 + i, 40 + i * 203, 505, 191, 36);
     if (!v.font || round(15 * previous) != px(15)) {
         auto old = v.font;
         v.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -296,14 +287,13 @@ void repaint(HWND w, View &v, HDC dc) {
                    L"請貼到 AI 對話中並送出，讓 AI 開始製作。")
               : tr(L"✓  Pack specs and build instructions included", L"✓  自動附上 AIMonitor 模組規格與製作指引"),
           464, 358, 376, 34, p.accent, 13, true, 1);
-    rect(22, 465, 836, 89, 12, p.surface, 1, p.edge, 1);
-    label(tr(L"Pack tools", L"模組工具"), 40, 470, 112, 31, p.ink, 16, true);
-    label(demo ? tr(L"Demo only. Import the pack in the regular app to keep it for new companions.",
-                    L"示範模式不會儲存設定。請在一般模式匯入並套用，讓新出現的精靈換上造型。")
-               : tr(L"Only new companions change. Dismiss your current one and start another task to see the new "
-                    L"look.",
-                    L"造型只套用至新出現的精靈。想立即試用，請先收起原本的精靈，再送出新任務。"),
-          150, 470, 690, 31, p.muted, 13, false, 2);
+    label(
+        demo
+            ? tr(L"Have the .aimon-pet file? Import and apply it in the regular app. Demo changes are temporary.",
+                 L"已取得 .aimon-pet 檔案？請在一般模式的精靈管理中心匯入並套用。示範模式不會儲存設定。")
+            : tr(L"Have the .aimon-pet file? Return to the center, import it and apply it to your next companion.",
+                 L"已取得 .aimon-pet 檔案？回到精靈管理中心匯入並套用，新出現的精靈就會換上你的造型。"),
+        22, 459, 836, 30, p.muted, 13, false, 1);
     s.finish();
     BitBlt(dc, 0, 0, s.w, s.h, s.dc, 0, 0, SRCCOPY);
 }
@@ -454,18 +444,16 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             SetDialogDpiChangeBehavior(w, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
             appearance(w, *v);
             for (int j = 302; j <= 323; j++)
-                if (j <= 317 || j >= 322)
+                if (j <= 312 || j == 317 || j >= 322)
                     SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
             SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
             SetWindowTextW(w, tr(L"Create & share", L"創作與分享").c_str());
             SendDlgItemMessageW(w, 320, EM_SETLIMITTEXT, 2047, 0);
             int i = 302;
-            for (auto s :
-                 {tr(L"Computer", L"操作電腦"), tr(L"Writing", L"寫作"), tr(L"Machine", L"操作機器"),
-                  tr(L"Sweeping", L"大掃除"), tr(L"Lift", L"拎起"), tr(L"Blink", L"瞇眼"), tr(L"Success", L"完工"),
-                  tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"), tr(L"Copy full prompt", L"複製完整提示詞"),
-                  tr(L"Save creator kit", L"儲存創作工具包"), tr(L"Validate", L"驗證模組"),
-                  tr(L"Preview", L"試演"), tr(L"Contact sheet", L"動作總覽圖"), tr(L"Build pack", L"打包模組")})
+            for (auto s : {tr(L"Computer", L"操作電腦"), tr(L"Writing", L"寫作"), tr(L"Machine", L"操作機器"),
+                           tr(L"Sweeping", L"大掃除"), tr(L"Lift", L"拎起"), tr(L"Blink", L"瞇眼"),
+                           tr(L"Success", L"完工"), tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"),
+                           tr(L"Copy full prompt", L"複製完整提示詞"), tr(L"Advanced  ▾", L"進階功能  ▾")})
                 put(i++, s);
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
@@ -513,67 +501,17 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         if (id == 312) {
-            auto file = choose(w, true, L"zip", L"AIMonitor-Creator-v1.zip");
+            if (!advanced(w))
+                return TRUE;
+            auto file = saveDestination(w, true, L"AIMonitor-Creator-v1.zip");
             if (!file.empty()) {
                 auto r = res(301);
                 require(saveFile(file, S((char *)r.data, r.size)), "Cannot save kit");
-                put(321, file.wstring());
+                put(321, tr(L"Developer templates saved to ", L"開發範本已儲存至 ") + file.wstring());
             }
             return TRUE;
         }
-        if (id < 313 || id > 316)
-            return FALSE;
-        auto file = choose(w, false, L"");
-        if (file.empty())
-            return TRUE;
-        Project p;
-        try {
-            manager::background(
-                tr(L"Checking pack…", L"正在驗證模組…"),
-                [&] {
-                    p.load(file);
-                    return true;
-                },
-                false);
-        } catch (const exception &) {
-            put(321, wide(p.report["errors"].dump(2, 32, false, J::error_handler_t::replace)));
-            return TRUE;
-        }
-        W summary = tr(L"Valid   ", L"驗證通過　") + wide(p.art->id) + L"   v" + wide(p.art->ver) +
-                    tr(L"\r\nFallbacks   ", L"\r\n替代動作　") + to_wstring(p.report["missing"].size()) + L"\r\n";
-        for (auto &[k, v] : p.report["fallback"].items())
-            summary += wide(k) + L" → " + wide(v.get<S>()) + L"\r\n";
-        for (auto &j : p.report["warnings"])
-            if (!j.contains("resolved"))
-                summary += wide(str(j, "file") + " " + str(j, "suggestion")) + L"\r\n";
-        put(321, summary);
-        if (id == 314) {
-            W args = L"--preview-pack \"" + file.wstring() + L"\"";
-            require(INT_PTR(ShellExecuteW(w, L"open", exe.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL)) > 32,
-                    "Cannot start preview");
-        } else if (id >= 315) {
-            bool sheet = id == 315;
-            auto dest = choose(w, true, sheet ? L"png" : L"aimon-pet",
-                               sheet ? L"contact-sheet.png" : wide(p.art->id + "-" + p.art->ver + ".aimon-pet"));
-            if (dest.empty())
-                return TRUE;
-            if (lower(file.filename().wstring()) == L"manifest.json")
-                require(!inside(file.parent_path(), dest), "Save outside the project.");
-            require(!fs::exists(dest) || !fs::equivalent(file, dest), "Choose a different output.");
-            if (sheet) {
-                p.art->uploadPending();
-                require(saveFile(dest, p.sheet(true)), "Cannot save sheet");
-            } else
-                manager::background(
-                    tr(L"Packing…", L"正在封裝…"),
-                    [&] {
-                        require(saveFile(dest, packs::zip(p.data)), "Cannot save pack");
-                        return true;
-                    },
-                    false);
-            put(321, dest.wstring() + L"\r\n" + summary);
-        }
-        return TRUE;
+        return FALSE;
     } catch (const exception &e) {
         put(321, wide(e.what()));
         return TRUE;

@@ -677,7 +677,29 @@ void details() {
             if (&a == &target)
                 description += wide(key) + (key == name ? W(L"   ✓") : L"  →  " + wide(name)) + L"\n";
     }
-    MessageBoxW(window, description.c_str(), tr(L"Pack details", L"精靈詳細資料").c_str(), MB_OK);
+    W title = tr(L"Pack details", L"精靈詳細資料");
+    W save = tr(L"Save contact sheet…", L"儲存動作總覽圖…");
+    W closeLabel = tr(L"Close", L"關閉");
+    TASKDIALOG_BUTTON buttons[] = {{101, save.c_str()}, {IDCANCEL, closeLabel.c_str()}};
+    TASKDIALOGCONFIG cfg{sizeof(cfg)};
+    cfg.hwndParent = window;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    cfg.pszWindowTitle = title.c_str();
+    cfg.pszContent = description.c_str();
+    cfg.pButtons = buttons;
+    cfg.cButtons = 2;
+    cfg.nDefaultButton = IDCANCEL;
+    int clicked = 0;
+    verify(TaskDialogIndirect(&cfg, &clicked, nullptr, nullptr));
+    if (clicked != 101)
+        return;
+    auto dest = creator::saveDestination(window, false, wide(id + "-" + v.ver + "-sheet.png"));
+    if (dest.empty())
+        return;
+    creator::Project sheet;
+    sheet.useArt(selected);
+    require(saveFile(dest, sheet.sheet(true)), "Cannot save contact sheet");
+    status(tr(L"Contact sheet saved.", L"已儲存動作總覽圖。"));
 }
 void change(int code) {
     message.clear();

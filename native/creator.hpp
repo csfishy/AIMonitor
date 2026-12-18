@@ -18,6 +18,21 @@ J catalog() {
             {"sounds", cues},
             {"variants", {"work.*", "party.*", "reminder.*"}}};
 }
+fs::path saveDestination(HWND owner, bool kit, const W &suggestion) {
+    wchar_t path[32768]{};
+    wcscpy_s(path, suggestion.c_str());
+    OPENFILENAMEW o{sizeof(o)};
+    o.hwndOwner = owner;
+    o.lpstrFile = path;
+    o.nMaxFile = 32768;
+    o.lpstrFilter = kit ? L"ZIP\0*.zip\0" : L"PNG\0*.png\0";
+    o.lpstrDefExt = kit ? L"zip" : L"png";
+    o.Flags = OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT;
+    if (!GetSaveFileNameW(&o))
+        return {};
+    require(lower(fs::path(path).extension().wstring()) == (kit ? L".zip" : L".png"), "Check filename extension.");
+    return path;
+}
 struct Project {
     Files data;
     shared_ptr<Art> art;
@@ -27,6 +42,27 @@ struct Project {
                 {"fallback", J::object()},
                 {"missing", J::array()}};
     vector<S> all = keys;
+    // Both the CLI and the details view render from the resolved in-memory edition.
+    void useArt(shared_ptr<Art> selected) {
+        art = move(selected);
+        for (auto &[k, v] : art->actions)
+            if (find(all.begin(), all.end(), k) == all.end())
+                all.push_back(k);
+        for (auto &k : all) {
+            auto &pose = art->resolve(k);
+            for (auto &[target, v] : art->actions)
+                if (&v == &pose && target != k) {
+                    report["fallback"][k] = target;
+                    report["missing"].push_back(k);
+                    report["warnings"].push_back(
+                        {{"file", "manifest.json"},
+                         {"field", "actions." + k},
+                         {"action", k},
+                         {"resolved", target},
+                         {"suggestion", "Add frames for " + k + " or keep the fallback."}});
+                }
+        }
+    }
     void load(fs::path path) {
         S file = "manifest.json", key, fieldName = "schemaVersion",
           hint = "Check the pack root, JSON syntax and schemaVersion 1.";
@@ -95,24 +131,7 @@ struct Project {
             file = "manifest.json";
             fieldName = "actions";
             hint = "Check the action definitions, asset formats, fallback chains and minimum app version.";
-            art = decode(data, -1);
-            for (auto &[k, v] : art->actions)
-                if (find(all.begin(), all.end(), k) == all.end())
-                    all.push_back(k);
-            for (auto &k : all) {
-                auto &pose = art->resolve(k);
-                for (auto &[target, v] : art->actions)
-                    if (&v == &pose && target != k) {
-                        report["fallback"][k] = target;
-                        report["missing"].push_back(k);
-                        report["warnings"].push_back(
-                            {{"file", "manifest.json"},
-                             {"field", "actions." + k},
-                             {"action", k},
-                             {"resolved", target},
-                             {"suggestion", "Add frames for " + k + " or keep the fallback."}});
-                    }
-            }
+            useArt(decode(data, -1));
             for (S f : {"character/reference.png", "character/identity.json", "preview.png", "LICENSE"})
                 if (!data.contains(f))
                     report["warnings"].push_back(

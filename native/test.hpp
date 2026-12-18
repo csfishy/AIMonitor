@@ -218,6 +218,7 @@ int selfTest() {
         SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
         auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, creator::dialog, 0);
         check(dialog && GetDlgItem(dialog, 321) && IsDlgButtonChecked(dialog, 302), "Creator controls");
+        check(GetDlgItem(dialog,312)&&!GetDlgItem(dialog,313)&&!GetDlgItem(dialog,314)&&!GetDlgItem(dialog,315)&&!GetDlgItem(dialog,316),"Creator has advanced menu without legacy tools");
         check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
         auto &v = *creator::view(dialog);
         creator::layout(dialog, v);
@@ -302,6 +303,9 @@ int selfTest() {
     manager::selected.reset();
     ui::dialog = 1;
     for (auto &a : packs::defaults) {
+        creator::Project sheet;
+        sheet.useArt(a);
+        check(sheet.sheet(true).starts_with("\x89PNG")&&sheet.art==a,"Details render built-in contact sheet");
         check(a->jobs.size() == 7, "Seven work timelines");
         check(&a->resolve("stretch") == &a->resolve("wave"), "Future stretch fallback");
         check(&a->resolve("work.future") == &a->resolve("typing"), "Future job fallback");
