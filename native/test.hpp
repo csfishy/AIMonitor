@@ -195,60 +195,111 @@ int selfTest() {
         check(guide[2].lines[0].find(L".aimon-pet") != W::npos && guide[3].lines[2].find(L"Codex") != W::npos &&
                   guide[3].lines[2].find(L"Claude") != W::npos,
               "Guide includes pack and provider actions");
-        for (auto &step : guide) {
-            auto fits = [](const W &copy, float size, float maxWidth, bool bold) {
-                ComPtr<IDWriteTextFormat> format;
-                verify(fonts->CreateTextFormat(
-                    L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-TW", &format));
-                ComPtr<IDWriteTextLayout> layout;
-                verify(
-                    fonts->CreateTextLayout(copy.c_str(), UINT32(copy.size()), format.Get(), 1000, 60, &layout));
-                DWRITE_TEXT_METRICS metrics{};
-                verify(layout->GetMetrics(&metrics));
-                return metrics.width <= maxWidth;
-            };
-            check(fits(step.title, 14, 162, true) &&
-                      all_of(step.lines.begin(), step.lines.end(),
-                             [&](auto &line) { return fits(line, 13, 185, false); }),
-                  "Guide text fits");
-        }
+        for (bool image : {false, true})
+            for (auto &step : creator::instructions(image)) {
+                auto fits = [](const W &copy, float size, float maxWidth, bool bold) {
+                    ComPtr<IDWriteTextFormat> format;
+                    verify(fonts->CreateTextFormat(
+                        L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"zh-TW", &format));
+                    ComPtr<IDWriteTextLayout> layout;
+                    verify(fonts->CreateTextLayout(copy.c_str(), UINT32(copy.size()), format.Get(), 1000, 60,
+                                                   &layout));
+                    DWRITE_TEXT_METRICS metrics{};
+                    verify(layout->GetMetrics(&metrics));
+                    return metrics.width <= maxWidth;
+                };
+                check(fits(step.title, 14, 162, true) &&
+                          all_of(step.lines.begin(), step.lines.end(),
+                                 [&](auto &line) { return fits(line, 13, 185, false); }),
+                      "Guide text fits");
+            }
         auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 1000, 700, nullptr,
                                       nullptr, inst, nullptr);
         SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
         auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, creator::dialog, 0);
         check(dialog && GetDlgItem(dialog, 321) && IsDlgButtonChecked(dialog, 302), "Creator controls");
-        check(GetDlgItem(dialog,312)&&!GetDlgItem(dialog,313)&&!GetDlgItem(dialog,314)&&!GetDlgItem(dialog,315)&&!GetDlgItem(dialog,316),"Creator has advanced menu without legacy tools");
+        check(GetDlgItem(dialog, 312) && !GetDlgItem(dialog, 313) && !GetDlgItem(dialog, 314) &&
+                  !GetDlgItem(dialog, 315) && !GetDlgItem(dialog, 316),
+              "Creator has advanced menu without legacy tools");
         check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
         auto &v = *creator::view(dialog);
         creator::layout(dialog, v);
-        RECT bounds{};
-        GetClientRect(dialog, &bounds);
-        Surface shot;
-        shot.resize(bounds.right, bounds.bottom);
-        SendDlgItemMessageW(dialog, 320, EM_SETSEL, 0, 0);
-        SendMessageW(dialog, WM_PRINTCLIENT, WPARAM(shot.dc), PRF_CLIENT);
-        bool within = true;
-        for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-            RECT r{};
-            GetWindowRect(child, &r);
-            MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
-            within &= r.left >= 0 && r.top >= 0 && r.right <= bounds.right && r.bottom <= bounds.bottom;
-            int saved = SaveDC(shot.dc);
-            IntersectClipRect(shot.dc, r.left, r.top, r.right, r.bottom);
-            SetViewportOrgEx(shot.dc, r.left, r.top, nullptr);
-            SendMessageW(child, WM_PRINT, WPARAM(shot.dc), PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND);
-            RestoreDC(shot.dc, saved);
+        auto capture = [&](bool image) {
+            RECT bounds{};
+            GetClientRect(dialog, &bounds);
+            Surface shot;
+            shot.resize(bounds.right, bounds.bottom);
+            SendDlgItemMessageW(dialog, 320, EM_SETSEL, 0, 0);
+            SendMessageW(dialog, WM_PRINTCLIENT, WPARAM(shot.dc), PRF_CLIENT);
+            bool within = true;
+            for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                RECT r{};
+                if (!(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE))
+                    continue;
+                GetWindowRect(child, &r);
+                MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
+                within &= r.left >= 0 && r.top >= 0 && r.right <= bounds.right && r.bottom <= bounds.bottom;
+                int saved = SaveDC(shot.dc);
+                IntersectClipRect(shot.dc, r.left, r.top, r.right, r.bottom);
+                SetViewportOrgEx(shot.dc, r.left, r.top, nullptr);
+                SendMessageW(child, WM_PRINT, WPARAM(shot.dc), PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND);
+                RestoreDC(shot.dc, saved);
+            }
+            check(within, "Creator controls inside client area");
+            BYTE alpha = 0;
+            DWORD flags = 0;
+            check(GetLayeredWindowAttributes(parent, nullptr, &alpha, &flags) &&
+                      alpha == (ui::contrast ? 255 : pref.alpha * 255 / 100),
+                  "Creator opacity");
+            for (int i = 0; i < shot.w * shot.h; i++)
+                shot.bits[i] |= 0xff000000;
+            check(saveFile(image   ? (light ? L"reference-light.png" : L"reference-dark.png")
+                           : light ? L"creator-light.png"
+                                   : L"creator-dark.png",
+                           shot.png()),
+                  "Creator preview");
+        };
+        capture(false);
+        auto click = [&](int id) { SendDlgItemMessageW(dialog, id, BM_CLICK, 0, 0); };
+        auto original = creator::compose(dialog);
+        click(331);
+        check(v.imageMode && !IsWindowEnabled(GetDlgItem(dialog, 335)) &&
+                  GetWindowTextLengthW(GetDlgItem(dialog, 320)) == 0,
+              "Separate image draft");
+        Surface sample;
+        sample.begin(240, 240);
+        packs::loadDefaults();
+        packs::defaults[0]->paint("idle", 0, 120, 230, 220, false, false);
+        sample.finish();
+        v.photo = creator::reference::decode(sample.png());
+        creator::reference::Payload payload(creator::reference::encode(v.photo));
+        auto restored = creator::reference::readPng(payload.mem);
+        check(restored.pixels.size() == v.photo.pixels.size() &&
+                  equal(restored.pixels.begin(), restored.pixels.end(), v.photo.pixels.begin(),
+                        [](DWORD a, DWORD b) { return (a >> 24) == (b >> 24); }),
+              "Clipboard PNG alpha round trip");
+        check(restored.w == 240 && restored.h == 240 &&
+                  creator::reference::dib(v.photo).size() == 40 + 240 * 240 * 4,
+              "Clipboard image formats");
+        for (int id : {334, 335})
+            EnableWindow(GetDlgItem(dialog, id), TRUE);
+        SetDlgItemTextW(dialog, 320, light ? L"Keep the tiny cloud curls." : L"請保留頭上的雲朵捲毛。");
+        for (int i : {2, 3, 1, 0}) {
+            click(336 + i);
+            auto content = creator::compose(dialog, true);
+            check(content.find(creator::referenceIdea(i, !light, true)) != W::npos &&
+                      content.find(L"manifest-v1.schema.json") != W::npos,
+                  "Image style and specs");
         }
-        check(within, "Creator controls inside client area");
-        BYTE alpha = 0;
-        DWORD flags = 0;
-        check(GetLayeredWindowAttributes(parent, nullptr, &alpha, &flags) &&
-                  alpha == (ui::contrast ? 255 : pref.alpha * 255 / 100),
-              "Creator opacity");
-        for (int i = 0; i < shot.w * shot.h; i++)
-            shot.bits[i] |= 0xff000000;
-        check(saveFile(light ? L"creator-light.png" : L"creator-dark.png", shot.png()), "Creator preview");
+        capture(true);
+        click(330);
+        check(creator::compose(dialog) == original, "Text draft restored");
+        click(331);
+        check(v.photo.w && GetWindowTextLengthW(GetDlgItem(dialog, 320)) > 0, "Reference restored");
+        click(334);
+        check(!v.photo.w && !IsWindowEnabled(GetDlgItem(dialog, 335)), "Remove reference");
+        click(330);
         SetDlgItemTextW(dialog, 320, L"Test Pet");
         SendDlgItemMessageW(dialog, 305, BM_CLICK, 0, 0);
         SendDlgItemMessageW(dialog, light ? 323 : 322, BM_CLICK, 0, 0);
@@ -274,11 +325,14 @@ int selfTest() {
         for (auto [width, height] : {pair{704, 516}, pair{1200, 720}, pair{960, 910}}) {
             SetWindowPos(parent, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
             creator::layout(dialog, v);
+
             RECT client{};
             GetClientRect(dialog, &client);
             bool ok = client.right == width && client.bottom == height;
             for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 RECT r{};
+                if (!(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE))
+                    continue;
                 GetWindowRect(child, &r);
                 MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
                 ok &= r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height;
@@ -305,7 +359,7 @@ int selfTest() {
     for (auto &a : packs::defaults) {
         creator::Project sheet;
         sheet.useArt(a);
-        check(sheet.sheet(true).starts_with("\x89PNG")&&sheet.art==a,"Details render built-in contact sheet");
+        check(sheet.sheet(true).starts_with("\x89PNG") && sheet.art == a, "Details render built-in contact sheet");
         check(a->jobs.size() == 7, "Seven work timelines");
         check(&a->resolve("stretch") == &a->resolve("wave"), "Future stretch fallback");
         check(&a->resolve("work.future") == &a->resolve("typing"), "Future job fallback");

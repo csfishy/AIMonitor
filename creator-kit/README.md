@@ -41,3 +41,11 @@ $ai = '.\AIMonitor-win-x64.exe'
 ## For agents
 
 Copy full prompt automatically includes JSON references and relevant examples. The preview shows the creative brief only. Binary assets are not embedded in the text. Use the commands above from a writable output folder outside the source. Read PROMPTS.md, actions.json and manifest-v1.schema.json first. Use Starter for a single transparent PNG or Luma for multi-frame poses and audio. Keep the ID stable across updates. Only idle is required. Inspect pack-report.json for missing, fallback, warnings and errors. Exit codes 0, 1 and 2 mean success, failure and usage/report error. Validate the finished archive again. Only include files approved for distribution.
+
+## 參考圖片創作 / Reference images
+
+在「創作與分享」切換至「參考圖片」，選擇或貼上圖片，選擇造型還原程度並視需要補充描述。先複製完整提示詞並貼到能看圖、繪圖及打包檔案的 AI 對話，暫時不要送出。再按「複製圖片」貼到同一則訊息，或直接附上原圖。確認文字和圖片都在後再送出。收到 .aimon-pet 後回精靈管理中心匯入。
+
+Choose Reference image, open or paste a picture, select a style and add optional notes. Paste the full prompt into an AI chat that can interpret images, draw and package files. Then copy and paste the image or attach the original before sending both together. Import the resulting .aimon-pet in the center.
+
+PNG / JPEG / WebP (requires Windows WebP decoder). File limit 32 MiB, 64 MP, 32768 px per edge. The working copy scales to fit 4096 px per edge. The app keeps the reference in memory only until removed or the center closes. Anything copied may remain in Windows clipboard history.

@@ -1,4 +1,5 @@
 #pragma once
+#include "reference.hpp"
 namespace creator {
 bool advanced(HWND w) {
     auto menu = CreatePopupMenu();
@@ -145,6 +146,11 @@ struct View {
     HFONT font{};
     HBRUSH fill{};
     bool ready = false, report = false, copied = false;
+    bool imageMode = false;
+    int style = 0;
+    W drafts[2], status;
+    Sprite photo;
+    int extra() const { return imageMode ? 104 : 0; }
     ~View() {
         if (font)
             DeleteObject(font);
@@ -175,9 +181,9 @@ void layout(HWND w, View &v) {
     if (!r.right || !r.bottom)
         return;
     float previous = v.scale;
-    v.scale = min(r.right / float(width), r.bottom / float(height));
+    v.scale = min(r.right / float(width), r.bottom / float(height + v.extra()));
     auto px = [&](int x) { return int(round(x * v.scale)); };
-    int marginX = (r.right - px(width)) / 2, marginY = (r.bottom - px(height)) / 2;
+    int marginX = (r.right - px(width)) / 2, marginY = (r.bottom - px(height + v.extra())) / 2;
     SetWindowPos(w, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
     auto place = [&](int id, int a, int b, int c, int d) {
         MoveWindow(GetDlgItem(w, id), marginX + px(a), marginY + px(b + guideHeight), px(c), px(d), FALSE);
@@ -191,13 +197,27 @@ void layout(HWND w, View &v) {
     };
     placeHeader(317, manager::pageSlot(logicalWidth));
     placeHeader(312, manager::toolSlot(logicalWidth));
-    place(320, 52, 123, 352, 69);
+    int d = v.extra();
+    place(330, 40, 76, 184, 34);
+    place(331, 232, 76, 184, 34);
+    for (int i = 332; i <= 339; i++)
+        ShowWindow(GetDlgItem(w, i), v.imageMode ? SW_SHOWNA : SW_HIDE);
+    if (v.imageMode) {
+        place(332, 150, 120, 92, 32);
+        place(333, 248, 120, 88, 32);
+        place(334, 342, 120, 74, 32);
+        place(320, 160, 165, 246, 48);
+        for (int i = 0; i < 4; i++)
+            place(336 + i, 40 + 96 * i, 256, 88, 35);
+        place(335, 676, 399 + d, 164, 34);
+    } else
+        place(320, 52, 131, 352, 61);
     for (int i = 0; i < 9; i++)
-        place(302 + i, 40 + i % 3 * 128, 249 + i / 3 * 45, 120, 36);
-    place(323, 212, 399, 100, 34);
-    place(322, 320, 399, 96, 34);
-    place(321, 476, 123, 352, 220);
-    place(311, 464, 399, 376, 34);
+        place(302 + i, 40 + i % 3 * 128, 249 + d + i / 3 * 45, 120, 36);
+    place(323, 212, 399 + v.extra(), 100, 34);
+    place(322, 320, 399 + v.extra(), 96, 34);
+    place(321, 476, 123, 352, 220 + d);
+    place(311, 464, 399 + d, v.imageMode ? 204 : 376, 34);
     if (!v.font || round(15 * previous) != px(15)) {
         auto old = v.font;
         v.font = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
@@ -214,9 +234,24 @@ struct Step {
     W title;
     array<W, 3> lines;
 };
-array<Step, 4> instructions() {
+array<Step, 4> instructions(bool photo = false) {
+    if (photo) {
+        auto a = instructions();
+        if (zh()) {
+            a[0] = {L"選擇參考圖片",
+                    {L"選取或貼上圖片，選擇造型", L"還原程度，也能補充描述。", L"圖片只在本機預覽。"}};
+            a[1] = {L"貼上文字與圖片",
+                    {L"先貼上提示詞，暫時別送出。", L"再複製圖片，貼到同一則", L"訊息，確認圖文後一起送出。"}};
+        } else {
+            a[0] = {L"Choose a reference",
+                    {L"Open or paste an image.", L"Pick a style and add notes.", L"Preview stays on this PC."}};
+            a[1] = {L"Send both to an AI",
+                    {L"Copy and paste the prompt.", L"Then copy and paste the", L"image into the same message."}};
+        }
+        return a;
+    }
     if (zh())
-        return {{{L"設計角色", {L"在「角色構想」描述外型、", L"配色和個性，再勾選動作、", L"音效與提示詞語言。"}},
+        return {{{L"設計角色", {L"在「文字創作」描述外型、", L"配色和個性，再勾選動作、", L"音效與提示詞語言。"}},
                  {L"交給 AI 製作", {L"按「複製完整提示詞」，", L"貼到能製圖和打包檔案的", L"AI 對話中，再送出。"}},
                  {L"取得精靈模組",
                   {L"儲存 AI 交付的 .aimon-pet", L"檔案，無須解壓縮。若只拿到", L"圖片，請 AI 繼續打包。"}},
@@ -232,10 +267,10 @@ array<Step, 4> instructions() {
               {L"Go back to the center. Click", L"Import pack, select the file,",
                L"then Apply to Codex or Claude."}}}};
 }
-void drawGuide(bool copied) {
+void drawGuide(bool copied, bool photo) {
     auto &p = ui::colors;
     rect(22, 68, 836, guideHeight - 14, 12, p.surface, 1, p.edge, 1);
-    auto steps = instructions();
+    auto steps = instructions(photo);
     for (int i = 0; i < 4; ++i) {
         float x = 22 + 209.f * i;
         if (i)
@@ -262,38 +297,63 @@ void repaint(HWND w, View &v, HDC dc) {
                         tr(L"Offline  ·  No data sent to AI services", L"離線創作  ·  不會傳送資料給 AI 服務"));
     rt->SetTransform(Mat::Scale(v.scale, v.scale) *
                      Mat::Translation(float((r.right - int(round(width * v.scale))) / 2),
-                                      float((r.bottom - int(round(height * v.scale))) / 2)));
-    drawGuide(v.copied);
+                                      float((r.bottom - int(round((height + v.extra()) * v.scale))) / 2)));
+    drawGuide(v.copied, v.imageMode);
     Mat body;
     rt->GetTransform(&body);
     rt->SetTransform(Mat::Translation(0, guideHeight) * body);
     for (float x : {22.f, 446.f})
-        rect(x, 68, 412, 383, 12, p.surface, 1, p.edge, 1);
-    label(tr(L"Character concept", L"角色構想"), 40, 76, 365, 35, p.ink, 16, true);
-    label(tr(L"Poses & sounds", L"動作與音效"), 40, 209, 230, 36, p.ink, 16, true);
-    label(tr(L"Multiple choice", L"可複選"), 267, 209, 149, 36, p.muted, 12, false, 2);
-    label(tr(L"Prompt language", L"提示詞語言"), 40, 399, 168, 34, p.ink, 14, true);
+        rect(x, 68, 412, 383 + float(v.extra()), 12, p.surface, 1, p.edge, 1);
+    if (v.imageMode) {
+        rect(40, 120, 100, 100, 8, p.field, 1, p.edge, 1);
+        if (v.photo.bitmap) {
+            float scale = 94.f / max(v.photo.w, v.photo.h);
+            float a = scale * v.photo.w, b = scale * v.photo.h;
+            v.photo.paint(box(90 - a / 2, 170 - b / 2, a, b), box(0, 0, float(v.photo.w), float(v.photo.h)));
+        } else {
+            label(L"PNG · JPG", 40, 147, 100, 22, p.muted, 13, true, 1);
+            label(L"WebP", 40, 169, 100, 22, p.muted, 13, false, 1);
+        }
+        label(tr(L"Reference style", L"造型還原程度"), 40, 222, 200, 32, p.ink, 15, true);
+        label(tr(L"Optional notes above", L"上方可補充描述（選填）"), 208, 222, 208, 32, p.muted, 12, false, 2);
+    }
+    label(tr(L"Poses & sounds", L"動作與音效"), 40, 209 + float(v.extra()), 230, 36, p.ink, 16, true);
+    label(tr(L"Multiple choice", L"可複選"), 267, 209 + float(v.extra()), 149, 36, p.muted, 12, false, 2);
+    label(tr(L"Prompt language", L"提示詞語言"), 40, 399 + float(v.extra()), 168, 34, p.ink, 14, true);
     label(v.report ? tr(L"Results", L"處理結果") : tr(L"Prompt preview", L"提示詞預覽"), 464, 76, 240, 35, p.ink,
           16, true);
     if (v.copied)
         label(tr(L"Copied", L"已複製"), 704, 76, 136, 35, p.accent, 13, true, 2);
     for (int i = 0; i < 2; i++) {
         bool focused = GetFocus() == GetDlgItem(w, 320 + i);
-        rect(40 + i * 424, 112, 376, i ? 242 : 91, 8, p.field, 1, focused ? p.accent : p.edge,
-             focused ? 2.f : 1.f);
+        bool ref = !i && v.imageMode;
+        rect(ref ? 150 : 40.f + i * 424.f,
+             i     ? 112.f
+             : ref ? 158
+                   : 120,
+             ref ? 266.f : 376.f,
+             i     ? 242 + float(v.extra())
+             : ref ? 62
+                   : 83,
+             8, p.field, 1, focused ? p.accent : p.edge, focused ? 2.f : 1.f);
     }
-    label(v.copied
+    label(v.imageMode ? (!v.status.empty() ? v.status
+                         : v.copied        ? tr(L"Paste the prompt first, then attach your image.",
+                                                L"先貼上提示詞，接著附上圖片再送出。")
+                                           : tr(L"Includes pack specs. Attach the image separately.",
+                                                L"已附模組規格，參考圖片請另外貼上。"))
+          : v.copied
               ? tr(L"Paste into your AI chat and send to start creating.",
                    L"請貼到 AI 對話中並送出，讓 AI 開始製作。")
               : tr(L"✓  Pack specs and build instructions included", L"✓  自動附上 AIMonitor 模組規格與製作指引"),
-          464, 358, 376, 34, p.accent, 13, true, 1);
+          464, 358 + float(v.extra()), 376, 34, p.accent, 13, true, 1);
     label(
         demo
             ? tr(L"Have the .aimon-pet file? Import and apply it in the regular app. Demo changes are temporary.",
                  L"已取得 .aimon-pet 檔案？請在一般模式的精靈管理中心匯入並套用。示範模式不會儲存設定。")
             : tr(L"Have the .aimon-pet file? Return to the center, import it and apply it to your next companion.",
                  L"已取得 .aimon-pet 檔案？回到精靈管理中心匯入並套用，新出現的精靈就會換上你的造型。"),
-        22, 459, 836, 30, p.muted, 13, false, 1);
+        22, 459 + float(v.extra()), 836, 30, p.muted, 13, false, 1);
     s.finish();
     BitBlt(dc, 0, 0, s.w, s.h, s.dc, 0, 0, SRCCOPY);
 }
@@ -308,7 +368,7 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
             GetClientRect(b, &rc);
             auto &s = v.button;
             auto &p = ui::colors;
-            bool choice = id <= 310 || id >= 322;
+            bool choice = id <= 310 || (id >= 322 && id <= 331) || id >= 336;
             auto state = SendMessageW(b, BM_GETSTATE, 0, 0);
             bool on = choice && (state & BST_CHECKED), focus = b == GetFocus(),
                  over = GetPropW(b, L"Hot") != nullptr || (state & BST_PUSHED);
@@ -325,7 +385,8 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
                 rect(1, 1, a - 2, h - 2, 7, fill, 1, edge, focus ? 2.f : 1.f);
                 label(txt, 4, 0, a - 8, h, pref.light ? 0xa31c32 : 0xffb3bc, 13, true, 1);
             } else
-                manager::buttonFace(1, 1, a - 2, h - 2, txt, on, true, id == 311, over, focus, false);
+                manager::buttonFace(1, 1, a - 2, h - 2, txt, on, IsWindowEnabled(b) != 0, id == 311, over, focus,
+                                    false);
             if (on && id <= 310) {
                 line(9, h / 2, 12, h / 2 + 3, p.accent, 1.7f);
                 line(12, h / 2 + 3, 17, h / 2 - 3, p.accent, 1.7f);
@@ -355,7 +416,8 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
         InvalidateRect(b, nullptr, FALSE);
     }
     auto result = DefSubclassProc(b, m, wp, lp);
-    if (m == BM_SETCHECK || m == BM_SETSTATE || m == WM_SETFOCUS || m == WM_KILLFOCUS || m == WM_SETTEXT)
+    if (m == WM_ENABLE || m == BM_SETCHECK || m == BM_SETSTATE || m == WM_SETFOCUS || m == WM_KILLFOCUS ||
+        m == WM_SETTEXT)
         InvalidateRect(b, nullptr, FALSE);
     return result;
 }
@@ -367,7 +429,13 @@ W compose(HWND w, bool full = false) {
         if (IsDlgButtonChecked(w, 302 + j))
             mask |= 1 << j;
     bool chinese = !IsDlgButtonChecked(w, 322);
-    return full ? prompt(idea, mask, chinese) : summaryText(idea, mask, chinese);
+    W conceptText = idea;
+    if (auto v = view(w); v && v->imageMode) {
+        conceptText = referenceIdea(v->style, chinese, full);
+        if (*idea)
+            conceptText += (chinese ? W(L"\r\n補充描述　") : W(L"\r\nNotes  ")) + idea;
+    }
+    return full ? prompt(conceptText, mask, chinese) : summaryText(conceptText, mask, chinese);
 }
 
 bool copyPrompt(HWND w, const W &value) {
@@ -455,6 +523,19 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                            tr(L"Success", L"完工"), tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"),
                            tr(L"Copy full prompt", L"複製完整提示詞"), tr(L"Advanced  ▾", L"進階功能  ▾")})
                 put(i++, s);
+            i = 330;
+            for (auto a :
+                 {tr(L"Text concept", L"文字創作"), tr(L"Reference image", L"參考圖片"),
+                  tr(L"Open file", L"選擇圖片"), tr(L"Paste", L"貼上圖片"), tr(L"Remove", L"移除"),
+                  tr(L"Copy image", L"複製圖片"), tr(L"Faithful", L"忠於原圖"), tr(L"Chibi", L"日系 Q 版"),
+                  tr(L"Pixel art", L"像素風格"), tr(L"Freestyle", L"自由發揮")}) {
+                SetWindowSubclass(GetDlgItem(w, i), control, 1, DWORD_PTR(v));
+                put(i++, a);
+            }
+            CheckRadioButton(w, 330, 331, 330);
+            CheckRadioButton(w, 336, 339, 336);
+            for (int j : {334, 335})
+                EnableWindow(GetDlgItem(w, j), FALSE);
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
             put(323, L"繁體中文");
@@ -486,8 +567,64 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(w, nullptr, FALSE);
             return FALSE;
         }
+        if (id >= 330 && id <= 339 && HIWORD(wp) == BN_CLICKED) {
+            if (id <= 331) {
+                bool mode = id == 331;
+                if (mode == v->imageMode)
+                    return TRUE;
+                wchar_t draft[2048]{};
+                GetDlgItemTextW(w, 320, draft, 2048);
+                v->drafts[v->imageMode] = draft;
+                v->imageMode = mode;
+                CheckRadioButton(w, 330, 331, id);
+                put(320, v->drafts[mode]);
+                layout(w, *v);
+            } else if (id >= 336) {
+                v->style = id - 336;
+                CheckRadioButton(w, 336, 339, id);
+            } else {
+                try {
+                    if (id == 332) {
+                        auto path = reference::choose(w);
+                        if (path.empty())
+                            return TRUE;
+                        v->photo = reference::decode(bytes(path, reference::limit));
+                    } else if (id == 333)
+                        v->photo = reference::paste(w);
+                    else if (id == 334)
+                        v->photo = Sprite{};
+                    else {
+                        if (!v->photo.w)
+                            return TRUE;
+                        require(reference::copyImage(w, v->photo), "Clipboard");
+                        v->status = tr(L"Image copied. Paste it alongside the prompt.",
+                                       L"圖片已複製，請和提示詞貼在同一則訊息。");
+                        v->copied = false;
+                        InvalidateRect(w, nullptr, FALSE);
+                        return TRUE;
+                    }
+                } catch (...) {
+                    v->status = id == 335   ? tr(L"Cannot copy image. Try again.", L"無法複製圖片，請再試一次。")
+                                : id == 333 ? tr(L"Cannot paste. Copy an image or open a file.",
+                                                 L"無法貼上，請先複製圖片或選擇檔案。")
+                                            : tr(L"Cannot open. Try PNG or JPEG under 32 MB.",
+                                                 L"無法讀取，請改用 32 MB 以內的 PNG 或 JPG。");
+                    InvalidateRect(w, nullptr, FALSE);
+                    return TRUE;
+                }
+                for (int j : {334, 335})
+                    EnableWindow(GetDlgItem(w, j), v->photo.w != 0);
+                InvalidateRect(w, nullptr, FALSE);
+            }
+            v->status.clear();
+            v->report = v->copied = false;
+            SetDlgItemTextW(w, 321, compose(w).c_str());
+            InvalidateRect(w, nullptr, FALSE);
+            return TRUE;
+        }
         bool copy = id == 311 || id == IDOK;
         if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323) {
+            v->status.clear();
             v->report = false;
             v->copied = false;
             SetDlgItemTextW(w, 321, compose(w).c_str());
