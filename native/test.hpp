@@ -191,7 +191,7 @@ int selfTest() {
     for (bool light : {true, false}) {
         pref.light = light;
         pref.lang = light ? 1 : 2;
-        auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 880, 605, nullptr,
+        auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 1000, 700, nullptr,
                                       nullptr, inst, nullptr);
         SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
         auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, creator::dialog, 0);
@@ -260,6 +260,13 @@ int selfTest() {
                 MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
                 ok &= r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height;
             }
+            RECT back{};
+            GetWindowRect(GetDlgItem(dialog, 317), &back);
+            MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&back), 2);
+            float z = manager::centerZoom(width, height, GetDpiForWindow(parent) / 96.f);
+            check(v.headerScale == z && abs(back.left - (width - 316 * z)) < 1 && abs(back.top - 14 * z) < 1 &&
+                      abs(back.right - (width - 174 * z)) < 1 && abs(back.bottom - 50 * z) < 1,
+                  "Creator return matches center button bounds");
             check(ok && creator::compose(dialog, true) == full, "Creator resize preserves draft and layout");
         }
         DestroyWindow(parent);

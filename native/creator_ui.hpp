@@ -147,7 +147,7 @@ W prompt(W idea, int bits, bool chinese) {
 namespace creator {
 constexpr int width = 880, height = 605;
 struct View {
-    float scale = 1;
+    float scale = 1, headerScale = 1;
     Surface background, button;
     HFONT font{};
     HBRUSH fill{};
@@ -189,14 +189,21 @@ void layout(HWND w, View &v) {
     auto place = [&](int id, int a, int b, int c, int d) {
         MoveWindow(GetDlgItem(w, id), marginX + px(a), marginY + px(b), px(c), px(d), FALSE);
     };
-    place(312, 682, 16, 176, 36);
+    v.headerScale = manager::centerZoom(r.right, r.bottom, GetDpiForWindow(parent) / 96.f);
+    auto logicalWidth = r.right / v.headerScale;
+    auto placeHeader = [&](int id, BoxF slot) {
+        auto unit = [&](float x) { return int(round(x * v.headerScale)); };
+        MoveWindow(GetDlgItem(w, id), unit(slot.left), unit(slot.top), unit(slot.right) - unit(slot.left),
+                   unit(slot.bottom) - unit(slot.top), FALSE);
+    };
+    placeHeader(317, manager::pageSlot(logicalWidth));
+    placeHeader(312, manager::toolSlot(logicalWidth));
     place(320, 52, 123, 352, 69);
     for (int i = 0; i < 9; i++)
         place(302 + i, 40 + i % 3 * 128, 249 + i / 3 * 45, 120, 36);
     place(323, 212, 399, 100, 34);
     place(322, 320, 399, 96, 34);
     place(321, 476, 123, 352, 220);
-    place(317, 22, 16, 134, 36);
     place(311, 464, 399, 376, 34);
     for (int i = 0; i < 4; i++)
         place(313 + i, 40 + i * 203, 531, 191, 36);
@@ -220,13 +227,12 @@ void repaint(HWND w, View &v, HDC dc) {
     auto &s = v.background;
     s.begin(r.right, r.bottom, v.scale);
     rect(0, 0, r.right / v.scale + 1, r.bottom / v.scale + 1, 0, p.field);
+    rt->SetTransform(Mat::Scale(v.headerScale, v.headerScale));
+    manager::pageHeader(r.right / v.headerScale, tr(L"Create & share", L"創作與分享"),
+                        tr(L"Offline  ·  No data sent to AI services", L"離線創作  ·  不會傳送資料給 AI 服務"));
     rt->SetTransform(Mat::Scale(v.scale, v.scale) *
                      Mat::Translation(float((r.right - int(round(width * v.scale))) / 2),
                                       float((r.bottom - int(round(height * v.scale))) / 2)));
-    label(tr(L"Create & share", L"創作與分享"), 173, 13, 193, 40, p.ink, 23, true);
-    dot(382, 34, 4, p.accent);
-    label(tr(L"Offline  ·  No data sent to AI services", L"離線創作  ·  不會傳送資料給 AI 服務"), 395, 17, 282, 34,
-          p.muted, 13);
     for (float x : {22.f, 446.f})
         rect(x, 68, 412, 383, 12, p.surface, 1, p.edge, 1);
     label(tr(L"Character concept", L"角色構想"), 40, 76, 365, 35, p.ink, 16, true);
@@ -269,10 +275,18 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
                  over = GetPropW(b, L"Hot") != nullptr || (state & BST_PUSHED);
             wchar_t txt[120]{};
             GetWindowTextW(b, txt, 120);
-            s.begin(rc.right, rc.bottom, v.scale);
-            float a = rc.right / v.scale, h = rc.bottom / v.scale;
-            rect(0, 0, a + 1, h + 1, 0, (id == 312 || id == 317) ? p.field : p.surface);
-            manager::buttonFace(1, 1, a - 2, h - 2, txt, on, true, id == 311, over, focus, false);
+            bool header = id == 312 || id == 317;
+            float scale = header ? v.headerScale : v.scale;
+            s.begin(rc.right, rc.bottom, scale);
+            float a = rc.right / scale, h = rc.bottom / scale;
+            rect(0, 0, a + 1, h + 1, 0, header ? p.field : p.surface);
+            if (id == 317 && !ui::contrast) {
+                Color fill = pref.light ? (over ? 0xffd5d9 : 0xffebed) : (over ? 0x64303b : 0x47252d);
+                Color edge = pref.light ? 0xd64858 : 0xff8191;
+                rect(1, 1, a - 2, h - 2, 7, fill, 1, edge, focus ? 2.f : 1.f);
+                label(txt, 4, 0, a - 8, h, pref.light ? 0xa31c32 : 0xffb3bc, 13, true, 1);
+            } else
+                manager::buttonFace(1, 1, a - 2, h - 2, txt, on, true, id == 311, over, focus, false);
             if (on && id <= 310) {
                 line(9, h / 2, 12, h / 2 + 3, p.accent, 1.7f);
                 line(12, h / 2 + 3, 17, h / 2 - 3, p.accent, 1.7f);
@@ -407,7 +421,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
             put(323, L"繁體中文");
-            put(317, tr(L"‹  My companions", L"‹  我的精靈"));
+            put(317, tr(L"Back to Center", L"回到精靈管理中心"));
             CheckRadioButton(w, 322, 323, zh() ? 323 : 322);
             for (int j : {302, 303, 306, 308, 310})
                 CheckDlgButton(w, j, BST_CHECKED);

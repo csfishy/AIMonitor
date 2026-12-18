@@ -309,9 +309,23 @@ void preview(float x, float y, float w, float h) {
     label(tr(L"Drag to lift  ·  Hover to squint", L"按住拖曳試拎  ·  滑鼠移入瞇眼"), x + 8, y + h - 28, w - 16, 22,
           p.muted, 12, false, 1);
 }
+float centerZoom(int width, int height, float dpi) {
+    return min({dpi, width / 920.f, height / 640.f});
+}
+BoxF pageSlot(float w) {
+    return box(w - 316, 14, 142, 36);
+}
+BoxF toolSlot(float w) {
+    return box(w - 162, 14, 140, 36);
+}
+void pageHeader(float w, const W &title, const W &hint) {
+    auto &p = ui::colors;
+    label(title, 24, 14, w - 645, 35, p.ink, 23, true);
+    label(hint, w - 610, 17, 273, 30, p.muted, 12, false, 2);
+}
 void render(int width, int height, float dpi) {
     auto &p = ui::colors;
-    zoom = min({dpi, width / 920.f, height / 640.f});
+    zoom = centerZoom(width, height, dpi);
     float w = width / zoom, h = height / zoom;
     float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = w - r - 22;
     rows = max(1, int((h - 237) / 83));
@@ -324,12 +338,14 @@ void render(int width, int height, float dpi) {
     buttons.clear();
     screen.begin(width, height, zoom);
     rect(0, 0, w, h, 0, p.field);
-    label(tr(L"Companion Center", L"精靈管理中心"), 24, 14, w - 645, 35, p.ink, 23, true);
-    label(demo ? tr(L"Demo  ·  Session only", L"示範模式  ·  本次設定不會儲存")
-               : tr(L"Local library  ·  Offline ready", L"本機模組庫  ·  可離線使用"),
-          w - 610, 17, 273, 30, p.muted, 12, false, 2);
-    button(CreatePack, w - 316, 14, 142, 36, tr(L"Create & share", L"創作與分享"));
-    button(Import, w - 162, 14, 140, 36, tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
+    pageHeader(w, tr(L"Companion Center", L"精靈管理中心"),
+               demo ? tr(L"Demo  ·  Session only", L"示範模式  ·  本次設定不會儲存")
+                    : tr(L"Local library  ·  Offline ready", L"本機模組庫  ·  可離線使用"));
+    auto page = pageSlot(w), tool = toolSlot(w);
+    button(CreatePack, page.left, page.top, page.right - page.left, page.bottom - page.top,
+           tr(L"Create & share", L"創作與分享"));
+    button(Import, tool.left, tool.top, tool.right - tool.left, tool.bottom - tool.top,
+           tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
     for (int i = 0; i < 2; i++) {
         float width = (w - 58) / 2, x = 22 + i * (width + 14);
         rect(x, 65, width, 67, 10, p.surface, 1, p.edge, 1);

@@ -307,6 +307,10 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     press(manager::Next);
                     test(manager::action == 2, "Change preview action");
                     auto selectedId = manager::id;
+                    BoxF launch{};
+                    for (auto &btn : manager::buttons)
+                        if (btn.code == manager::CreatePack)
+                            launch = btn.area;
                     press(manager::CreatePack);
                     auto page = creator::page;
                     test(page && creator::active() && GetParent(page) == center &&
@@ -314,7 +318,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                          "Creator inside center");
                     if (page) {
                         SetDlgItemTextW(page, 320, L"Draft pet");
-                        SendMessageW(page, WM_COMMAND, 317, 0);
+                        RECT back{};
+                        GetWindowRect(GetDlgItem(page, 317), &back);
+                        MapWindowPoints(nullptr, center, reinterpret_cast<POINT *>(&back), 2);
+                        test(abs(launch.left * manager::zoom - back.left) < 1 &&
+                                 abs(launch.top * manager::zoom - back.top) < 1 &&
+                                 abs(launch.right * manager::zoom - back.right) < 1 &&
+                                 abs(launch.bottom * manager::zoom - back.bottom) < 1,
+                             "Round-trip button alignment");
+                        SendDlgItemMessageW(page, 317, BM_CLICK, 0, 0);
                         test(!creator::active() && manager::id == selectedId && manager::action == 2,
                              "Return preserves selection");
                         press(manager::CreatePack);
