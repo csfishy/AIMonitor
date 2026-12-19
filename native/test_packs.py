@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(dir=here/'bin') as tmp:
     assert 'PNG pixel budget' in json.loads((base/'pack-report.json').read_text('utf8'))['error']
     for cue, ok in [('pickup1', True), ('builtin.pickup1', True), ('pickup6', False)]:
         fixture('cue-' + cue, ok, actions={'idle': {**minimal['actions']['idle'], 'markers': [{'atMs': 0, 'sound': cue}]}})
-    fixture('future',minAppVersion='0.5.0')
+    fixture('future',minAppVersion='0.5.1')
     fixture('reserved',id='builtin.poka')
     fixture('invalid-schema',schemaVersion=2)
     def emitters(items):

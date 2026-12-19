@@ -14,7 +14,7 @@ struct Reply {
 };
 Reply get(W server, W url, W extra = L"", size_t maxBytes = 2000000) {
     Reply result;
-    Web session{WinHttpOpen(L"AI-Monitor-Native/0.4.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Web session{WinHttpOpen(L"AI-Monitor-Native/0.5.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session)
         return {};
     WinHttpSetTimeouts(session, 8000, 8000, 12000, 20000);
@@ -192,7 +192,8 @@ Quota codexQuota(const J &j) {
         LL d = val(u, "windowDurationMins");
         if ((d != 300 && d != 10080) || !field(u, "usedPercent").is_number())
             continue;
-        q.period[d == 10080] = {100 - clamp(int(val(u, "usedPercent")), 0, 100), val(u, "resetsAt")};
+        q.period[d == 10080] = {100 - clamp(int(val(u, "usedPercent")), 0, 100), val(u, "resetsAt"),
+                                LimitState::Value, q.at, LimitSource::Api};
         q.error = 0;
     }
     return q;
@@ -201,13 +202,25 @@ Quota claudeQuota(const J &j) {
     Quota q;
     q.at = epoch();
     q.error = 1;
-    for (int i = 0; i < 2; i++) {
+    if (!j.is_object() || j.empty())
+        return q;
+    for (int i = 0; i < 2; ++i) {
         auto &u = field(j, i ? "seven_day" : "five_hour");
         auto &used = field(u, "utilization");
-        if (used.is_number()) {
-            q.period[i] = {int(floor(100 - clamp(used.get<double>(), 0., 100.))), isoTime(str(u, "resets_at"))};
-            q.error = 0;
+        auto &v = q.period[i];
+        v.source = LimitSource::Api;
+        v.at = q.at;
+        if (!used.is_number()) {
+            v.state = LimitState::NotReported;
+            continue;
         }
+        double raw = used.get<double>();
+        auto &reset = field(u, "resets_at");
+        bool emptyReset = reset.is_null() || (reset.is_string() && reset.get_ref<const S &>().empty());
+        v.state = raw == 0 && emptyReset ? LimitState::Idle : LimitState::Value;
+        v.left = int(floor(100 - clamp(raw, 0., 100.)));
+        v.reset = isoTime(str(u, "resets_at"));
+        q.error = 0;
     }
     return q;
 }
@@ -283,22 +296,58 @@ void refresh(int who) {
         });
     }).detach();
 }
+// Merge one observation without touching the live UI or the history files.
+// A successful partial response is authoritative, even if the previous value has time left.
+bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
+    if (fallback) {
+        if (!old.error)
+            return false;
+        q.error = old.error;
+    }
+    if (!q.at)
+        q.at = now;
+    q.missingFiveCount = 0;
+    q.missingFiveSince = 0;
+    if (who == 1 && !q.error && q.period[0].state == LimitState::NotReported && q.period[1].left >= 0) {
+        bool continuing = old.missingFiveCount && q.at >= old.at;
+        q.missingFiveCount = continuing ? min(3, old.missingFiveCount + 1) : 1;
+        q.missingFiveSince = continuing ? old.missingFiveSince : q.at;
+    }
+    for (int i = 0; i < 2; ++i) {
+        auto &v = q.period[i];
+        if (v.left >= 0) {
+            if (fallback) {
+                v.source = LimitSource::Desktop;
+                v.state = LimitState::Value;
+                v.at = q.at;
+            }
+            continue;
+        }
+        if (!q.error)
+            continue;
+        const auto &previous = old.period[i];
+        LL acquired = previous.at ? previous.at : old.at;
+        bool idle = previous.state == LimitState::Idle ||
+                    (previous.state == LimitState::Cached && previous.cachedIdle);
+        bool recentIdle = idle && !previous.reset && acquired > 0 && now >= acquired && now - acquired <= 5 * 3600;
+        if (previous.left < 0 || (previous.reset <= now && !recentIdle))
+            continue;
+        v = previous;
+        v.at = acquired;
+        v.cachedIdle = idle;
+        v.state = LimitState::Cached;
+    }
+    return true;
+}
 void onQuota(int who, Quota q, bool fallback) {
     auto &old = quotas[who];
     LL now = epoch();
-    if (fallback && !old.error)
+    if (!mergeQuota(who, old, q, fallback, now))
         return;
-    if (fallback || q.error) {
-        for (int i = 0; i < 2; i++)
-            if (q.period[i].left < 0 && old.period[i].reset > now)
-                q.period[i] = old.period[i];
-        if (fallback)
-            q.error = old.error;
-    }
     old = q;
     auto &h = hist[who];
     auto weekly = q.period[1];
-    if (weekly.left >= 0 && (!q.error || fallback) &&
+    if (weekly.left >= 0 && weekly.state != LimitState::Cached && (!q.error || fallback) &&
         (h.empty() || now - h.back().at >= 300 || (!fallback && h.back().left != weekly.left))) {
         h.push_back({now, weekly.left});
         erase_if(h, [&](Sample s) { return s.at < now - 604800; });

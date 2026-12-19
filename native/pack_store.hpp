@@ -402,15 +402,17 @@ void commit(Catalog next) {
     }
     cleanup();
 }
-shared_ptr<Art> forTask(int who) {
+shared_ptr<Art> forTask(int who, const S &preferred = {}) {
     if (!library.shuffle[who])
         return active[who];
     vector<S> ids;
     for (auto &[id, item] : library.entries)
         if (item.favorite && (item.mask & (1 << who)))
             ids.push_back(id);
+    // A recalled pet keeps its look while that pack is still an eligible favorite.
+    auto match = find(ids.begin(), ids.end(), preferred);
     while (!ids.empty()) {
-        auto i = rnd(int(ids.size()));
+        auto i = match != ids.end() ? int(match - ids.begin()) : rnd(int(ids.size()));
         try {
             auto a = library.current(ids[i]);
             if (a->supports(who))
@@ -418,6 +420,7 @@ shared_ptr<Art> forTask(int who) {
         } catch (...) {
         }
         ids.erase(ids.begin() + i);
+        match = ids.end();
     }
     return defaults[who];
 }

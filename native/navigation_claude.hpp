@@ -179,7 +179,7 @@ inline Result focusTerminal(const Target &t) {
 }
 // The new CLI may take several seconds to create its registry entry. Retain a real
 // process handle across clicks from different companions, independent of PID reuse.
-inline Result resume(const Target &t) {
+inline Result resume(const Target &t, bool desktop = false) {
     static mutex resumeLock;
     static map<W, unique_ptr<Handle>> spawned;
     lock_guard guard(resumeLock);
@@ -199,7 +199,7 @@ inline Result resume(const Target &t) {
     if (bs.back() != L'\\') bs += L'\\';
     if (!fixedDrive(es) || lower(es).rfind(bs, 0) != 0 || lower(exe.extension().wstring()) != L".exe")
         return Result::Failed;
-    W cmd = resumeCmd(es, wide(t.session));
+    W cmd = desktop ? L"\"" + es + L"\" --desktop --resume " + wide(t.session) : resumeCmd(es, wide(t.session));
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -256,6 +256,8 @@ inline void captureClaude(Target &t) {
 
 inline Result openClaude(const Target &t, bool finished) {
     if (t.kind == Kind::ClaudeChat) {
+        if (uuid(t.session))
+            return launchUri(L"claude://claude.ai/chat/" + wide(t.session));
         Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, t.pid));
         wchar_t path[2048]{};
         DWORD length = 2048;
@@ -263,11 +265,18 @@ inline Result openClaude(const Target &t, bool finished) {
             lower(PathFindFileNameW(path)) != L"claude.exe") return Result::Failed;
         return cl::clamp(focusOriginal(t));
     }
-    if (t.kind != Kind::ClaudeCode || !uuid(t.session)) return Result::Failed;
+    if (t.kind != Kind::ClaudeCode)
+        return Result::Failed;
     if (cl::hostOk(t.hostSession)) {
         Result r = launchUri(cl::continueUri(t.hostSession));
-        return r == Result::Requested ? r : Result::Failed;
+        if (r == Result::Requested)
+            return r;
+        if (finished && uuid(t.session) && cl::fixedDrive(t.cwd))
+            return cl::resume(t, true);
+        return Result::Failed;
     }
+    if (!uuid(t.session))
+        return Result::Failed;
     if (t.entry != "cli") return Result::Failed;
     if (!t.cliPid || !t.cliCreated) return Result::Failed;
     auto state = cl::probe(t.cliPid, t.cliCreated, 0);

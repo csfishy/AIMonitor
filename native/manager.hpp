@@ -4,6 +4,11 @@ namespace creator {
 HWND page{};
 void open(HWND);
 void fit();
+void suspend();
+bool guiding();
+void bulb(float, float, bool, bool, bool);
+constexpr int guideCommand = 348, advancedCommand = 312;
+constexpr UINT languageChanged = WM_APP + 56;
 bool active() {
     return page && (GetWindowLongPtrW(page, GWL_STYLE) & WS_VISIBLE);
 }
@@ -13,7 +18,7 @@ namespace manager {
 using namespace packs;
 constexpr wchar_t klass[] = L"AiNative.CompanionCenter";
 HWND window{};
-bool viewerOnly = false;
+bool viewerOnly = false, processing = false, cancelRequested = false;
 Surface screen, animation;
 BoxF animatedArea{};
 constexpr UINT animate = 17;
@@ -49,7 +54,14 @@ enum Command {
     Reload,
     CheckLocal,
     Details,
-    CreatePack,
+    TabGeneral,
+    TabBar,
+    TabModules,
+    TabCreate,
+    Guide,
+    Advanced,
+    CloseSettings,
+    Option = 40,
     Card = 100
 };
 vector<Button> buttons;
@@ -204,14 +216,16 @@ void buttonFace(float x, float y, float w, float h, const W &text, bool chosen, 
     auto color = enabled ? (chosen || over ? p.accent : p.ink) : p.muted;
     if (remove && enabled)
         color = pref.light ? 0xb74142 : 0xff9394;
-    rect(x, y, w, h, 7,
-         solid && enabled ? p.accent
-         : chosen || over ? p.selected
-                          : p.surface,
-         1, chosen || over || focused ? p.accent : p.edge, focused ? 2.f : 1.f);
+    float radius = min(14.f, h * .5f);
+    if (solid && enabled)
+        rect(x, y, w, h, radius, p.accent, over ? .88f : 1.f);
+    else
+        glassui::well(x, y, w, h, radius, chosen || over);
+    if (focused)
+        rect(x, y, w, h, radius, 0, 0, p.ink, 2.f);
     label(text, x + 4, y, w - 8, h, solid && enabled ? p.field : color, 13, chosen || solid, 1);
     if (!enabled)
-        rect(x, y, w, h, 7, p.field, .52f);
+        rect(x, y, w, h, radius, p.field, .46f);
 }
 void button(int code, float x, float y, float w, float h, W text, bool chosen = false, bool enabled = true,
             bool solid = false) {
@@ -229,7 +243,7 @@ void preview(float x, float y, float w, float h) {
     stageX = mid;
     stageY = bottom;
 
-    rect(x, y, w, h, 12, pref.light ? 0xeaf4fa : 0x112b31);
+    glassui::well(x, y, w, h, 14);
     Clip clip(box(x, y, w, h));
     for (float dx = 18; dx < w; dx += 22)
         for (float dy = 18; dy < h; dy += 22)
@@ -315,46 +329,42 @@ float centerZoom(int width, int height, float dpi) {
 BoxF pageBounds(float w, float h) {
     return {22.f, 65.f, w - 22.f, h - 12.f};
 }
-BoxF pageSlot(float w) {
-    return box(w - 316, 14, 142, 36);
-}
-BoxF toolSlot(float w) {
-    return box(w - 162, 14, 140, 36);
-}
-void pageHeader(float w, const W &title, const W &hint) {
-    auto &p = ui::colors;
-    label(title, 24, 14, w - 645, 35, p.ink, 23, true);
-    label(hint, w - 610, 17, 273, 30, p.muted, 12, false, 2);
-}
+} // namespace manager
+#include "settings.hpp"
+namespace manager {
 void render(int width, int height, float dpi) {
     auto &p = ui::colors;
     zoom = centerZoom(width, height, dpi);
     float w = width / zoom, h = height / zoom;
     auto bounds = pageBounds(w, h);
     float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = bounds.right - r;
-    rows = max(1, int((h - 237) / 83));
-    refreshList();
-    for (int i = scroll; i < min(int(listing.size()), scroll + rows); i++)
-        try {
-            thumbnail(listing[i]);
-        } catch (...) {
-        }
+    if (current == Section::Modules) {
+        rows = max(1, int((h - 237) / 83));
+        refreshList();
+        for (int i = scroll; i < min(int(listing.size()), scroll + rows); i++)
+            try {
+                thumbnail(listing[i]);
+            } catch (...) {
+            }
+    }
     buttons.clear();
     screen.begin(width, height, zoom);
-    rect(0, 0, w, h, 0, p.field);
-    pageHeader(w, tr(L"Companion Center", L"精靈管理中心"),
-               demo ? tr(L"Demo  ·  Session only", L"示範模式  ·  本次設定不會儲存")
-                    : tr(L"Local library  ·  Offline ready", L"本機模組庫  ·  可離線使用"));
-    auto page = pageSlot(w), tool = toolSlot(w);
-    button(CreatePack, page.left, page.top, page.right - page.left, page.bottom - page.top,
-           tr(L"Create & share", L"創作與分享"));
-    button(Import, tool.left, tool.top, tool.right - tool.left, tool.bottom - tool.top,
-           tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
+    reading.panes.clear();
+    glassui::sheet(w, h, window && IsZoomed(window) ? 0.f : 17.f);
+    navigation(w);
+    if (current != Section::Modules) {
+        if (current != Section::Create)
+            renderSettings(w, h);
+        screen.finish();
+        glassui::finish(screen, zoom);
+        return;
+    }
     for (int i = 0; i < 2; i++) {
         float width = (bounds.right - bounds.left - 14) / 2, x = bounds.left + i * (width + 14);
-        rect(x, bounds.top, width, 67, 10, p.surface, 1, p.edge, 1);
-        dot(x + 18, 86, 5, i ? 0xef9659 : 0x2cbdad);
-        label(ui::provider(i), x + 30, 74, 100, 23, p.ink, 14, true);
+        reading.paint(x, bounds.top, width, 67, 16);
+        auto color = glassui::provider(i);
+        rect(x + 15, 79, 3, 15, 1.5f, color);
+        label(ui::provider(i), x + 26, 74, 100, 23, color, 14, true);
         int candidates = 0;
         for (auto &[key, item] : library.entries)
             if (item.favorite && (item.mask & (1 << i)))
@@ -377,8 +387,9 @@ void render(int width, int height, float dpi) {
         float y = 195 + i * 83.f;
         bool on = id == key;
         buttons.push_back({Card + i, box(22, y, split - 22, 74)});
-        rect(22, y, split - 22, 74, 10, on || hover == Card + i ? p.selected : p.surface, 1,
-             on || focus == Card + i ? p.accent : p.edge, on || focus == Card + i ? 2.f : 1.f);
+        reading.paint(22, y, split - 22, 74, 16);
+        if (on || hover == Card + i || focus == Card + i)
+            rect(22, y, split - 22, 74, 16, p.selected, .36f, p.accent, on || focus == Card + i ? 2.f : 1.f);
         if (icons.contains(key))
             icons.at(key).paint(box(30, y + 5, 64, 64), box(0, 0, 120, 120));
         auto name = entry.broken() ? tr(L"⚠ Repair · ", L"⚠ 異常 · ") + entry.title : entry.title;
@@ -394,7 +405,7 @@ void render(int width, int height, float dpi) {
     label(tr(L"Drop a pack or folder here", L"拖放模組或資料夾至此"), 24, h - 42, split - 107, 32, p.muted, 12);
     button(PageUp, split - 74, h - 42, 33, 30, L"↑", false, scroll > 0);
     button(PageDown, split - 36, h - 42, 33, 30, L"↓", false, scroll + rows < int(listing.size()));
-    rect(r, 148, rw, bounds.bottom - 148, 12, p.surface, 1, p.edge, 1);
+    reading.paint(r, 148, rw, bounds.bottom - 148, 18);
     if (!id.empty() && library.entries.at(id).broken()) {
         button(Reload, r + rw - 237, 165, 109, 32, tr(L"Reload", L"重新載入"));
         if (!selected) {
@@ -451,6 +462,7 @@ void render(int width, int height, float dpi) {
                               L"模組異常，請重新載入或匯入原始檔案。"),
               r + 16, 200, rw - 32, 100, p.muted, 16, true, 1);
     screen.finish();
+    glassui::finish(screen, zoom);
 }
 
 int popup(const vector<W> &items, int checked = -1) {
@@ -467,7 +479,6 @@ bool ask(W text) {
                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
 }
 struct Cancelled {};
-bool processing = false, cancelRequested = false;
 template <class F> auto background(W progress, F fn, bool cancellable = true) {
     struct Scope {
         W title;
@@ -486,8 +497,10 @@ template <class F> auto background(W progress, F fn, bool cancellable = true) {
         ~Scope() {
             processing = false;
             message.clear();
-            if (window)
+            if (window) {
                 SetWindowTextW(window, title.c_str());
+                InvalidateRect(window, nullptr, FALSE);
+            }
         }
     } guard(progress);
     auto job = std::async(std::launch::async, [task = move(fn)]() mutable {
@@ -705,12 +718,59 @@ void details() {
     require(saveFile(dest, sheet.sheet(true)), "Cannot save contact sheet");
     status(tr(L"Contact sheet saved.", L"已儲存動作總覽圖。"));
 }
+void close();
 void change(int code) {
-    message.clear();
-    if (code == CreatePack) {
-        creator::open(window);
+    if (code >= TabGeneral && code <= TabCreate) {
+        if (code == TabCreate && creator::active()) {
+            focus = 0;
+            SetFocus(GetDlgItem(creator::page, creator::guiding() ? 352 : 320));
+            return;
+        }
+        navigate(Section(code - TabGeneral));
         return;
     }
+    if (current == Section::Create) {
+        if (code == Guide || code == Advanced)
+            SendMessageW(creator::page, WM_COMMAND,
+                         code == Advanced     ? creator::advancedCommand
+                         : creator::guiding() ? IDCANCEL
+                                              : creator::guideCommand,
+                         0);
+        return;
+    }
+    if (current != Section::Modules) {
+        if (code < Option || code >= Card || slider(code))
+            return;
+        auto actionId = ui::Action(code - Option);
+        auto &s = pins::store;
+        if (actionId == ui::Tint || actionId == ui::BarLock) {
+            if (actionId == ui::Tint)
+                s.contrast = !s.contrast;
+            else
+                tokenbar::view.expanded = s.locked = !s.locked;
+            s.saveLocal();
+            tokenbar::refresh();
+            return;
+        }
+        ui::act(actionId);
+        if (actionId == ui::English || actionId == ui::Chinese) {
+            if (selected) {
+                int previous = action;
+                selectId(id);
+                if (selected && previous < int(choices.size()))
+                    action = previous;
+            }
+            message.clear();
+            if (creator::page)
+                SendMessageW(creator::page, creator::languageChanged, 0, 0);
+        }
+        if (actionId >= ui::Light && actionId <= ui::Chinese)
+            appearance();
+        if (window && actionId == ui::ImportPins)
+            SetTimer(window, clearFeedback, 3100, nullptr);
+        return;
+    }
+    message.clear();
     if (code == Import) {
         chooseFile(false);
         return;
@@ -862,6 +922,7 @@ void close() {
     auto w = window;
     window = nullptr;
     DestroyWindow(w);
+    fallback = false;
     selected.reset();
     icons.clear();
     buttons.clear();
@@ -870,11 +931,17 @@ void close() {
         PostMessageW(host, WM_CLOSE, 0, 0);
         return;
     }
-    ui::dialog = 1;
-    ui::focus = ui::Packs;
-    ui::redraw();
-    SetForegroundWindow(panel);
-    SetFocus(panel);
+    ui::feedbackTill = 0;
+    if (returnToPanel) {
+        auto point = anchor();
+        ui::layout(workArea(point), dpiAt(point));
+        ui::dialog = 0;
+        ui::hover = ui::down = ui::None;
+        ui::focus = ui::Settings;
+        ui::redraw();
+        SetForegroundWindow(panel);
+        SetFocus(panel);
+    }
     cleanup();
 }
 void problem(const exception &e) {
@@ -884,27 +951,57 @@ void problem(const exception &e) {
                   L"\n所有 PNG 的寬 × 高加總超過上限，請縮小圖檔尺寸或移除未使用的圖片。");
     MessageBoxW(window, msg.c_str(), L"AI Monitor", MB_ICONWARNING);
 }
+// Keep the sizing and system menu behavior of a normal resizable window,
+// but render the whole surface ourselves. Screen coordinates may be negative.
+int frameHit(HWND w, LPARAM point) {
+    POINT pt{GET_X_LPARAM(point), GET_Y_LPARAM(point)};
+    ScreenToClient(w, &pt);
+    RECT client{};
+    GetClientRect(w, &client);
+    if (client.right <= 0 || client.bottom <= 0)
+        return HTCLIENT;
+    float z = centerZoom(client.right, client.bottom, GetDpiForWindow(w) / 96.f);
+    if (!IsZoomed(w)) {
+        // Allow a larger diagonal grip within the visible arc of each corner.
+        int edge = max(1L, lround(7 * z)), corner = lround(creatorInset * z);
+        if (pt.y < corner || pt.y >= client.bottom - corner) {
+            if (pt.x < corner)
+                return pt.y < corner ? HTTOPLEFT : HTBOTTOMLEFT;
+            if (pt.x >= client.right - corner)
+                return pt.y < corner ? HTTOPRIGHT : HTBOTTOMRIGHT;
+        }
+        if (pt.y < edge || pt.y >= client.bottom - edge)
+            return pt.y < edge ? HTTOP : HTBOTTOM;
+        if (pt.x < edge || pt.x >= client.right - edge)
+            return pt.x < edge ? HTLEFT : HTRIGHT;
+    }
+    return pt.y < creatorTop * z && !target(pt.x / z, pt.y / z) ? HTCAPTION : HTCLIENT;
+}
+void roundFrame(HWND w) {
+    RECT r{};
+    GetClientRect(w, &r);
+    if (!r.right || !r.bottom || IsIconic(w))
+        return;
+    if (IsZoomed(w)) {
+        SetWindowRgn(w, nullptr, TRUE);
+        return;
+    }
+    int diameter = lround(34 * centerZoom(r.right, r.bottom, GetDpiForWindow(w) / 96.f));
+    auto region = CreateRoundRectRgn(0, 0, r.right + 1, r.bottom + 1, diameter, diameter);
+    if (region && !SetWindowRgn(w, region, TRUE))
+        DeleteObject(region);
+}
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
-        if (creator::active()) {
-            if (m == WM_PAINT) {
-                ValidateRect(w, nullptr);
-                return 0;
-            }
-            if (m == WM_DROPFILES) {
-                DragFinish(HDROP(a));
-                return 0;
-            }
-            if (m == WM_TIMER || m == WM_MOUSEWHEEL || m == WM_LBUTTONDOWN || m == WM_LBUTTONUP ||
-                m == WM_MOUSEMOVE)
-                return 0;
-            if (m == WM_KEYDOWN) {
-                if (a == VK_ESCAPE)
-                    SendMessageW(creator::page, WM_COMMAND, IDCANCEL, 0);
-                return 0;
-            }
-        }
         switch (m) {
+        case WM_NCCALCSIZE:
+            return 0;
+        case WM_NCHITTEST:
+            return frameHit(w, b);
+        case WM_NCACTIVATE:
+            return DefWindowProcW(w, m, a, -1);
+        case WM_NCPAINT:
+            return 0;
         case WM_CLOSE:
             if (processing)
                 cancelRequested = true;
@@ -915,9 +1012,18 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 1;
         case WM_GETMINMAXINFO: {
             auto *info = (MINMAXINFO *)b;
-            info->ptMinTrackSize = {720, 555};
+            MONITORINFO mon{sizeof(mon)};
+            if (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mon)) {
+                auto work = mon.rcWork;
+                info->ptMaxPosition = {work.left - mon.rcMonitor.left, work.top - mon.rcMonitor.top};
+                info->ptMaxSize = {work.right - work.left, work.bottom - work.top};
+                info->ptMinTrackSize = {min(720L, info->ptMaxSize.x), min(555L, info->ptMaxSize.y)};
+            }
             return 0;
         }
+        case WM_SETTINGCHANGE:
+            appearance();
+            return 0;
         case WM_DPICHANGED: {
             RECT r = *(RECT *)b;
             SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -925,14 +1031,23 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             return 0;
         }
         case WM_SIZE:
+            if (a == SIZE_MINIMIZED)
+                return 0;
+            roundFrame(w);
             if (creator::active())
                 creator::fit();
             InvalidateRect(w, nullptr, FALSE);
             return 0;
         case WM_TIMER:
+            if (a == clearFeedback) {
+                KillTimer(w, a);
+                refreshBarSettings();
+                return 0;
+            }
             // Keep the large library surface static between user actions. Only
             // re-rasterize the preview and blit its dirty rectangle on a tick.
-            if (a == animate && !busy && !IsIconic(w) && selected && !GetUpdateRect(w, nullptr, FALSE)) {
+            if (a == animate && current == Section::Modules && !busy && !IsIconic(w) && selected &&
+                !GetUpdateRect(w, nullptr, FALSE)) {
                 auto r = animatedArea;
                 int x = int(ceil(r.left * zoom)), y = int(ceil(r.top * zoom));
                 int width = int(r.right * zoom) - x, height = int(r.bottom * zoom) - y;
@@ -941,14 +1056,27 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 animation.begin(width, height, zoom);
                 {
                     Transform translate(Mat::Translation(-x / zoom, -y / zoom));
-                    rect(r.left, r.top, r.right - r.left, r.bottom - r.top, 0, ui::colors.surface);
+                    // Reproduce the same material at the same coordinates without
+                    // touching the surrounding controls during animation.
+                    float w = screen.w / zoom, h = screen.h / zoom;
+                    glassui::sheet(w, h, IsZoomed(window) ? 0.f : 17.f);
+                    reading.paint(r.left - 18, 148, r.right - r.left + 36, pageBounds(w, h).bottom - 148, 18,
+                                  false);
                     preview(r.left, r.top, r.right - r.left, r.bottom - r.top);
                 }
                 animation.finish();
-                HDC dc = GetDC(w);
-                if (dc) {
-                    BitBlt(dc, x, y, width, height, animation.dc, 0, 0, SRCCOPY);
-                    ReleaseDC(w, dc);
+                glassui::finish(animation, zoom);
+                if (fallback) {
+                    glassui::flatten(animation, ui::colors.surface);
+                    if (auto dc = GetDC(w)) {
+                        BitBlt(dc, x, y, width, height, animation.dc, 0, 0, SRCCOPY);
+                        ReleaseDC(w, dc);
+                    }
+                } else {
+                    BitBlt(screen.dc, x, y, width, height, animation.dc, 0, 0, SRCCOPY);
+                    GdiFlush();
+                    RECT dirty{x, y, x + width, y + height};
+                    upload(w, &dirty);
                 }
             }
             return 0;
@@ -960,7 +1088,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             try {
                 if (area.right > 0 && area.bottom > 0) {
                     render(area.right, area.bottom, GetDpiForWindow(w) / 96.f);
-                    BitBlt(dc, 0, 0, area.right, area.bottom, screen.dc, 0, 0, SRCCOPY);
+                    if (fallback) {
+                        glassui::flatten(screen, ui::colors.surface);
+                        BitBlt(dc, 0, 0, area.right, area.bottom, screen.dc, 0, 0, SRCCOPY);
+                    } else
+                        upload(w);
                 }
             } catch (...) {
                 EndPaint(w, &ps);
@@ -971,10 +1103,16 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         }
         case WM_DROPFILES: {
             auto drop = (HDROP)a;
+            if (busy || processing || creator::active()) {
+                DragFinish(drop);
+                return 0;
+            }
             wchar_t file[32768]{};
             auto n = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
             DragQueryFileW(drop, 0, file, 32768);
             DragFinish(drop);
+            if (!busy && current != Section::Modules)
+                navigate(Section::Modules);
             if (!busy && n == 1) {
                 busy = true;
                 importFile(file);
@@ -984,56 +1122,100 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             break;
         }
         case WM_MOUSEWHEEL:
+            if (current != Section::Modules)
+                return 0;
             scroll -= GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA;
             refreshList();
             break;
         case WM_MOUSELEAVE:
+            reading.move();
             hover = 0;
             break;
         case WM_CAPTURECHANGED:
+            if (slider(down))
+                commitRange(down);
             if (lift.held)
                 lift.release(ms());
             down = 0;
             break;
         case WM_KEYDOWN: {
-            if (processing && a == VK_ESCAPE)
-                cancelRequested = true;
-            if (busy)
-                break;
-            if (a == VK_ESCAPE) {
-                close();
+            if (busy || processing) {
+                if (processing && a == VK_ESCAPE)
+                    cancelRequested = true;
                 return 0;
             }
-            if (a == VK_TAB && !buttons.empty()) {
+            if (a == VK_ESCAPE) {
+                if (creator::active())
+                    SendMessageW(creator::page, WM_COMMAND, IDCANCEL, 0);
+                else
+                    SendMessageW(w, WM_CLOSE, 0, 0);
+                return 0;
+            }
+            bool backwards = GetKeyState(VK_SHIFT) < 0;
+            bool arrow = a == VK_LEFT || a == VK_RIGHT || a == VK_UP || a == VK_DOWN;
+            int d = a == VK_LEFT || a == VK_UP ? -1 : 1;
+            if (a == VK_F6 && creator::active()) {
+                if (GetFocus() == w) {
+                    focus = 0;
+                    SetFocus(GetDlgItem(creator::page, creator::guiding() ? 352 : 320));
+                } else {
+                    SetFocus(w);
+                    focus = TabCreate;
+                }
+            } else if ((a == VK_TAB && GetKeyState(VK_CONTROL) < 0) ||
+                       (arrow && focus >= TabGeneral && focus <= TabCreate)) {
+                int i = a == VK_TAB ? int(current) : focus - TabGeneral;
+                int step = a == VK_TAB ? (backwards ? -1 : 1) : d;
+                int first = viewerOnly ? int(Section::Modules) : 0;
+                int count = int(Section::Create) + 1 - first;
+                navigate(Section(first + (i - first + count + step) % count));
+                SetFocus(w);
+                focus = tab(current);
+            } else if (a == VK_TAB && !buttons.empty()) {
                 int i = 0, N = int(buttons.size());
                 while (i < N && buttons[i].code != focus)
                     i++;
-                focus = buttons[(i + (GetKeyState(VK_SHIFT) < 0 ? N - 1 : 1)) % N].code;
+                if (i == N && !backwards)
+                    i = -1;
+                focus = buttons[(i + (backwards ? N - 1 : 1)) % N].code;
             } else if (a == VK_RETURN || a == VK_SPACE) {
-                for (auto &btn : buttons)
-                    if (btn.code == focus) {
-                        busy = true;
-                        change(focus);
-                        busy = false;
-                        break;
-                    }
-            } else if (a == VK_LEFT || a == VK_RIGHT)
+                if (any_of(buttons.begin(), buttons.end(), [](auto &b) { return b.code == focus; })) {
+                    int command = focus;
+                    if (command == CloseSettings)
+                        return SendMessageW(w, WM_CLOSE, 0, 0);
+                    busy = true;
+                    change(command);
+                    busy = false;
+                    if (!window)
+                        return 0;
+                    if (command >= TabGeneral && command <= TabCreate && GetFocus() == w)
+                        focus = command;
+                }
+            } else if (slider(focus) && arrow) {
+                setRange(focus, range(focus).value + d);
+                commitRange(focus);
+            } else if (current == Section::Modules && (a == VK_LEFT || a == VK_RIGHT))
                 change(a == VK_LEFT ? Prev : Next);
             break;
         }
         case WM_LBUTTONDOWN:
         case WM_MOUSEMOVE:
         case WM_LBUTTONUP: {
-            if (busy)
+            if (processing && m == WM_LBUTTONDOWN &&
+                target(GET_X_LPARAM(b) / zoom, GET_Y_LPARAM(b) / zoom) == CloseSettings)
+                cancelRequested = true;
+            if (busy || processing)
                 return 0;
             px = GET_X_LPARAM(b) / zoom;
             py = GET_Y_LPARAM(b) / zoom;
             int oldHover = hover;
             hover = target(px, py);
-            if (oldHover != hover)
+            if (reading.move(px, py) || oldHover != hover)
                 InvalidateRect(w, nullptr, FALSE);
             if (m == WM_MOUSEMOVE) {
-                if (!selected)
+                if (slider(down))
+                    dragRange(down, px);
+                if (current == Section::Modules && !selected)
                     InvalidateRect(w, nullptr, FALSE);
                 TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w};
                 TrackMouseEvent(&track);
@@ -1049,6 +1231,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 down = hover;
                 if (down)
                     SetCapture(w);
+                if (slider(down))
+                    dragRange(down, px);
                 if (down == Stage && selected) {
                     lift.pick(ms(), {long(px), long(py)});
                     lift.left = left;
@@ -1063,10 +1247,17 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 }
                 if (GetCapture() == w)
                     ReleaseCapture();
-                if (prior && prior == hover && prior != Stage) {
+                if (slider(prior)) {
+                    dragRange(prior, px);
+                    commitRange(prior);
+                } else if (prior && prior == hover && prior != Stage) {
+                    if (prior == CloseSettings)
+                        return SendMessageW(w, WM_CLOSE, 0, 0);
                     busy = true;
                     change(prior);
                     busy = false;
+                    if (!window)
+                        return 0;
                 }
             }
             break;
@@ -1089,13 +1280,20 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     return 0;
 }
-void open() {
+void open(Section requested) {
     if (window) {
-        ShowWindow(window, SW_RESTORE);
+        if (IsIconic(window))
+            ShowWindow(window, SW_RESTORE);
         SetForegroundWindow(window);
+        if (!viewerOnly && !busy && !processing && requested != current) {
+            navigate(requested);
+            UpdateWindow(window);
+        }
         return;
     }
     try {
+        ui::theme();
+        returnToPanel = IsWindowVisible(panel);
         init();
         auto point = cursor();
         auto area = workArea(point);
@@ -1104,19 +1302,25 @@ void open() {
             height = min(int(area.bottom - area.top), int(742 * z));
         window = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_ACCEPTFILES, klass,
-            tr(L"AI Monitor  ·  Companion Center", L"AI Monitor  ·  精靈管理中心").c_str(),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, area.left + (area.right - area.left - width) / 2,
-            area.top + (area.bottom - area.top - height) / 2, width, height, nullptr, nullptr, inst, nullptr);
+            (viewerOnly ? tr(L"AI Monitor  ·  Companion Center", L"AI Monitor  ·  精靈管理中心")
+                        : tr(L"AI Monitor  ·  Settings", L"AI Monitor  ·  設定"))
+                .c_str(),
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_CLIPCHILDREN,
+            area.left + (area.right - area.left - width) / 2, area.top + (area.bottom - area.top - height) / 2,
+            width, height, nullptr, nullptr, inst, nullptr);
         require(window != nullptr, "Cannot create window");
-        SetLayeredWindowAttributes(window, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
+        appearance();
+        navigate(requested);
         ShowWindow(panel, SW_HIDE);
         // A launcher may supply SW_HIDE through STARTUPINFO. This user-requested
         // surface must still be shown, including when the tray started hidden.
         ShowWindow(window, SW_SHOW);
         SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW);
+        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         SetForegroundWindow(window);
+        if (creator::active())
+            SetFocus(GetDlgItem(creator::page, 320));
         UpdateWindow(window);
-        SetTimer(window, animate, 50, nullptr);
     } catch (const exception &e) {
         problem(e);
     }

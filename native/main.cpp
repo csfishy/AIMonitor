@@ -9,10 +9,13 @@
 #include "chat.hpp"
 #include "navigation.hpp"
 #include "sprites.hpp"
+#include "updates.hpp"
+#include "pins.hpp"
+#include "glass_ui.hpp"
 #include "panel.hpp"
 #include "input.hpp"
 #include "companions.hpp"
-#include "updates.hpp"
+#include "tokenbar.hpp"
 #include "creator.hpp"
 #include "manager.hpp"
 #include "creator_ui.hpp"
@@ -39,7 +42,7 @@ void refreshTray() {
         float y = 4 + 14.f * j;
         rect(2, y, 28, 10, 0, 0x878f9e);
         rect(4, y + 2, 24, 6, 0, 0x2a313e);
-        auto &v = q.period[q.period[1].left >= 0];
+        auto &v = q.trayPeriod();
         if (v.left > 0)
             rect(4, y + 2, max(2.f, round(24 * v.left / 100.f)), 6, 0, j ? 0xfa9d6b : 0x42d8b8);
         else if (!v.left) {
@@ -48,10 +51,16 @@ void refreshTray() {
                 rect(5 + k * 6.f, y + 4, 4, 2, 1, 0xc2c6cc);
         tip += L"\n" + ui::provider(j);
         for (int k = 0; k < 2; k++) {
+            if (k == 0 && ui::singleWeek(j, q))
+                continue;
             auto &l = q.period[k];
             tip += k ? tr(L"  W ", L"  週 ") : L" 5h ";
-            tip += l.left < 0 ? L"—" : to_wstring(l.left) + L"%";
-            if (l.reset > 0)
+            tip += ui::quotaPercent(l.left);
+            if (l.state == LimitState::Cached || l.source == LimitSource::Desktop)
+                tip += L" " + ui::readingSource(l);
+            else if (l.state == LimitState::Idle || l.state == LimitState::NotReported)
+                tip += L" " + ui::periodCaption(l).primary;
+            else if (l.reset > 0)
                 tip += L" " + date(l.reset, k ? L"%m/%d %H:%M" : L"%H:%M");
         }
     }
@@ -85,21 +94,21 @@ void pollData() {
     refresh(0);
     refresh(1);
     refreshPanel();
-    if (IsWindowVisible(panel))
+    if ((IsWindowVisible(panel) && ui::tasksVisible()) || (pref.tokenBar && !pins::store.items.empty()))
         logs::scan();
 }
 LL sampleAt = 0;
 int sampleStep = 0;
-void sample() {
+void sample(bool timed = true) {
     if (!pref.pets || sampleAt)
         return;
     sampleAt = ms();
     sampleStep = 0;
     activity({0, Begin, "sample-A", {}, "demo-codex"});
-    SetTimer(host, 5, 200, nullptr);
+    if (timed)
+        SetTimer(host, 5, 200, nullptr);
 }
-void sampleTick() {
-    LL t = ms() - sampleAt;
+void sampleTick(LL t) {
     if (!pref.pets) {
         KillTimer(host, 5);
         sampleAt = 0;
@@ -149,6 +158,7 @@ void menu() {
     add(1, tr(L"Refresh", L"立即更新額度"), false, demo);
     add(2, tr(L"Start with Windows", L"開機時自動啟動"), startup, demo);
     add(3, tr(L"Preview companions", L"預覽精靈互動"), false, !pref.pets || sampleAt);
+    add(9, tr(L"Token bar", L"用量浮窗"), pref.tokenBar);
     AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
     add(4, tr(L"Check for updates", L"檢查更新"), false, demo || updates::busy);
     add(5, tr(L"Automatic update checks", L"自動檢查更新"), pref.autoCheck, demo);
@@ -196,6 +206,9 @@ void menu() {
     case 8:
         DestroyWindow(host);
         break;
+    case 9:
+        ui::act(ui::BarEnable);
+        break;
     }
 }
 int resultCode = 0;
@@ -209,7 +222,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     case TRAY:
         if (b == WM_LBUTTONUP) {
             if (manager::window) {
-                manager::open();
+                manager::open(manager::current);
                 return 0;
             }
             if (IsWindowVisible(panel))
@@ -256,11 +269,343 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(GetWindowRect(panel, &actual) && work.right - actual.right == margin &&
                          work.bottom - actual.bottom == margin,
                      "Panel bottom-right margins");
+                test(ui::details == ui::None && ui::screen.h == lround(ui::compactHeight * ui::scale),
+                     "Tray opens compact quota overview");
                 click(521, 29);
-                test(ui::dialog == 1, "Settings");
-                click(345, 94);
                 auto center = manager::window;
-                test(center && IsWindow(center), "Companion center created");
+                test(center && IsWindowVisible(center) && manager::current == manager::Section::General &&
+                         !IsWindowVisible(panel),
+                     "Panel gear opens unified settings");
+                test(!manager::fallback && manager::screen.bits,
+                     "Settings uses per-pixel composition");
+                auto press = [&](int code, bool drag = false) {
+                    if (!center || !IsWindow(center)) {
+                        test(false, "Missing settings window");
+                        return;
+                    }
+                    UpdateWindow(center);
+                    auto buttons = manager::buttons;
+                    for (auto &btn : buttons)
+                        if (btn.code == code) {
+                            auto r = btn.area;
+                            auto at = MAKELPARAM(int((r.left + r.right) * manager::zoom / 2),
+                                                 int((r.top + r.bottom) * manager::zoom / 2));
+                            SendMessageW(center, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                            if (drag) {
+                                SendMessageW(center, WM_MOUSEMOVE, MK_LBUTTON, at);
+                                test(manager::lift.held != 0, "Preview lift");
+                            }
+                            SendMessageW(center, WM_LBUTTONUP, 0, at);
+                            return;
+                        }
+                    test(false, "Missing center button");
+                };
+                if (center && !ui::contrast) {
+                    int alpha = pref.alpha;
+                    manager::focus = manager::option(ui::Opacity);
+                    SendMessageW(center, WM_KEYDOWN, VK_RIGHT, 0);
+                    test(pref.alpha == alpha + 1, "Keyboard changes panel opacity");
+                    SendMessageW(center, WM_KEYDOWN, VK_LEFT, 0);
+                    test(pref.alpha == alpha, "Keyboard restores panel opacity");
+                }
+                press(manager::TabBar);
+                test(manager::window == center && manager::current == manager::Section::Bar,
+                     "Token bar tab shares settings window");
+                press(manager::option(ui::BarEnable));
+                HWND bar = tokenbar::window;
+                RECT railRect{};
+                test(bar && IsWindowVisible(bar) && GetWindowRect(bar, &railRect) &&
+                         railRect.right == work.right &&
+                         railRect.right - railRect.left == lround(77 * dpiAt(point)) &&
+                         (GetWindowLongPtrW(bar, GWL_EXSTYLE) & WS_EX_TOPMOST),
+                     "Topmost right-hand 77 DIP rail");
+                // Real window procedure and screen coordinates, without moving the system pointer.
+                int count = int((work.bottom - work.top) / (tokenbar::card * tokenbar::view.dpi)) + 4;
+                for (int i = 0; i < count; ++i)
+                    pins::store.add(format("codex:20000000-0000-0000-0000-{:012}", i));
+                tokenbar::refresh();
+                auto &v = tokenbar::view;
+                auto wheelPoint = MAKELPARAM(v.origin.x + lround(38 * v.dpi), v.origin.y + lround(88 * v.dpi));
+                for (int i = 0; i < 4; i++)
+                    SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, -30), wheelPoint);
+                test(v.offset == 1 && !v.expanded, "High-resolution wheel scrolls the collapsed token bar");
+                SendMessageW(bar, WM_POINTERWHEEL, MAKEWPARAM(0, WHEEL_DELTA), wheelPoint);
+                test(v.offset == 0, "Pointer wheel scrolls back to first pin");
+                float topBefore = tokenbar::Scrollbar{}.top;
+                press(manager::option(ui::BarQuota));
+                tokenbar::Scrollbar fixedTrack;
+                test(pref.barQuota && fixedTrack.top > topBefore && GetWindowRect(bar, &railRect) &&
+                         railRect.right - railRect.left == lround(77 * dpiAt(point)),
+                     "Fixed quotas reserve space above pinned conversations");
+                auto dialPoint = [&](int who, float dx) {
+                    return MAKELPARAM(lround((v.railX + tokenbar::rail / 2 + dx * v.railScale) * v.dpi),
+                                      lround((v.railY + tokenbar::quotaCenter(who) * v.railScale) * v.dpi));
+                };
+                // Time complete native mouse messages, including layout,
+                // drawing and the layered-window update. Keep these timings
+                // separate from the first hover and from single-click navigation.
+                map<S, vector<double>> hoverTimes;
+                auto measureMove = [&](const char *kind, LPARAM pos) {
+                    auto start = chrono::steady_clock::now();
+                    SendMessageW(bar, WM_MOUSEMOVE, 0, pos);
+                    chrono::duration<double, milli> elapsed = chrono::steady_clock::now() - start;
+                    hoverTimes[kind].push_back(elapsed.count());
+                };
+                auto moveDial = [&](int who, float radius) {
+                    if (radius > 25)
+                        SendMessageW(bar, WM_MOUSEMOVE, 0, dialPoint(who, radius));
+                    else
+                        measureMove(v.expanded ? "task to quota" : "quota", dialPoint(who, radius));
+                };
+                auto foreground = GetForegroundWindow();
+                auto selectedBefore = v.selected;
+                moveDial(0, tokenbar::weeklyRadius);
+                auto tip = tokenbar::quotaTip::handle;
+                auto &frame = tokenbar::quotaTip::displayed;
+                constexpr DWORD tipFlags = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
+                RECT tipBounds{};
+                test(tip && IsWindowVisible(tip) && GetWindow(tip, GW_OWNER) == bar &&
+                         (GetWindowLongPtrW(tip, GWL_EXSTYLE) & tipFlags) == tipFlags &&
+                         GetWindowRect(tip, &tipBounds) && tipBounds.right <= railRect.left &&
+                         frame.hit.who == 0 && frame.hit.period == 1 && frame.rows[1].percent == L"54%" &&
+                         frame.rows[1].primary == date(quotas[0].period[1].reset),
+                     "Weekly hover shows an owned, transparent Codex tip beside the rail");
+                auto savedReset = quotas[0].period[1].reset;
+                quotas[0].period[1].reset += 3600;
+                tokenbar::historyChanged();
+                test(frame.rows[1].primary == date(savedReset + 3600), "Reset updates even with the same percentage");
+                quotas[0].period[1].reset = savedReset;
+                moveDial(1, tokenbar::shortRadius);
+                test(IsWindowVisible(tip) && frame.hit.who == 1 && frame.hit.period == 0 &&
+                         frame.rows[0].percent == L"61%" && frame.rows[0].primary == date(quotas[1].period[0].reset) &&
+                         !v.expanded && v.selected == selectedBefore && GetForegroundWindow() == foreground,
+                     "Claude inner ring switches provider without taking focus or changing conversation");
+                moveDial(1, 31);
+                test(!IsWindowVisible(tip), "Leaving the circle inside the rail immediately hides its tip");
+                moveDial(0, 0);
+                SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
+                test(!IsWindowVisible(tip), "Leaving the rail dismisses the quota tip");
+                auto moveRow = [&](int slot) {
+                    float y = v.railY + (v.listTop() + (slot + .5f) * tokenbar::card) * v.railScale;
+                    measureMove(v.expanded ? "switch" : "entry",
+                                MAKELPARAM(lround((v.railX + 38) * v.dpi), lround(y * v.dpi)));
+                };
+                moveRow(0);
+                RECT initial{};
+                test(v.expanded && v.selected == pins::store.items.front().key &&
+                         GetWindowRect(bar, &initial) && initial.left < railRect.left &&
+                         initial.right == railRect.right && !IsWindowVisible(tip),
+                     "Initial hover presents the full sheet in the first mouse message");
+                moveDial(0, tokenbar::weeklyRadius);
+                test(!v.expanded && IsWindowVisible(tip),
+                     "Entering quotas immediately replaces task details");
+                int lastSlot = min(2, v.capacity - 1);
+                moveRow(lastSlot);
+                test(v.expanded && v.selected == pins::store.items[lastSlot].key && !IsWindowVisible(tip),
+                     "Initial hover opens the latest row and dismisses the quota tip");
+                if (lastSlot > 0) {
+                    bool correct = true;
+                    for (int i = 0; i < 12; ++i) {
+                        int slot = i % (lastSlot + 1);
+                        moveRow(slot);
+                        correct &= v.expanded && v.selected == pins::store.items[slot].key;
+                    }
+                    test(correct, "Every expanded row switches on mouse move without waiting for a timer");
+                    // Both reads are already in flight. No file is opened by this fixture.
+                    auto waiting = [&](int slot) {
+                        TaskRow t{};
+                        t.id = "mock-prompt-" + to_string(slot);
+                        t.deferred = make_shared<PromptRef>();
+                        t.deferred->source = make_shared<PromptSource>();
+                        t.deferred->requested = true;
+                        auto &usage = pins::store.items[slot].usage;
+                        usage.rows.push_back(t);
+                        ++usage.count;
+                        return t.deferred;
+                    };
+                    auto previous = waiting(0), current = waiting(lastSlot);
+                    moveRow(0);
+                    moveRow(lastSlot);
+                    previous->text = L"Previous task";
+                    test(!tokenbar::refreshPrompt() && v.waitingPrompt.lock() == current,
+                         "Late text from a previous card cannot redraw the selected card");
+                    current->text = L"Current task";
+                    test(tokenbar::refreshPrompt() && !tokenbar::refreshPrompt() && v.waitingPrompt.expired(),
+                         "Visible prompt completion refreshes the sheet exactly once");
+                    for (int slot : {0, lastSlot}) {
+                        auto &usage = pins::store.items[slot].usage;
+                        usage.rows.pop_back();
+                        --usage.count;
+                    }
+                }
+                moveDial(0, tokenbar::shortRadius);
+                RECT collapsed{};
+                test(!v.expanded && GetWindowRect(bar, &collapsed) &&
+                         collapsed.left == railRect.left && IsWindowVisible(tip) && frame.hit.who == 0 &&
+                         GetWindowRect(tip, &tipBounds) && collapsed.left - tipBounds.right == lround(8 * v.dpi),
+                     "Moving to a ring collapses details before positioning its tip");
+                moveRow(0);
+                moveDial(1, 31);
+                test(!v.expanded && !IsWindowVisible(tip), "Empty quota space hides both details and tip");
+                for (int i = 0; i < 4; ++i) {
+                    moveRow(i % v.capacity);
+                    moveDial(i % 2, tokenbar::shortRadius);
+                    moveDial(1 - i % 2, tokenbar::weeklyRadius);
+                }
+                moveRow(0);
+                SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
+                test(!v.expanded && GetWindowRect(bar, &collapsed) && collapsed.left == railRect.left,
+                     "Unpinned hover closes on mouse leave without a delayed redraw");
+                for (auto &[kind, times] : hoverTimes) {
+                    sort(times.begin(), times.end());
+                    double sum = 0;
+                    for (double time : times)
+                        sum += time;
+                    log << "Hover " << kind << " mean (ms): " << sum / times.size() << " p95 "
+                        << times[size_t(ceil(.95 * times.size())) - 1] << " max " << times.back()
+                        << " n " << times.size() << endl;
+                }
+                // Dispatch the native DOWN/UP/DBLCLK/UP sequence on a real
+                // layered rail. Compute each point after any window resize.
+                {
+                    const auto key = pins::store.items.front().key;
+                    POINT target{};
+                    test((GetClassLongPtrW(bar, GCL_STYLE) & CS_DBLCLKS) && tokenbar::cardCenter(key, target),
+                         "Companion recall enabled on visible cards");
+                    auto pick = [&](UINT message) {
+                        auto pos = MAKELPARAM(target.x - v.origin.x, target.y - v.origin.y);
+                        SendMessageW(bar, message, MK_LBUTTON, pos);
+                        SendMessageW(bar, WM_LBUTTONUP, 0, pos);
+                    };
+                    moveRow(0);
+                    if (v.capacity > 1) {
+                        pick(WM_LBUTTONDOWN);
+                        auto &items = pins::store.items;
+                        swap(items[0], items[1]);
+                        tokenbar::refresh();
+                        pick(WM_LBUTTONDBLCLK);
+                        test(!v.openPending && pets::pool.empty() && v.selected == key,
+                             "A reordered double click cannot target another pin");
+                        swap(items[0], items[1]);
+                        tokenbar::refresh();
+                    }
+                    pick(WM_LBUTTONDOWN);
+                    test(v.openPending && pets::pool.empty(), "Card click waits for possible double click");
+                    pick(WM_LBUTTONDBLCLK);
+                    SendMessageW(bar, WM_TIMER, tokenbar::OpenClick, 0);
+                    auto p = pets::findId("rest:" + key);
+                    test(p && p->sleeping() && !v.openPending && v.opening.empty() && pins::store.live.empty() &&
+                             p->origin.x == target.x && p->origin.y == target.y + p->px(53),
+                         "Double click recalls a sleeping companion from its own card without navigation");
+                    pick(WM_LBUTTONDOWN);
+                    pick(WM_LBUTTONDBLCLK);
+                    test(pets::pool.size() == 1, "Repeat recall does not clone the companion");
+                    if (p) {
+                        p->born -= 3100;
+                        pets::frame(*p, ms());
+                        test(IsWindowVisible(p->body) && !p->card && !p->nextAlarm, "Sleep needs no result card");
+                        SendMessageW(p->body, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+                        SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                        moveDial(0, tokenbar::shortRadius);
+                        pets::frame(*p, p->exitAt + 1370);
+                        RECT landed{};
+                        test(p->returnKey == key && !v.expanded && GetWindowRect(p->body, &landed) &&
+                                 abs(landed.left + p->px(122) - target.x) <= 1 &&
+                                 abs(landed.top + p->px(246) - p->px(53) - target.y) <= 1,
+                             "Return spark lands on the card even after the detail pane collapses");
+                        pets::frame(*p, p->exitAt + 1660);
+                        test(p->expired, "Return sparkle retires the pet");
+                    }
+                    pets::pool.clear();
+                    moveDial(1, 31);
+                }
+                auto lowerWheel = MAKELPARAM(v.origin.x + lround(38 * v.dpi),
+                                            v.origin.y + lround((v.railY + (fixedTrack.top + 24) * v.railScale) * v.dpi));
+                const auto returnId = pins::store.items.front().key.substr(6);
+                activity({0, Begin, "return-test", {}, returnId});
+                activity({0, Done, "return-test", {}, returnId, L"OK", 200, 300});
+                pets::notes();
+                auto returning = pets::findId("return-test");
+                if (returning && returning->card) {
+                    auto close = MAKELPARAM(returning->px(219), returning->px(21));
+                    SendMessageW(returning->card, WM_LBUTTONDOWN, MK_LBUTTON, close);
+                    activity({0, Begin, "return-next", {}, returnId});
+                    SendMessageW(returning->card, WM_LBUTTONUP, 0, close);
+                    test(pets::findId("return-next") == returning && !returning->exitAt && !returning->finished,
+                         "A previous result's close gesture cannot dismiss a new turn");
+                    activity({0, Done, "return-next", {}, returnId, L"OK", 210, 320});
+                    pets::notes();
+                    SendMessageW(returning->card, WM_LBUTTONDOWN, MK_LBUTTON, close);
+                    SendMessageW(returning->card, WM_LBUTTONUP, 0, close);
+                    pets::frame(*returning, returning->exitAt + 900);
+                }
+                test(returning && returning->exitAt && returning->returnKey == pins::store.items.front().key,
+                     "Completed pet targets its card when dismissed with X");
+                SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), lowerWheel);
+                if (returning)
+                    pets::frame(*returning, returning->exitAt + 1000);
+                test(returning && returning->returnKey.empty() && returning->redirected > 0,
+                     "Scrolling the receiving card out of view redirects flight to the tray");
+                pets::pool.clear();
+                test(v.offset == 1 && tokenbar::Scrollbar{}.top == fixedTrack.top, "Quotas stay fixed while scrolling");
+                POINT hiddenCard{};
+                test(!tokenbar::cardCenter(pins::store.items[0].key, hiddenCard),
+                     "Off-screen pin cannot receive a companion");
+                SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), lowerWheel);
+                moveDial(0, tokenbar::shortRadius);
+                press(manager::option(ui::BarQuota));
+                test(!pref.barQuota && tokenbar::Scrollbar{}.top == topBefore && !IsWindowVisible(tip),
+                     "Hiding quotas restores rail space and dismisses its tip");
+                tokenbar::Scrollbar track;
+                auto scrollPoint = [&](float y) { return MAKELPARAM(lround(73 * v.dpi), lround(y * v.dpi)); };
+                SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, scrollPoint(track.position + 6));
+                auto bottom = scrollPoint(track.top + track.height - track.thumb + 6);
+                SendMessageW(bar, WM_MOUSEMOVE, MK_LBUTTON, bottom);
+                SendMessageW(bar, WM_LBUTTONUP, 0, bottom);
+                test(v.offset == track.limit, "Dragging the glass scrollbar reaches the last row");
+                pins::store = {};
+                const S mock = "codex:10000000-0000-0000-0000-000000000001";
+                pins::store.add(mock);
+                tokenbar::refresh();
+                auto barPoint = [](int x, int y) {
+                    return MAKELPARAM(lround(x * tokenbar::view.dpi), lround(y * tokenbar::view.dpi));
+                };
+                SendMessageW(bar, WM_MOUSEMOVE, 0, barPoint(38, 88));
+                RECT details{};
+                test(tokenbar::view.expanded && GetWindowRect(bar, &details) && details.right == railRect.right &&
+                         details.left < railRect.left && tokenbar::view.selected == mock,
+                     "Hover expands left");
+                auto lockAt = barPoint(lround(257 * tokenbar::view.zoom),
+                                       lround(tokenbar::view.detailY + 35 * tokenbar::view.zoom));
+                SendMessageW(bar, WM_LBUTTONDOWN, 0, lockAt);
+                SendMessageW(bar, WM_LBUTTONUP, 0, lockAt);
+                SendMessageW(bar, WM_TIMER, tokenbar::Leave, 0);
+                test(pins::store.locked && tokenbar::view.expanded, "Lock keeps details visible");
+                press(manager::option(ui::BarQuota));
+                moveDial(1, tokenbar::weeklyRadius);
+                test(IsWindowVisible(tip) && v.expanded && pins::store.locked && v.selected == mock,
+                     "Quota hover preserves locked details");
+                SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
+                test(!IsWindowVisible(tip) && v.expanded && v.selected == mock, "Leaving tip preserves locked details");
+                press(manager::option(ui::BarQuota));
+                press(manager::TabGeneral);
+                ui::act(ui::BarSettings);
+                test(manager::window == center && manager::current == manager::Section::Bar &&
+                         !IsWindowVisible(panel),
+                     "Direct token bar shortcut uses the same settings window");
+                press(manager::option(ui::Tint));
+                test(pins::store.contrast, "Glass tint control");
+                press(manager::option(ui::Tint));
+                press(manager::option(ui::BarLock));
+                test(!pins::store.locked && !tokenbar::view.expanded, "Unlock in settings");
+                press(manager::option(ui::BarEnable));
+                test(!pref.tokenBar && !IsWindow(bar) && !IsWindow(tip) && !tokenbar::quotaTip::handle,
+                     "Token bar teardown also destroys its owned tip");
+                pins::store = {};
+                press(manager::TabModules);
+                UpdateWindow(center);
+                test(center && manager::window == center && manager::current == manager::Section::Modules,
+                     "Companion manager shares settings window");
                 test(center && IsWindowVisible(center), "Companion center visible");
                 if (center) {
                     saveFile(L"center.png", manager::screen.png());
@@ -286,24 +631,6 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         } else
                             test(false, "Shell drop memory");
                     }
-                    auto press = [&](int code, bool drag = false) {
-                        UpdateWindow(center);
-                        auto buttons = manager::buttons;
-                        for (auto &btn : buttons)
-                            if (btn.code == code) {
-                                auto r = btn.area;
-                                auto at = MAKELPARAM(int((r.left + r.right) * manager::zoom / 2),
-                                                     int((r.top + r.bottom) * manager::zoom / 2));
-                                SendMessageW(center, WM_LBUTTONDOWN, MK_LBUTTON, at);
-                                if (drag) {
-                                    SendMessageW(center, WM_MOUSEMOVE, MK_LBUTTON, at);
-                                    test(manager::lift.held != 0, "Preview lift");
-                                }
-                                SendMessageW(center, WM_LBUTTONUP, 0, at);
-                                return;
-                            }
-                        test(false, "Missing center button");
-                    };
                     press(manager::Star);
                     press(manager::Favorites);
                     test(manager::favorites && manager::listing.size() == 1, "Favorite filter");
@@ -320,33 +647,82 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     press(manager::Next);
                     test(manager::action == 2, "Change preview action");
                     auto selectedId = manager::id;
-                    BoxF launch{};
-                    for (auto &btn : manager::buttons)
-                        if (btn.code == manager::CreatePack)
-                            launch = btn.area;
-                    press(manager::CreatePack);
+                    auto hitFrame = [&](int x, int y) {
+                        POINT at{x, y};
+                        ClientToScreen(center, &at);
+                        return SendMessageW(center, WM_NCHITTEST, 0, MAKELPARAM(at.x, at.y));
+                    };
+                    RECT client{}, outer{};
+                    GetClientRect(center, &client);
+                    GetWindowRect(center, &outer);
+                    test(!(GetWindowLongPtrW(center, GWL_STYLE) & WS_CAPTION) &&
+                             client.right == outer.right - outer.left && client.bottom == outer.bottom - outer.top,
+                         "Settings has a single custom frame");
+                    auto shape = CreateRectRgn(0, 0, 0, 0);
+                    bool corners = shape && GetWindowRgn(center, shape) == COMPLEXREGION;
+                    int inset = lround(10 * manager::zoom);
+                    for (int x : {inset, int(client.right) - inset})
+                        for (int y : {inset, int(client.bottom) - inset}) {
+                            auto expected = y == inset ? (x == inset ? HTTOPLEFT : HTTOPRIGHT)
+                                                       : (x == inset ? HTBOTTOMLEFT : HTBOTTOMRIGHT);
+                            corners &= PtInRegion(shape, x, y) && hitFrame(x, y) == expected;
+                        }
+                    if (shape)
+                        DeleteObject(shape);
+                    test(corners, "All four resize grips are inside the rounded window");
+                    int closeX = client.right - lround(37 * manager::zoom), rowY = lround(32 * manager::zoom);
+                    test(hitFrame(lround(30 * manager::zoom), rowY) == HTCAPTION &&
+                             hitFrame(closeX, rowY) == HTCLIENT,
+                         "Draggable mark and clickable X");
+                    int resets = 0;
+                    auto monitorFrame = +[](HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) -> LRESULT {
+                        if (m == WM_STYLECHANGED && int(wp) == GWL_EXSTYLE) {
+                            auto *style = reinterpret_cast<STYLESTRUCT *>(lp);
+                            if ((style->styleNew ^ style->styleOld) & WS_EX_LAYERED)
+                                ++*reinterpret_cast<int *>(data);
+                        }
+                        return DefSubclassProc(w, m, wp, lp);
+                    };
+                    bool watching = SetWindowSubclass(center, monitorFrame, 1, DWORD_PTR(&resets));
+                    press(manager::TabCreate);
                     auto page = creator::page;
                     test(page && creator::active() && GetParent(page) == center &&
-                             GetAncestor(page, GA_ROOT) == center,
-                         "Creator inside center");
+                             GetAncestor(page, GA_ROOT) == center && manager::current == manager::Section::Create,
+                         "Creator shares the same frame");
                     if (page) {
+                        BYTE a = 0;
+                        DWORD flags = 0;
+                        test(!manager::fallback && !GetLayeredWindowAttributes(center, nullptr, &a, &flags) &&
+                                 GetLayeredWindowAttributes(page, nullptr, &a, &flags) && (flags & LWA_ALPHA) &&
+                                 a == manager::editorOpacity(),
+                             "Native editor keeps readable text and live IME controls");
                         SetDlgItemTextW(page, 320, L"Draft pet");
-                        RECT back{};
-                        GetWindowRect(GetDlgItem(page, 317), &back);
-                        MapWindowPoints(nullptr, center, reinterpret_cast<POINT *>(&back), 2);
-                        test(abs(launch.left * manager::zoom - back.left) < 1 &&
-                                 abs(launch.top * manager::zoom - back.top) < 1 &&
-                                 abs(launch.right * manager::zoom - back.right) < 1 &&
-                                 abs(launch.bottom * manager::zoom - back.bottom) < 1,
-                             "Round-trip button alignment");
-                        SendDlgItemMessageW(page, 317, BM_CLICK, 0, 0);
+                        test(hitFrame(closeX, rowY) == HTCLIENT &&
+                                 manager::target(closeX / manager::zoom, 32) == manager::CloseSettings,
+                             "Creator keeps the close button in place");
+                        SendMessageW(center, WM_KEYDOWN, VK_F6, 0);
+                        test(GetFocus() == center && manager::focus == manager::TabCreate,
+                             "F6 focuses shared navigation");
+                        SendMessageW(center, WM_KEYDOWN, VK_RETURN, 0);
+                        test(GetFocus() == GetDlgItem(page, 320), "Enter focuses creator editor");
+                        press(manager::Guide);
+                        test(creator::guiding(), "Open guide in the shared frame");
+                        press(manager::TabModules);
                         test(!creator::active() && manager::id == selectedId && manager::action == 2,
                              "Return preserves selection");
-                        press(manager::CreatePack);
-                        test(creator::active() && creator::compose(page).find(L"Draft pet") != W::npos,
-                             "Reopen preserves draft");
+                        UpdateWindow(center);
+                        SendMessageW(center, WM_TIMER, manager::animate, 0);
+                        test(!manager::fallback && !GetUpdateRect(center, nullptr, FALSE),
+                             "Module animation updates per pixel after leaving creator");
+                        press(manager::TabCreate);
+                        test(creator::active() && !creator::guiding() &&
+                                 creator::compose(page).find(L"Draft pet") != W::npos &&
+                                 IsWindowVisible(GetDlgItem(page, 320)),
+                             "Reopen preserves draft and leaves guide");
                         SendMessageW(page, WM_COMMAND, IDCANCEL, 0);
                     }
+                    RemoveWindowSubclass(center, monitorFrame, 1);
+                    test(watching && !resets, "Opening, leaving and reopening creator never reset the glass frame");
                     press(manager::Stage, true);
                     test(!manager::lift.held && manager::lift.dropped, "Preview release");
                     press(manager::Candidate0);
@@ -355,23 +731,95 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     press(manager::Mode0);
                     press(manager::Star);
                 }
-                SendMessageW(manager::window, WM_CLOSE, 0, 0);
-                test(ui::dialog == 1, "Back from packs");
-                click(325, 160);
+                press(manager::TabGeneral);
+                press(manager::option(ui::English));
                 test(!zh(), "Language");
                 bool oldNavigation = pref.navigate;
-                click(433, 359);
+                press(manager::option(ui::OpenConversation));
                 test(pref.navigate != oldNavigation, "Navigation toggle");
-                click(433, 359);
-                click(409, 484);
+                press(manager::option(ui::OpenConversation));
+                press(manager::TabCreate);
+                if (creator::active()) {
+                    wchar_t title[64]{};
+                    GetDlgItemTextW(creator::page, 311, title, 64);
+                    test(W(title) == L"Copy prompt" &&
+                             creator::compose(creator::page).find(L"Draft pet") != W::npos,
+                         "Language switch localizes creator and retains draft");
+                    press(manager::TabBar);
+                    test(!creator::active() && manager::current == manager::Section::Bar,
+                         "Switch directly from creator to token bar");
+                    UpdateWindow(center);
+                    test(!manager::fallback, "Return to glass after editing");
+                    press(manager::TabCreate);
+                }
+                press(manager::CloseSettings);
+                test(!manager::window && IsWindowVisible(panel) && !ui::dialog,
+                     "X from creator returns to originating panel");
                 click(425, 95);
                 test(ui::which == 1, "Claude");
-                click(145, 223);
-                test(ui::history, "History");
-                click(43, 223);
-                test(!ui::history, "Tasks");
+                auto checkAnchor = [&](float h) {
+                    RECT frame{};
+                    return GetWindowRect(panel, &frame) && frame.bottom == actual.bottom && frame.right == actual.right &&
+                           frame.bottom - frame.top == lround(h * ui::scale);
+                };
+                auto detailsClick = [&](int x) {
+                    // This is the same position on the desktop in either mode.
+                    click(x, int(ui::panelHeight()) - 77);
+                };
+                test(checkAnchor(ui::compactHeight), "Settings returns to compact view");
+                detailsClick(395);
+                test(ui::details == ui::History && checkAnchor(ui::expandedHeight), "Open history above switches");
+                detailsClick(135);
+                test(ui::tasksVisible() && checkAnchor(ui::expandedHeight), "Switch directly to tasks");
+                int oldOffset = ui::offset[ui::which];
+                SendMessageW(panel, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+                test(ui::offset[ui::which] > oldOffset, "Scroll expanded tasks");
+                detailsClick(135);
+                test(ui::details == ui::None && checkAnchor(ui::compactHeight), "Second click folds tasks");
+                auto savedOffset = ui::offset[ui::which];
+                SendMessageW(panel, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), 0);
+                test(ui::offset[ui::which] == savedOffset, "Compact view ignores wheel");
+                SendMessageW(panel, WM_KEYDOWN, VK_RETURN, 0);
+                test(ui::tasksVisible(), "Enter reopens focused tasks");
+                SendMessageW(panel, WM_KEYDOWN, VK_RIGHT, 0);
+                SendMessageW(panel, WM_KEYDOWN, VK_RIGHT, 0);
+                test(ui::details == ui::History, "Arrow switches without folding");
+                SendMessageW(panel, WM_KEYDOWN, VK_ESCAPE, 0);
+                test(ui::details == ui::None && checkAnchor(ui::compactHeight), "Escape folds history");
+                auto original = quotas[0];
+                quotas[0] = {{}, epoch(), 1};
+                ui::redraw();
+                click(78, 166);
+                test(ui::dialog == 2 && checkAnchor(ui::expandedHeight), "Setup help has room when compact");
+                click(416, 466);
+                test(!ui::dialog && checkAnchor(ui::compactHeight), "Return from setup to compact mode");
+                quotas[0] = original;
+                detailsClick(395);
                 ShowWindow(panel, SW_HIDE);
+                ui::show();
+                test(ui::details == ui::None && checkAnchor(ui::compactHeight), "New tray visit folds details");
+                ShowWindow(panel, SW_HIDE);
+                ui::act(ui::BarSettings);
+                auto shortcut = manager::window;
+                test(shortcut && IsWindowVisible(shortcut) && manager::current == manager::Section::Bar &&
+                         !IsWindowVisible(panel),
+                     "Floating shortcut opens settings without a panel");
+                if (shortcut) {
+                    SendMessageW(shortcut, WM_KEYDOWN, VK_TAB, 0);
+                    SendMessageW(shortcut, WM_KEYDOWN, VK_RIGHT, 0);
+                    test(manager::focus == manager::TabBar && manager::current == manager::Section::Bar,
+                         "Keyboard can select settings tabs");
+                    SendMessageW(shortcut, WM_KEYDOWN, VK_ESCAPE, 0);
+                    test(!manager::window && !IsWindowVisible(panel), "Close shortcut without reopening panel");
+                }
             }
+            // Start only after the settings checks. The smoke fixture advances
+            // its demo by test steps so a slow paint cannot spawn a helper
+            // in the middle of the two-window movement assertions.
+            if (!step)
+                sample(false);
+            if (step <= 8)
+                sampleTick((step + 1) * 400LL);
             auto companionWindows = [] {
                 int count = 0;
                 EnumThreadWindows(
@@ -550,24 +998,31 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             }
             return 0;
         }
+        if (a == 9) {
+            pins::tick();
+            tokenbar::tick();
+            return 0;
+        }
         if (a == 1)
             pollData();
         else if (a == 2)
             pets::tick(ms());
         else if (a == 3 && IsWindowVisible(panel)) {
-            logs::scan();
+            if (ui::tasksVisible())
+                logs::scan();
             refreshPanel();
         } else if (a == 4 || a == 7) {
             KillTimer(host, 7);
             if (pref.autoCheck)
                 updates::check(false);
         } else if (a == 5)
-            sampleTick();
+            sampleTick(ms() - sampleAt);
         else if (a == 6 && !installed)
             refreshTray();
         return 0;
     case WM_SETTINGCHANGE:
     case WM_DISPLAYCHANGE:
+        tokenbar::refresh();
         if (panel && IsWindowVisible(panel)) {
             auto p = anchor();
             ui::layout(workArea(p), dpiAt(p));
@@ -715,8 +1170,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return selfTest();
         if (!demo)
             packs::restore();
-        auto reg = [](const wchar_t *name, WNDPROC proc) {
+        auto reg = [](const wchar_t *name, WNDPROC proc, UINT style = 0) {
             WNDCLASSW wc{};
+            wc.style = style;
             wc.hInstance = inst;
             wc.lpfnWndProc = proc;
             wc.lpszClassName = name;
@@ -728,6 +1184,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         reg(L"AiNative.Host", handler);
         reg(L"AiNative.Panel", ui::proc);
         reg(pets::klass, pets::proc);
+        reg(tokenbar::klass, tokenbar::proc, CS_DBLCLKS);
+        reg(tokenbar::quotaTip::klass, tokenbar::quotaTip::proc);
         reg(manager::klass, manager::proc);
         host = CreateWindowExW(WS_EX_TOOLWINDOW, L"AiNative.Host", demo ? L"Demo" : L"Native", WS_POPUP, 0, 0, 0,
                                0, nullptr, nullptr, inst, nullptr);
@@ -748,20 +1206,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 ui::theme();
                 ui::layout(workArea(cursor()), dpiAt(cursor()));
                 manager::viewerOnly = viewer || creatorOnly;
-                manager::open();
-                if (creatorOnly && manager::window)
-                    manager::change(manager::CreatePack);
+                manager::open(creatorOnly ? manager::Section::Create : manager::Section::Modules);
                 if (viewer && manager::window) {
                     manager::reveal(packs::library.selected(packs::installed[0].empty() ? 1 : 0));
                     InvalidateRect(manager::window, nullptr, FALSE);
                 }
             } else {
                 ui::show();
-                sample();
+                if (!smoke)
+                    sample();
             }
             if (smoke)
                 SetTimer(host, 8, 400, nullptr);
         } else {
+            pins::store.restore();
+            if (pref.tokenBar)
+                tokenbar::configure();
             thread(logs::monitor).detach();
             thread(chat::monitor).detach();
             pollData();
@@ -772,9 +1232,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-            if (creator::active() && (msg.hwnd == creator::page || IsChild(creator::page, msg.hwnd)) &&
-                IsDialogMessageW(creator::page, &msg))
-                continue;
+            // A non-activating bar may share a message queue with the focused panel.
+            if (msg.message == WM_MOUSEWHEEL && tokenbar::window && msg.hwnd != tokenbar::window &&
+                !GetCapture() &&
+                WindowFromPoint({GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)}) == tokenbar::window)
+                msg.hwnd = tokenbar::window;
+            if (creator::active() && (msg.hwnd == creator::page || IsChild(creator::page, msg.hwnd))) {
+                // Route navigation before the child dialog handles Tab inside the form.
+                if (msg.message == WM_KEYDOWN &&
+                    (msg.wParam == VK_F6 || (msg.wParam == VK_TAB && GetKeyState(VK_CONTROL) < 0))) {
+                    SendMessageW(manager::window, msg.message, msg.wParam, msg.lParam);
+                    continue;
+                }
+                if (IsDialogMessageW(creator::page, &msg))
+                    continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

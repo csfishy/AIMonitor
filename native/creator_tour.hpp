@@ -87,8 +87,8 @@ Tip tip(int step) {
         return {
             tr(L"Review and import", L"匯入完成的精靈"),
             tr(L"When companion.aimon-pet is ready, open Creations. After validation, import and preview it, then "
-               L"apply it in the center.",
-               L"產生 companion.aimon-pet 後，打開「創作紀錄」。驗證通過就能匯入並預覽，再到精靈管理中心套用。")};
+               L"apply it in Companions.",
+               L"產生 companion.aimon-pet 後，打開「創作紀錄」。驗證通過就能匯入並預覽，再到「精靈模組」套用。")};
     }
 }
 struct Scene {
@@ -195,7 +195,7 @@ void overlay(const Layout &g, const State &t, float width, float height) {
     float x = b.left, y = b.top, w = b.right - x;
     Color banner = ui::contrast ? p.ink : gold, ink = ui::contrast ? p.surface : darkInk;
     for (int i = 12; i > 0; i -= 2)
-        rect(x - i, y + 5 - i, w + 2 * i, cardHeight + 2 * i, 15 + i, 0x000000, .07f);
+        rect(x - i, y + 5 - i, w + 2 * i, cardHeight + 2 * i, 15.f + i, 0x000000, .07f);
     rect(x, y, w, cardHeight, 14, p.surface, 1, banner, 2);
     rect(x, y, w, 52, 14, banner);
     rect(x, y + 32, w, 20, 0, banner);

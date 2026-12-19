@@ -1,4 +1,4 @@
-# AI Monitor v0.4.2 精靈模組引擎
+# AI Monitor v0.5.0 精靈模組引擎
 
 Windows x64，原生單檔，無須安裝 .NET。
 

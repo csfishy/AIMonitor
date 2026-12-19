@@ -13,10 +13,15 @@ bool advanced(HWND w) {
     require(menu != nullptr, "Cannot create menu");
     auto title = tr(L"Export developer templates (.zip)…", L"匯出開發範本 (.zip)…");
     AppendMenuW(menu, MF_STRING, 1, title.c_str());
-    RECT anchor{};
-    GetWindowRect(GetDlgItem(w, 312), &anchor);
-    int choice = TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY, anchor.right, anchor.bottom,
-                                0, w, nullptr);
+    auto center = GetParent(w);
+    RECT client{};
+    GetClientRect(center, &client);
+    auto z = manager::zoom;
+    auto slot = manager::toolSlot(client.right / z);
+    POINT anchor{lround(slot.right * z), lround(slot.bottom * z)};
+    ClientToScreen(center, &anchor);
+    int choice =
+        TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY, anchor.x, anchor.y, 0, w, nullptr);
     DestroyMenu(menu);
     return choice == 1;
 }
@@ -165,7 +170,12 @@ namespace creator {
 struct Layout {
     BoxF bounds;
     float inner, side, left, right, tabs, edit, actions, poses, style, preview;
-    Layout(float w, float h) : bounds(manager::pageBounds(w, h)) {
+    // Use the manager's card margins in the editor's local coordinates.
+    Layout(float w, float h) {
+        auto area =
+            manager::pageBounds(w + 2 * manager::creatorInset, h + manager::creatorTop + manager::creatorBottom);
+        bounds = {area.left - manager::creatorInset, area.top - manager::creatorTop,
+                  area.right - manager::creatorInset, area.bottom - manager::creatorTop};
         const float available = bounds.right - bounds.left - 14;
         side = clamp(available * .42f - 36, 330.f, 460.f);
         inner = available - 72 - side;
@@ -214,11 +224,15 @@ struct View {
 View *view(HWND w) {
     return reinterpret_cast<View *>(GetWindowLongPtrW(w, DWLP_USER));
 }
+bool guiding() {
+    return active() && view(page) && view(page)->guide.active();
+}
 COLORREF rgb(Color c) {
     return RGB(c >> 16, (c >> 8) & 255, c & 255);
 }
 void appearance(HWND w, View &v) {
     ui::theme();
+    SetLayeredWindowAttributes(w, 0, manager::editorOpacity(), LWA_ALPHA);
     if (v.fill)
         DeleteObject(v.fill);
     v.fill = CreateSolidBrush(rgb(ui::colors.field));
@@ -238,6 +252,29 @@ bool visibleInCreator(const View &v, int id) {
         return v.detail != 0 && !v.guide.active();
     return true;
 }
+// Keep the IME, selection and native scrolling of multiline edits. Hide the
+// empty track when all wrapped lines fit in the current formatting rectangle.
+void updateScroll(HWND edit) {
+    RECT box{};
+    SendMessageW(edit, EM_GETRECT, 0, LPARAM(&box));
+    auto font = HFONT(SendMessageW(edit, WM_GETFONT, 0, 0));
+    if (!font || box.bottom <= box.top)
+        return;
+    auto dc = GetDC(edit);
+    if (!dc)
+        return;
+    auto old = SelectObject(dc, font);
+    TEXTMETRICW metric{};
+    GetTextMetricsW(dc, &metric);
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    if (metric.tmHeight <= 0)
+        return;
+    auto lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
+    bool overflow = lines > (box.bottom - box.top) / metric.tmHeight;
+    if (overflow != bool(GetWindowLongPtrW(edit, GWL_STYLE) & WS_VSCROLL))
+        ShowScrollBar(edit, SB_VERT, overflow);
+}
 void layout(HWND w, View &v) {
     RECT r{};
     auto parent = GetParent(w);
@@ -246,10 +283,11 @@ void layout(HWND w, View &v) {
         return;
     float previous = v.scale;
     v.scale = manager::centerZoom(r.right, r.bottom, GetDpiForWindow(parent) / 96.f);
-    float width = r.right / v.scale;
-    Layout g(width, r.bottom / v.scale);
+    auto body = manager::editorRect(r.right, r.bottom, v.scale);
+    int width = body.right - body.left, height = body.bottom - body.top;
+    Layout g(width / v.scale, height / v.scale);
     auto px = [&](float x) { return int(round(x * v.scale)); };
-    SetWindowPos(w, nullptr, 0, 0, r.right, r.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(w, nullptr, body.left, body.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     auto place = [&](int id, BoxF b, float inset = 0) {
         int x = px(b.left + inset), y = px(b.top + inset);
         MoveWindow(GetDlgItem(w, id), x, y, px(b.right - inset) - x, px(b.bottom - inset) - y, FALSE);
@@ -261,11 +299,6 @@ void layout(HWND w, View &v) {
     };
     bool guiding = v.guide.active();
     bool image = v.photoPage();
-    auto back = manager::pageSlot(width);
-    float size = back.bottom - back.top;
-    place(348, box(back.left - size - 12, back.top, size, size));
-    place(317, back);
-    place(312, manager::toolSlot(width));
     row(330, 2, g.left, g.tabs, g.inner, 38);
     auto edit = g.editor(image);
     if (image) {
@@ -308,12 +341,12 @@ void layout(HWND w, View &v) {
         if (old)
             DeleteObject(old);
     }
+    for (int id : {320, 321})
+        updateScroll(GetDlgItem(w, id));
     RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 Color providerColor(int who) {
-    if (ui::contrast)
-        return ui::colors.ink;
-    return who ? (pref.light ? 0xa44322 : 0xffb28b) : (pref.light ? 0x1164b4 : 0x8bcaff);
+    return glassui::provider(who);
 }
 void usageCards(const Layout &g, const View &v, bool observed) {
     auto &p = ui::colors;
@@ -327,7 +360,7 @@ void usageCards(const Layout &g, const View &v, bool observed) {
         float y = b.top + who * (h + 12);
         float body = h - (past.empty() ? 0.f : 24.f);
         float inset = 16, right = x + w - inset, top = y + body * .085f;
-        rect(x, y, w, h, 10, p.field, 1, p.edge, 1);
+        glassui::well(x, y, w, h, 14);
         label(ui::provider(who), x + inset, top, w - 205, 28, p.ink, 17, true);
         label((observed ? W{} : L"≈ ") + num(usage.total), right - 164, top - 2, 164, 32, color, 21, true, 2);
         label(model.label, x + inset, top + 28, w - 2 * inset, 20, p.muted, 13);
@@ -387,8 +420,8 @@ void drawButton(HWND b, View &v, float a, float h) {
     auto &p = ui::colors;
     bool choice = id <= 310 || (id >= 322 && id <= 331) || (id >= 336 && id <= 343);
     auto state = SendMessageW(b, BM_GETSTATE, 0, 0);
-    bool on = (choice && (state & BST_CHECKED)) || (id == 347 && v.detail == 1) || (id == 348 && v.guide.active()),
-         focus = b == GetFocus(), over = GetPropW(b, L"Hot") != nullptr || (state & BST_PUSHED);
+    bool on = (choice && (state & BST_CHECKED)) || (id == 347 && v.detail == 1), focus = b == GetFocus(),
+         over = GetPropW(b, L"Hot") != nullptr || (state & BST_PUSHED);
     wchar_t txt[120]{};
     GetWindowTextW(b, txt, 120);
     if (v.guide.active() && id < 350) {
@@ -400,8 +433,7 @@ void drawButton(HWND b, View &v, float a, float h) {
             wcscpy_s(txt, tr(L"View prompt", L"提示詞預覽").c_str());
         }
     }
-    bool header = id == 312 || id == 317 || id == 348;
-    rect(0, 0, a + 1, h + 1, 0, header ? p.field : p.surface);
+    rect(0, 0, a + 1, h + 1, 0, p.surface);
     if (id >= 350 && id <= 352) {
         bool enabled = IsWindowEnabled(b);
         bool primary = enabled && (id == 351 || (id == 352 && v.guide.index + 1 == tour::Count));
@@ -414,17 +446,10 @@ void drawButton(HWND b, View &v, float a, float h) {
                  focus ? 2.f : 1.f);
             label(txt, 3, 0, a - 6, h, enabled ? p.ink : p.muted, 14, enabled, 1);
         }
-    } else if (id == 348)
-        bulb(a, h, over, on, focus);
-    else if ((id == 344 || id == 345) && IsWindowEnabled(b) && !ui::contrast) {
+    } else if ((id == 344 || id == 345) && IsWindowEnabled(b) && !ui::contrast) {
         Color fill = providerColor(id - 344);
-        rect(1, 1, a - 2, h - 2, 7, fill, over ? .84f : 1.f, p.ink, focus ? 2.f : 0.f);
+        rect(1, 1, a - 2, h - 2, 14, fill, over ? .84f : 1.f, p.ink, focus ? 2.f : 0.f);
         label(txt, 4, 0, a - 8, h, pref.light ? 0xffffff : 0x102026, 14, true, 1);
-    } else if (id == 317 && !ui::contrast) {
-        Color fill = pref.light ? (over ? 0xffd5d9 : 0xffebed) : (over ? 0x64303b : 0x47252d);
-        Color edge = pref.light ? 0xd64858 : 0xff8191;
-        rect(1, 1, a - 2, h - 2, 7, fill, 1, edge, focus ? 2.f : 1.f);
-        label(txt, 4, 0, a - 8, h, pref.light ? 0xa31c32 : 0xffb3bc, 13, true, 1);
     } else
         manager::buttonFace(1, 1, a - 2, h - 2, txt, on, IsWindowEnabled(b) != 0, false, over, focus, false);
     if (on && id <= 310) {
@@ -465,19 +490,20 @@ void repaint(HWND w, View &v, HDC dc) {
         return;
     auto &s = v.background;
     s.begin(r.right, r.bottom, v.scale);
-    rect(0, 0, r.right / v.scale + 1, r.bottom / v.scale + 1, 0, p.field);
+    // Preserve the diagonal reflection continuously from the parent header
+    // into the child, with the same origin even at fractional DPI.
+    {
+        RECT parent{};
+        GetClientRect(GetParent(w), &parent);
+        auto body = manager::editorRect(parent.right, parent.bottom, v.scale);
+        Transform shift(Mat::Translation(-body.left / v.scale, -body.top / v.scale));
+        glassui::sheet(parent.right / v.scale, parent.bottom / v.scale, 17);
+    }
     Layout g(r.right / v.scale, r.bottom / v.scale);
     float width = r.right / v.scale;
-    manager::pageHeader(width, tr(L"Create & share", L"創作與分享"), W{});
-    HWND help = GetDlgItem(w, 348);
     int detail = v.guide.active() ? 0 : v.detail;
-    bool hint = !v.guide.active() && (GetPropW(help, L"Hot") || GetFocus() == help);
-    label(hint   ? tr(L"How to use", L"操作指南")
-          : demo ? tr(L"Demo · Local drafts only", L"示範模式 · 僅儲存草稿")
-                 : W{},
-          width - 628, 14, 252, 36, hint ? p.ink : p.muted, 12, false, 2);
-    rect(g.bounds.left, g.bounds.top, g.inner + 36, g.bounds.bottom - g.bounds.top, 12, p.surface, 1, p.edge, 1);
-    rect(g.right - 18, g.bounds.top, g.side + 36, g.bounds.bottom - g.bounds.top, 12, p.surface, 1, p.edge, 1);
+    glassui::card(g.bounds.left, g.bounds.top, g.inner + 36, g.bounds.bottom - g.bounds.top, 18);
+    glassui::card(g.right - 18, g.bounds.top, g.side + 36, g.bounds.bottom - g.bounds.top, 18);
     if (v.photoPage()) {
         float size = g.preview;
         rect(g.left, g.edit, size, size, 8, p.field, 1, p.edge, 1);
@@ -533,6 +559,7 @@ void repaint(HWND w, View &v, HDC dc) {
     if (v.guide.active())
         drawWalkthrough(w, v, g, width, r.bottom / v.scale);
     s.finish();
+    glassui::flatten(s, p.surface);
     BitBlt(dc, 0, 0, s.w, s.h, s.dc, 0, 0, SRCCOPY);
 }
 LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) {
@@ -577,16 +604,12 @@ LRESULT CALLBACK control(HWND b, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_P
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, b, 0};
         TrackMouseEvent(&track);
         SetPropW(b, L"Hot", HANDLE(1));
-        if (id == 348)
-            InvalidateRect(GetParent(b), nullptr, FALSE);
         InvalidateRect(b, nullptr, FALSE);
     }
     if (m == WM_MOUSELEAVE || m == WM_NCDESTROY) {
         RemovePropW(b, L"Hot");
         InvalidateRect(b, nullptr, FALSE);
     }
-    if (id == 348 && (m == WM_MOUSELEAVE || m == WM_KILLFOCUS || m == WM_SETFOCUS))
-        InvalidateRect(GetParent(b), nullptr, FALSE);
     auto result = DefSubclassProc(b, m, wp, lp);
     if (m == WM_ENABLE || m == BM_SETCHECK || m == BM_SETSTATE || m == WM_SETFOCUS || m == WM_KILLFOCUS ||
         m == WM_SETTEXT)
@@ -602,6 +625,8 @@ LRESULT CALLBACK notesHint(HWND edit, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DW
         InvalidateRect(edit, nullptr, TRUE);
     }
     auto result = DefSubclassProc(edit, m, wp, lp);
+    if (m == WM_SETTEXT)
+        updateScroll(edit);
     if ((m == WM_PAINT || m == WM_PRINTCLIENT) && v.imageMode && !v.composing && !GetWindowTextLengthW(edit)) {
         auto dc = m == WM_PRINTCLIENT ? HDC(wp) : GetDC(edit);
         if (dc) {
@@ -715,7 +740,8 @@ void tourStep(HWND w, View &v, int index) {
     GetClientRect(w, &r);
     float width = r.right / v.scale;
     Layout g(width, r.bottom / v.scale);
-    t.from = t.active() ? tour::cursorAt(t, g, ms()) : P{manager::pageSlot(width).left - 30, 32};
+    auto help = manager::guideSlot(width + 2 * manager::creatorInset);
+    t.from = t.active() ? tour::cursorAt(t, g, ms()) : P{help.left + 18 - manager::creatorInset, 0};
     KillTimer(w, tour::timer);
     t.index = index;
     t.start = 0;
@@ -732,13 +758,20 @@ void tourStep(HWND w, View &v, int index) {
             old = nullptr;
         SetFocus(old && IsWindowEnabled(old) ? old : GetDlgItem(w, index + 1 == tour::Count ? 352 : 351));
     } else
-        SetFocus(GetDlgItem(w, 348));
+        SetFocus(GetDlgItem(w, 320));
+    InvalidateRect(GetParent(w), nullptr, FALSE);
+}
+void suspend() {
+    if (auto v = view(page); v && v->guide.active()) {
+        KillTimer(page, tour::timer);
+        v->guide = {};
+    }
+    ShowWindow(page, SW_HIDE);
+    SetFocus(GetParent(page));
 }
 void back(HWND w) {
-    auto parent = GetParent(w);
-    ShowWindow(w, SW_HIDE);
-    SetFocus(parent);
-    InvalidateRect(parent, nullptr, FALSE);
+    if (w == page && active())
+        manager::navigate(manager::Section::Modules);
 }
 jobs::Ticket &ticket(View &v, int who, bool cn, const W &full) {
     auto &items = jobs::list;
@@ -804,9 +837,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         v->report = mode == 3;
         SetDlgItemTextW(
             w, 347, mode ? tr(L"Back to usage", L"回到用量").c_str() : tr(L"View prompt", L"提示詞預覽").c_str());
-        SetDlgItemTextW(w, 348, tr(L"How to use", L"操作指南").c_str());
         ShowWindow(GetDlgItem(w, 321), mode ? SW_SHOWNA : SW_HIDE);
-        InvalidateRect(GetDlgItem(w, 348), nullptr, FALSE);
         InvalidateRect(GetDlgItem(w, 347), nullptr, FALSE);
         InvalidateRect(w, nullptr, FALSE);
     };
@@ -817,6 +848,8 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (v->detail == 1)
             text = compose(w, true);
         SetDlgItemTextW(w, 321, text.c_str());
+        if (v->detail)
+            updateScroll(GetDlgItem(w, 321));
     };
     auto put = [&](int i, W s) {
         if (i == 321) {
@@ -825,33 +858,36 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(w, nullptr, FALSE);
         }
         SetDlgItemTextW(w, i, s.c_str());
+        if (i == 321)
+            updateScroll(GetDlgItem(w, i));
     };
     try {
-        if (m == WM_INITDIALOG) {
-            v = new View;
-            SetWindowLongPtrW(w, DWLP_USER, LONG_PTR(v));
-            SetDialogDpiChangeBehavior(w, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
-            appearance(w, *v);
-            for (int j = 302; j <= 323; j++)
-                if (j <= 312 || j == 317 || j >= 322)
-                    SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
-            SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
+        if (m == WM_INITDIALOG || (m == languageChanged && v && v->ready)) {
+            if (m == WM_INITDIALOG) {
+                v = new View;
+                SetWindowLongPtrW(w, DWLP_USER, LONG_PTR(v));
+                SetDialogDpiChangeBehavior(w, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
+                appearance(w, *v);
+                for (int j = 302; j <= 323; j++)
+                    if (j <= 311 || j >= 322)
+                        SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
+                SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
+                SetWindowSubclass(GetDlgItem(w, 320), notesHint, 1, DWORD_PTR(v));
+                SendDlgItemMessageW(w, 320, EM_SETLIMITTEXT, 2047, 0);
+            }
             SetWindowTextW(w, tr(L"Create & share", L"創作與分享").c_str());
-            SetWindowSubclass(GetDlgItem(w, 320), notesHint, 1, DWORD_PTR(v));
-            SendDlgItemMessageW(w, 320, EM_SETLIMITTEXT, 2047, 0);
             int i = 302;
-            for (auto s : {tr(L"Computer", L"操作電腦"), tr(L"Writing", L"寫作"), tr(L"Machine", L"操作機器"),
-                           tr(L"Sweeping", L"大掃除"), tr(L"Lift", L"拎起"), tr(L"Blink", L"瞇眼"),
-                           tr(L"Success", L"完工"), tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"),
-                           tr(L"Copy prompt", L"複製提示詞"), tr(L"Advanced  ▾", L"進階功能  ▾")})
+            for (auto s :
+                 {tr(L"Computer", L"操作電腦"), tr(L"Writing", L"寫作"), tr(L"Machine", L"操作機器"),
+                  tr(L"Sweeping", L"大掃除"), tr(L"Lift", L"拎起"), tr(L"Blink", L"瞇眼"), tr(L"Success", L"完工"),
+                  tr(L"Together", L"雙人互動"), tr(L"Sounds", L"音效"), tr(L"Copy prompt", L"複製提示詞")})
                 put(i++, s);
-            for (int j : {347, 348, 350, 351, 352})
+            for (int j : {347, 350, 351, 352})
                 SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
             put(350, tr(L"Previous", L"上一步"));
             put(351, tr(L"Next", L"下一步"));
             put(352, tr(L"Close guide", L"關閉說明"));
-            detail(0);
-            jobs::restoreJobs();
+            detail(v->detail);
             i = 340;
             for (auto label : {tr(L"Light", L"輕量"), tr(L"Standard", L"標準"), tr(L"Full", L"完整"),
                                tr(L"Custom", L"自訂"), tr(L"Draft in Codex", L"交給 Codex"),
@@ -859,13 +895,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                 SetWindowSubclass(GetDlgItem(w, i), control, 1, DWORD_PTR(v));
                 put(i++, label);
             }
-            CheckRadioButton(w, 340, 343, 341);
-            for (int who : {0, 1}) {
-                v->installed[who] = testing || !draft::appPath(who).empty();
-                EnableWindow(GetDlgItem(w, 344 + who), v->installed[who]);
-            }
-            if (!testing)
-                SetTimer(w, 91, 2500, nullptr);
             i = 330;
             for (auto a :
                  {tr(L"Text concept", L"文字創作"), tr(L"Reference image", L"參考圖片"),
@@ -875,6 +904,19 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                 SetWindowSubclass(GetDlgItem(w, i), control, 1, DWORD_PTR(v));
                 put(i++, a);
             }
+            if (m == languageChanged) {
+                v->status.clear();
+                InvalidateRect(w, nullptr, FALSE);
+                return TRUE;
+            }
+            jobs::restoreJobs();
+            CheckRadioButton(w, 340, 343, 341);
+            for (int who : {0, 1}) {
+                v->installed[who] = testing || !draft::appPath(who).empty();
+                EnableWindow(GetDlgItem(w, 344 + who), v->installed[who]);
+            }
+            if (!testing)
+                SetTimer(w, 91, 2500, nullptr);
             CheckRadioButton(w, 330, 331, 330);
             CheckRadioButton(w, 336, 339, 336);
             for (int j : {334, 335})
@@ -882,7 +924,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             put(320,
                 tr(L"A lilac cloud companion with a tiny star on its head.", L"一隻頭上有小星星的淡紫色雲朵精靈"));
             put(323, L"繁體中文");
-            put(317, tr(L"Back to Center", L"回到精靈管理中心"));
             CheckRadioButton(w, 322, 323, zh() ? 323 : 322);
             for (int j : {302, 303, 306, 308, 310})
                 CheckDlgButton(w, j, BST_CHECKED);
@@ -932,7 +973,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (m != WM_COMMAND)
             return FALSE;
         int id = LOWORD(wp);
-        if (id == 348 && HIWORD(wp) == BN_CLICKED) {
+        if (id == guideCommand && HIWORD(wp) == BN_CLICKED) {
             tourStep(w, *v, 0);
             return TRUE;
         }
@@ -941,7 +982,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             refresh();
             return TRUE;
         }
-        if (id == IDCANCEL || id == 317) {
+        if (id == IDCANCEL) {
             back(w);
             return TRUE;
         }
@@ -1155,8 +1196,11 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(w, nullptr, FALSE);
             return TRUE;
         }
-        if (id == 320 && HIWORD(wp) == EN_CHANGE && v->imageMode)
-            InvalidateRect(GetDlgItem(w, 320), nullptr, TRUE);
+        if (id == 320 && HIWORD(wp) == EN_CHANGE) {
+            updateScroll(GetDlgItem(w, 320));
+            if (v->imageMode)
+                InvalidateRect(GetDlgItem(w, 320), nullptr, TRUE);
+        }
         bool copy = id == 311 || id == IDOK;
         if (copy || (id == 320 && HIWORD(wp) == EN_CHANGE) || (id >= 302 && id <= 310) || id == 322 || id == 323) {
             v->status.clear();
@@ -1177,7 +1221,7 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(w, nullptr, FALSE);
             return TRUE;
         }
-        if (id == 312) {
+        if (id == advancedCommand) {
             if (!advanced(w))
                 return TRUE;
             auto file = saveDestination(w, true, L"AIMonitor-Creator-v1.zip");
@@ -1201,12 +1245,18 @@ void fit() {
         layout(page, *view(page));
 }
 void open(HWND parent) {
-    if (!page)
+    bool fresh = !page;
+    if (fresh)
         page = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, dialog, 0);
     require(page && view(page) && view(page)->ready, "Cannot open creator");
-    manager::down = manager::hover = 0;
-    fit();
-    ShowWindow(page, SW_SHOW);
+    // WM_INITDIALOG already laid out a newly created page. On reuse, apply
+    // any size and opacity changes while the draft is still hidden.
+    if (!fresh) {
+        SetLayeredWindowAttributes(page, 0, manager::editorOpacity(), LWA_ALPHA);
+        fit();
+    }
+    ShowWindow(page, SW_SHOWNA);
+    RedrawWindow(page, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
     SetFocus(GetDlgItem(page, 320));
     SendDlgItemMessageW(page, 320, EM_SETSEL, -1, 0);
 }

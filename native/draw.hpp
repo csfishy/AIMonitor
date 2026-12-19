@@ -18,7 +18,8 @@ ComPtr<ID2D1Factory> factory;
 ComPtr<IDWriteFactory> fonts;
 thread_local ComPtr<IWICImagingFactory> wic;
 thread_local bool deferTextures = false;
-ComPtr<ID2D1DCRenderTarget> rt;
+ComPtr<ID2D1DCRenderTarget> dcTarget;
+ComPtr<ID2D1RenderTarget> rt;
 ComPtr<ID2D1SolidColorBrush> ink;
 void graphics() {
     verify(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, factory.GetAddressOf()));
@@ -28,7 +29,8 @@ void graphics() {
     auto props =
         RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                                PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-    verify(factory->CreateDCRenderTarget(&props, &rt));
+    verify(factory->CreateDCRenderTarget(&props, &dcTarget));
+    rt = dcTarget;
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     verify(rt->CreateSolidColorBrush(ColorF(0u), &ink));
 }
@@ -37,34 +39,51 @@ struct Surface {
     HBITMAP bmp{};
     HGDIOBJ old{};
     DWORD *bits = nullptr;
-    int w = 0, h = 0;
+    int w = 0, h = 0, stride = 0; // Visible dimensions and row stride in pixels.
     Surface() = default;
     Surface(const Surface &) = delete;
-    void resize(int width, int height) {
-        if (w == width && h == height)
-            return;
-        if (bmp) {
-            SelectObject(dc, old);
-            DeleteObject(bmp);
-        }
-        w = width;
-        h = height;
+    DWORD *row(int y) const { return bits + size_t(y) * stride; }
+    void copyPixels(vector<DWORD> &out) const {
+        out.resize(size_t(w) * h);
+        for (int y = 0; y < h; ++y)
+            copy_n(row(y), w, out.data() + size_t(y) * w);
+    }
+    bool allocate(int width, int height, HANDLE section, int pitch = 0, int rows = 0) {
         BITMAPINFO bi{};
         auto &b = bi.bmiHeader;
         b.biSize = sizeof(b);
-        b.biWidth = w;
-        b.biHeight = -h;
+        b.biWidth = max(width, pitch);
+        b.biHeight = -max(height, rows);
         b.biPlanes = 1;
         b.biBitCount = 32;
-        bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, nullptr, 0);
-        if (!bmp)
+        void *data = nullptr;
+        auto next = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &data, section, 0);
+        if (!next)
+            return false;
+        auto previous = SelectObject(dc, next);
+        if (!previous || previous == HGDI_ERROR) {
+            DeleteObject(next);
+            return false;
+        }
+        if (bmp)
+            DeleteObject(bmp);
+        else
+            old = previous;
+        bmp = next;
+        bits = static_cast<DWORD *>(data);
+        w = width;
+        h = height;
+        stride = b.biWidth;
+        return true;
+    }
+    void resize(int width, int height) {
+        if ((width != w || height != h) && !allocate(width, height, nullptr))
             throw runtime_error("DIB");
-        old = SelectObject(dc, bmp);
     }
     void begin(int width, int height, float scale = 1) {
         resize(width, height);
         RECT rect{0, 0, w, h};
-        verify(rt->BindDC(dc, &rect));
+        verify(dcTarget->BindDC(dc, &rect));
         rt->BeginDraw();
         rt->SetTransform(Mat::Scale(scale, scale));
         rt->Clear(ColorF(0, 0.f));
@@ -109,7 +128,7 @@ struct Surface {
         data.reserve(width * height);
         for (int y = r.top; y < r.bottom; y++)
             for (int x = r.left; x < r.right; x++) {
-                DWORD p = bits[y * w + x], a = p >> 24;
+                DWORD p = row(y)[x], a = p >> 24;
                 if (a && a < 255)
                     p = (a << 24) | min(255ul, ((p >> 16) & 255) * 255 / a) << 16 |
                         min(255ul, ((p >> 8) & 255) * 255 / a) << 8 | min(255ul, (p & 255) * 255 / a);

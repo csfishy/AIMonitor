@@ -1,12 +1,103 @@
 #pragma once
+namespace updates {
+S hash(const S &bytes);
+}
+namespace tokenbar {
+void refresh();
+bool refreshPrompt();
+}
+namespace ui {
+void replaceTasks(int who, vector<TaskRow> next);
+}
 namespace logs {
-Tokens usage(const J &u, bool claude = false) {
-    LL in = val(u, "input_tokens"), out = val(u, "output_tokens"), write = val(u, "cache_creation_input_tokens"),
-       cache = val(u, "cache_read_input_tokens");
-    if (claude)
-        return {in + write + cache, cache, out, 0, in + out + write + cache, write};
-    return {in, val(u, "cached_input_tokens"), out, val(u, "reasoning_output_tokens"),
-            val(u, "total_tokens", in + out)};
+W creationMarker(const W &text) {
+    auto start = text.find(L"[AIMonitor-");
+    if (start == W::npos || start > 0 && (!text.starts_with(L"# Files mentioned") ||
+                                          text.substr(0, start).find(L"My request:") == W::npos))
+        return {};
+    auto tag = text.substr(start, 28);
+    if (tag.size() != 28 || tag.back() != L']' ||
+        tag.substr(11, 16).find_first_not_of(L"0123456789abcdef") != W::npos)
+        return {};
+    return tag;
+}
+
+// Only use measured counters. A null, negative or malformed field must not
+// silently become a measured zero or poison the following turn's baseline.
+bool readUsage(const J &u, Tokens &dest, bool claude = false, bool totalOnly = false) {
+    auto counter = [&](const char *k) {
+        const auto &n = field(u, k);
+        return n.is_number_integer() && n.get<uint64_t>() <= 1000000000000000ULL;
+    };
+    bool breakdown = counter("input_tokens") && counter("output_tokens");
+    if (!breakdown && !(totalOnly && !claude && counter("total_tokens")))
+        return false;
+    for (auto key : {"input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens",
+                     "cache_creation_input_tokens", "cache_read_input_tokens", "total_tokens"})
+        if (!field(u, key).is_null() && !counter(key))
+            return false;
+    LL in = val(u, "input_tokens"), out = val(u, "output_tokens");
+    if (claude) {
+        LL write = val(u, "cache_creation_input_tokens"), cache = val(u, "cache_read_input_tokens");
+        dest = {in + write + cache, cache, out, 0, in + out + write + cache, write};
+    } else
+        dest = {in, val(u, "cached_input_tokens"), out, val(u, "reasoning_output_tokens"),
+                val(u, "total_tokens", in + out)};
+    return true;
+}
+bool measuredDelta(Tokens current, Tokens base, Tokens &cost) {
+    cost = current - base;
+    if (cost.total < 0) {
+        cost = {};
+        return false;
+    }
+    // A cumulative record may supply only a total. Do not infer a split
+    // from the current endpoints when one of them lacks the breakdown.
+    if (min({cost.in, cost.out, cost.cache, cost.reason}) < 0 ||
+        !current.hasBreakdown() || !base.hasBreakdown())
+        cost = {0, 0, 0, 0, cost.total};
+    return true;
+}
+Phase codexEnd(const S &type, const S &status) {
+    if (type == "turn_aborted" || type == "task_aborted" || status == "interrupted" ||
+        status == "aborted" || status == "cancelled" || status == "canceled")
+        return Abort;
+    if (type == "turn_failed" || type == "task_failed" || status == "failed" || status == "error")
+        return Fail;
+    return Done;
+}
+bool codexTerminal(string_view type) {
+    return type == "task_complete" || type == "turn_completed" || type == "turn_failed" ||
+           type == "task_failed" || type == "turn_aborted" || type == "task_aborted";
+}
+// The skip path is only for a leading payload.type on the canonical
+// event envelope. Unknown order, escaped strings and extra nesting must
+// fall through to JSON parsing. Never classify a prompt by its contents.
+string_view leadingEventType(string_view line) {
+    auto pos = line.find("\"payload\"");
+    if (pos == string_view::npos || line.find("\"event_msg\"") >= pos)
+        return {};
+    line.remove_prefix(pos + 9);
+    auto take = [&](string_view literal) {
+        auto first = line.find_first_not_of(" \t\r\n");
+        if (first == string_view::npos || !line.substr(first).starts_with(literal))
+            return false;
+        line.remove_prefix(first + literal.size());
+        return true;
+    };
+    if (!take(":") || !take("{") || !take("\"type\"") || !take(":") || !take("\""))
+        return {};
+    size_t end = line.find_first_of("\\\"");
+    return end != string_view::npos && line[end] == '"' ? line.substr(0, end) : string_view{};
+}
+bool historyEvent(string_view k) {
+    return k == "task_started" || k == "turn_started" || k == "user_message" || k == "item_completed" ||
+           k == "user_input_response" || k == "token_count" || k == "request_user_input" ||
+           k == "exec_approval_request" || k == "apply_patch_approval_request" || codexTerminal(k);
+}
+S rootTurn(const J &payload) {
+    S root = str(payload, "root_turn_id");
+    return root.empty() ? str(field(payload, "turn_attribution"), "root_turn_id") : root;
 }
 // Codex can put a long file list in front of the request. Extract the
 // request before applying the panel's 170-character display limit.
@@ -45,21 +136,99 @@ map<S, S> parents;
 vector<TaskRow> ledger[2];
 unsigned revision[2]{};
 atomic<unsigned> changeId{0};
+S sessionKey(S id) {
+    if (nav::uuid(id))
+        for (char &c : id)
+            if (c >= 'A' && c <= 'F')
+                c += 'a' - 'A';
+    return id;
+}
+S claudeMessageId(const J &record, const J &message, const S &uuid) {
+    auto id = str(message, "id");
+    if (id.empty())
+        id = str(record, "requestId");
+    return id.empty() ? uuid : id;
+}
+// Only a filename-matched Claude transcript with explicit launch metadata
+// can supply a historical navigation target. A conflict invalidates it.
+struct Origin {
+    S entry;
+    W cwd;
+    bool conflict = false;
+    void observe(const S &e, const W &dir) {
+        if (conflict || e.empty() || dir.empty())
+            return;
+        if (entry.empty()) {
+            entry = e;
+            cwd = dir;
+        } else if (entry != e || (cwd != dir && lower(cwd) != lower(dir)))
+            conflict = true;
+    }
+};
 struct Billing {
+    struct Message : Tokens {
+        size_t sequence;
+        Message(Tokens use = {}, size_t owner = 0) : Tokens(use), sequence(owner) {}
+    };
     map<S, S> owners;
-    map<S, Tokens> messages;
+    map<S, Message> messages;
+    Origin origin;
     S source, tool, agent, parent, session;
     LL first = 0;
+};
+// This side index and its matching ledger are published together on the UI
+// thread. Only costs repeated in multiple Claude files need per-message data.
+struct LedgerIndex {
+    map<S, vector<size_t>> sessions;
+    map<S, Origin> origins;
+    map<size_t, vector<pair<size_t, Tokens>>> overlaps;
+};
+LedgerIndex ledgerIndex[2];
+struct LedgerBuilder {
+    map<S, const Billing *> winners;
+    map<string_view, size_t> repeated;
+    set<S> charged;
+    LedgerIndex index;
+    void observe(const Billing &bill) {
+        for (auto &[id, cost] : bill.messages)
+            if (!charged.insert(id).second)
+                repeated.try_emplace(id, repeated.size());
+        if (!bill.origin.entry.empty()) {
+            auto &origin = index.origins[bill.session];
+            origin.observe(bill.origin.entry, bill.origin.cwd);
+            origin.conflict |= bill.origin.conflict;
+        }
+    }
+    void build(const vector<TaskRow> &history) {
+        // A file-local ordinal identifies the owning user turn. Only the
+        // winning copy of a prompt UUID contributes its final message costs.
+        map<const Billing *, map<size_t, size_t>> owners;
+        for (size_t i = 0; i < history.size(); ++i) {
+            const auto &row = history[i];
+            if (!row.session.empty())
+                index.sessions[sessionKey(row.session)].push_back(i);
+            if (!repeated.empty() && winners.contains(row.id))
+                owners[winners.at(row.id)][row.sequence] = i;
+        }
+        for (auto &[bill, turns] : owners)
+            for (auto &[id, cost] : bill->messages)
+                if (auto key = repeated.find(id); key != repeated.end() && turns.contains(cost.sequence))
+                    index.overlaps[turns.at(cost.sequence)].emplace_back(key->second, cost);
+    }
 };
 struct Reader {
     Billing *bill = nullptr;
     size_t serial = 0;
+    uint64_t lineOffset = 0;
     bool claude = false, child = false, desktop = false, active = false, partial = false, live = false,
          direct = false;
     // Only the first header identifies the file. Forks embed copied session headers.
-    bool liveHeader = false;
-    LL liveSince = 0;
-    S threadId, shape, msg, pending;
+    bool headerSeen = false, missingBaseline = false;
+    Phase terminal = Detach;
+    LL liveSince = 0, forkSince = 0;
+    bool copying = false;
+    set<S> inheritedTurns;
+    S threadId, shape, msg, pending, counterTurn;
     W result, originalDirectory;
     S entrypoint;
     LL started = 0;
@@ -73,6 +242,9 @@ struct Reader {
         if (!live || !active || !emit)
             return;
         Event e{claude, p, turn.id, turn.parent, threadId, text, turn.known ? turn.used.total : -1, dur};
+        e.reported = turn.used;
+        if (turn.parent.empty())
+            e.task = turn.prompt;
         if (p == Begin && !child && turn.parent.empty()) {
             e.target.kind = claude ? nav::Kind::ClaudeCode : nav::Kind::Codex;
             e.target.session = threadId;
@@ -83,13 +255,14 @@ struct Reader {
             ++changeId;
         emit(move(e));
     }
-    void start(S id, S parent, LL at, bool mid = false) {
-        if (active && turn.id == id)
+    void start(S id, S parent, LL at, bool mid = false, W prompt = {}) {
+        if (!id.empty() && turn.id == id)
             return;
         // Only explicit interruption events produce a Stopped card.
         if (active)
             send(Detach);
-        turn = {id, parent};
+        turn = {id, parent, move(prompt)};
+        terminal = Detach;
         partial = mid;
         started = at;
         shape.clear();
@@ -99,6 +272,10 @@ struct Reader {
         active = true;
         direct = false;
         baseline = last;
+        if (live && !claude) {
+            missingBaseline = !hasLast;
+            hasLast = false;
+        }
         if (claude && live && !child)
             parents[threadId] = id;
         send(Begin);
@@ -113,19 +290,74 @@ struct Reader {
         }
         if (duration < 0 && started && at > started)
             duration = (at - started) * 1000;
+        terminal = phase;
         send(phase, result, duration);
         active = false;
         if (claude && live && !child && parents[threadId] == turn.id)
             parents.erase(threadId);
     }
+    // A fork may contain full source turns with fresh envelope timestamps
+    // and no thread_id. The original start is the reliable boundary. Ignore
+    // those messages, including untagged counts and late per-turn reports.
+    bool inherited(const J &payload, LL at) {
+        if (!forkSince)
+            return false;
+        auto kind = str(payload, "type"), id = str(payload, "turn_id");
+        if (kind == "task_started" || kind == "turn_started") {
+            auto start = val(payload, "started_at", at);
+            copying = start > 0 && start < forkSince;
+            if (copying && !id.empty())
+                inheritedTurns.insert(id);
+        }
+        return copying || (!id.empty() && inheritedTurns.contains(id)) || (at > 0 && at < forkSince);
+    }
+    // Reconstruct just the latest measured endpoint when attaching to an
+    // existing file. A start without a later endpoint breaks the chain. Do
+    // not emit historical events or borrow a count from another thread.
+    void primeCodex(const S &line) {
+        if (line.find("\"token_count\"") == S::npos && line.find("\"token_usage_record\"") == S::npos &&
+            line.find("\"task_started\"") == S::npos && line.find("\"turn_started\"") == S::npos)
+            return;
+        auto j = parse(line);
+        auto &p = field(j, "payload");
+        if (!threadId.empty() && str(p, "thread_id", threadId) != threadId)
+            return;
+        auto type = str(j, "type"), k = str(p, "type"), id = str(p, "turn_id");
+        if (forkSince && inherited(p, isoTime(str(j, "timestamp"))))
+            return;
+        if (type == "event_msg" && (k == "task_started" || k == "turn_started")) {
+            if (!id.empty() && id != counterTurn) {
+                counterTurn = id;
+                hasLast = false;
+            }
+            return;
+        }
+        if (type != "token_usage_record" && !(type == "event_msg" && k == "token_count"))
+            return;
+        if (!matchesEndpoint(id))
+            return;
+        auto &data = type == "token_usage_record" ? field(p, "thread_token_usage")
+                                                   : field(field(p, "info"), "total_token_usage");
+        if (readUsage(data, last, false, true))
+            hasLast = true;
+    }
+    bool matchesEndpoint(const S &raw) const {
+        return counterTurn.empty() || raw.empty() || counterTurn == raw;
+    }
     void codex(const J &r, const S &type, LL at) {
         auto &p = field(r, "payload");
         if (type == "session_meta") {
-            if (live && liveHeader)
+            if (headerSeen)
                 return;
-            liveHeader = live;
-            if (live && p.contains("forked_from_id") && !field(p, "forked_from_id").is_null())
-                liveSince = max(liveSince, at > 2 ? at - 2 : 0LL);
+            headerSeen = true;
+            bool fork = !field(p, "forked_from_id").is_null();
+            hasLast = !fork; // A new, unforked rollout starts at zero.
+            if (fork) {
+                auto when = at > 0 ? at : isoTime(str(p, "timestamp"));
+                forkSince = when > 2 ? when - 2 : 0;
+                if (live)
+                    liveSince = max(liveSince, forkSince);
+            }
             threadId = str(p, "id");
             desktop = lower(wide(str(p, "originator"))) == L"codex desktop";
             auto &sub = field(field(p, "source"), "subagent");
@@ -140,23 +372,23 @@ struct Reader {
         if (live && !threadId.empty() && str(p, "thread_id", threadId) != threadId)
             return;
         S raw = str(p, "turn_id"), id = raw.empty() ? "" : "cx:" + raw,
-          root = str(p, "root_turn_id", str(field(p, "turn_attribution"), "root_turn_id"));
+          root = rootTurn(p);
         S parent = root.empty() || root == raw ? "" : "cx:" + root;
         if (type == "token_usage_record") {
             auto &u = field(p, "turn_token_usage");
             auto &total = field(p, "thread_token_usage");
-            if (total.is_object())
-                last = usage(total);
-            if (!id.empty() && u.is_object() && u.contains("output_tokens") && u.contains("input_tokens")) {
-                auto use = usage(u);
+            if (matchesEndpoint(raw) && readUsage(total, last, false, true))
+                hasLast = true;
+            Tokens use;
+            if (!id.empty() && readUsage(u, use, false, true)) {
                 if (turn.id == id) {
                     turn.used = use;
                     turn.known = direct = true;
                     if (active)
                         send(Work);
-                    else if (turn.end) {
+                    else if (terminal == Done || terminal == Fail || terminal == Abort) {
                         active = true;
-                        send(Done, result);
+                        send(terminal, result);
                         active = false;
                     }
                 }
@@ -182,22 +414,33 @@ struct Reader {
                 return;
             // Copied starts can have fresh envelope timestamps but retain the old started_at.
             LL originalStart = val(p, "started_at", at);
-            if (live && originalStart > 0 && originalStart < liveSince)
+            if (live && originalStart > 0 && originalStart < liveSince) {
+                hasLast = false;
                 return;
+            }
+            if (live && !begun.insert(id).second)
+                return;
+            counterTurn = raw;
             start(id, parent, originalStart);
             return;
         }
         if (live && !active && !child && !id.empty() && k == "item_completed" &&
             (it == "CommandExecution" || it == "FileChange" || it == "Reasoning" || it == "McpToolCall" ||
-             it == "SubAgentActivity"))
+             it == "SubAgentActivity") && begun.insert(id).second) {
+            counterTurn = raw;
             start(id, "", at, true);
+        }
         if (k == "token_count") {
+            if (!matchesEndpoint(raw))
+                return;
             auto &u = field(field(p, "info"), "total_token_usage");
-            if (u.contains("total_tokens")) {
-                last = usage(u);
-                if (active && !direct && !partial && last.total >= baseline.total) {
-                    turn.used = last - baseline;
-                    turn.known = true;
+            if (readUsage(u, last, false, true)) {
+                hasLast = true;
+                if (active && !direct && !partial && !missingBaseline) {
+                    bool changed = !turn.known || turn.used.total != last.total - baseline.total;
+                    turn.known = measuredDelta(last, baseline, turn.used);
+                    if (changed)
+                        send(Work);
                 }
             }
         }
@@ -222,19 +465,11 @@ struct Reader {
             send(Work);
         else if (k == "request_user_input" || k == "exec_approval_request" || k == "apply_patch_approval_request")
             send(Wait);
-        else if (k == "turn_aborted" || k == "task_aborted")
-            finish(Abort, at);
-        else if (k == "task_failed" || k == "turn_failed")
-            finish(Fail, at);
-        else if (k == "task_complete" || k == "turn_completed") {
+        else if (codexTerminal(k)) {
             auto summary = excerpt(field(p, "last_agent_message"));
             if (!summary.empty())
                 result = summary;
-            S status = str(p, "status");
-            finish(status == "failed"                               ? Fail
-                   : status == "interrupted" || status == "aborted" ? Abort
-                                                                    : Done,
-                   val(p, "completed_at", at), val(p, "duration_ms", -1));
+            finish(codexEnd(k, str(p, "status")), val(p, "completed_at", at), val(p, "duration_ms", -1));
         }
     }
     void anthropic(const J &r, const S &type, LL at) {
@@ -251,6 +486,12 @@ struct Reader {
         auto &m = field(r, "message");
         auto &c = field(m, "content");
         S parent = str(r, "parentUuid"), group;
+        if (tasks && bill && !child && !bill->session.empty() && r.contains("entrypoint") &&
+            sessionKey(str(r, "sessionId")) == bill->session) {
+            S entry = str(r, "entrypoint"), dir = str(r, "cwd");
+            if (entry.size() <= 64 && dir.size() < 8192)
+                bill->origin.observe(entry, wide(dir));
+        }
         if (tasks && bill && child) {
             // Sidechains can repeat the parent's messages. Only bill unique assistant IDs.
             if (bill->session.empty())
@@ -267,8 +508,9 @@ struct Reader {
                 bill->first = at;
             if (type == "assistant") {
                 auto &u = field(m, "usage");
-                if (u.contains("input_tokens") && u.contains("output_tokens"))
-                    bill->messages[str(m, "id", str(r, "requestId", uuid))] = usage(u, true);
+                Tokens cost;
+                if (readUsage(u, cost, true))
+                    bill->messages[claudeMessageId(r, m, uuid)] = cost;
             }
             return;
         }
@@ -298,12 +540,14 @@ struct Reader {
                     auto &t = (*tasks)[group];
                     t.id = uuid;
                     t.prompt = text;
+                    t.promptOffset = lineOffset;
                     t.session = threadId;
                     t.began = at;
-                    t.sequence = ++serial;
+                    if (!t.sequence)
+                        t.sequence = ++serial;
                 }
             } else if (type == "assistant") {
-                S key = str(m, "id", str(r, "requestId", uuid));
+                S key = claudeMessageId(r, m, uuid);
                 if (ancestry.count("@" + key))
                     group = ancestry["@" + key];
                 else if (!group.empty())
@@ -311,13 +555,13 @@ struct Reader {
                 if (!group.empty()) {
                     auto &t = (*tasks)[group];
                     auto &u = field(m, "usage");
-                    if (u.contains("input_tokens") && u.contains("output_tokens")) {
-                        auto a = usage(u, true);
+                    Tokens a;
+                    if (readUsage(u, a, true)) {
                         t.used = t.used - costs[key] + a;
                         t.known = true;
                         costs[key] = a;
                         if (bill)
-                            bill->messages[key] = a;
+                            bill->messages[key] = {a, t.sequence};
                     }
                     auto stop = str(m, "stop_reason");
                     t.waiting = has(c, "tool_use") && any_of(c.begin(), c.end(), [](auto &b) {
@@ -377,8 +621,8 @@ struct Reader {
             S root = child ? parents[threadId] : "";
             if (child && root.empty())
                 return;
-            start("cl:" + threadId + ":" + uuid, root, at);
-            turn.prompt = text.empty() ? L"Attachment" : text;
+            pending.clear();
+            start("cl:" + threadId + ":" + uuid, root, at, false, text.empty() ? L"Attachment" : text);
             msg = uuid;
             if (tasks)
                 ancestry[uuid] = turn.id;
@@ -388,8 +632,9 @@ struct Reader {
             return;
         auto stop = str(m, "stop_reason");
         bool end = stop == "end_turn" || stop == "stop_sequence";
+        bool error = flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
         if (!active) {
-            if (end && pending.empty() && !child)
+            if (pending.empty() && (end || error || costs.contains(claudeMessageId(r, m, uuid))))
                 return;
             if (!live && pending.empty())
                 return;
@@ -404,14 +649,14 @@ struct Reader {
         if (tasks)
             ancestry[uuid] = turn.id;
         auto &u = field(m, "usage");
-        if (!partial && u.contains("input_tokens") && u.contains("output_tokens")) {
-            S key = str(m, "id", str(r, "requestId", uuid));
-            Tokens a = usage(u, true);
+        Tokens a;
+        if (!partial && readUsage(u, a, true)) {
+            S key = claudeMessageId(r, m, uuid);
             turn.used = turn.used - costs[key] + a;
             costs[key] = a;
             turn.known = true;
         }
-        if (flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens") {
+        if (error) {
             finish(Fail, at);
             return;
         }
@@ -434,8 +679,7 @@ struct Reader {
     }
     bool hasLast = false;
     S selected;
-    set<S> nested, directIds;
-    map<S, Tokens> bases;
+    set<S> nested, begun;
     void rollout(const J &r, const S &kind, LL at) {
         auto &p = field(r, "payload");
         if (kind == "session_meta") {
@@ -444,79 +688,74 @@ struct Reader {
         }
         if (!desktop)
             return;
-        S id = str(p, "turn_id"), root = str(p, "root_turn_id", id), k = str(p, "type");
-        auto create = [&]() -> TaskRow & {
-            TaskRow &t = (*tasks)[id];
-            t = {id, root != id ? root : ""};
-            t.session = threadId;
-            t.began = at;
-            t.sequence = ++serial;
-            if (child || root != id)
+        if (!threadId.empty() && str(p, "thread_id", threadId) != threadId)
+            return;
+        S id = str(p, "turn_id"), root = rootTurn(p), k = str(p, "type");
+        bool helper = !root.empty() && root != id;
+        auto row = [&]() -> TaskRow & {
+            auto &t = (*tasks)[id];
+            if (t.id.empty()) {
+                t.id = id;
+                t.session = threadId;
+                t.sequence = ++serial;
+            }
+            if (helper)
+                t.parent = root;
+            if (child || helper)
                 nested.insert(id);
             return t;
         };
-        auto valid = [](Tokens u) { return min({u.in, u.out, u.cache, u.reason, u.total}) >= 0; };
-        auto read = [&](const J &u, Tokens &dest) {
-            if (!field(u, "input_tokens").is_number_integer() || !field(u, "output_tokens").is_number_integer() ||
-                !valid(usage(u)))
-                return false;
-            dest = usage(u);
-            return true;
-        };
         if (kind == "token_usage_record") {
             Tokens use;
-            if (!id.empty() && read(field(p, "turn_token_usage"), use)) {
-                if (!tasks->count(id))
-                    create();
-                auto &t = (*tasks)[id];
-                t.known = true;
+            if (!id.empty() && readUsage(field(p, "turn_token_usage"), use, false, true)) {
+                auto &t = row();
                 t.used = use;
-                directIds.insert(id);
+                t.known = true;
+                if (id == selected)
+                    direct = true;
             }
-            if (read(field(p, "thread_token_usage"), last))
+            // Late per-turn records can update a closed turn, but cannot
+            // replace a different active turn's cumulative baseline.
+            if (matchesEndpoint(id) && readUsage(field(p, "thread_token_usage"), last, false, true))
                 hasLast = true;
             return;
         }
         if (kind != "event_msg")
             return;
-        if ((k == "turn_started" || k == "task_started") && !id.empty()) {
-            if (hasLast || tasks->empty())
-                bases[id] = last;
-            else
-                bases.erase(id);
-            create();
-            selected = id;
-            directIds.erase(id);
+        if (k == "turn_started" || k == "task_started") {
+            if (id.empty() || (child && !helper) ||
+                str(field(p, "turn_attribution"), "turn_trigger") == "guardian_review" ||
+                !begun.insert(id).second)
+                return;
+            auto &t = row();
+            t.began = val(p, "started_at", at);
+            baseline = last;
+            missingBaseline = !hasLast;
+            hasLast = false;
+            selected = counterTurn = id;
+            direct = t.known;
         } else if (k == "token_count") {
-            if (read(field(field(p, "info"), "total_token_usage"), last)) {
+            if (!matchesEndpoint(id))
+                return;
+            if (readUsage(field(field(p, "info"), "total_token_usage"), last, false, true)) {
                 hasLast = true;
-                if (!selected.empty() && bases.count(selected) && !directIds.count(selected)) {
-                    auto &t = (*tasks)[selected];
-                    t.used = last - bases[selected];
-                    t.known = valid(t.used);
-                    if (!t.known)
-                        t.used = {};
+                if (!selected.empty() && !missingBaseline && !direct) {
+                    auto &t = tasks->at(selected);
+                    t.known = measuredDelta(last, baseline, t.used);
                 }
             }
-        } else if ((k == "task_complete" || k == "turn_completed") && tasks->count(id)) {
-            auto &t = (*tasks)[id];
-            t.end = at ? at : val(p, "completed_at");
-            auto status = str(p, "status");
-            t.failed =
-                status == "failed" || status == "interrupted" || status == "aborted" || status == "cancelled";
+        } else if (codexTerminal(k)) {
+            if (id.empty())
+                id = selected;
+            if (id.empty() || !tasks->contains(id))
+                return;
+            auto &t = tasks->at(id);
+            t.end = val(p, "completed_at", at);
+            t.failed = codexEnd(k, str(p, "status")) != Done;
             t.waiting = false;
             if (id == selected)
                 selected.clear();
-        } else if (k == "task_aborted" || k == "turn_aborted") {
-            if (tasks->count(id)) {
-                auto &t = (*tasks)[id];
-                t.failed = true;
-                t.end = at;
-                t.waiting = false;
-            }
-            if (id == selected)
-                selected.clear();
-        } else if (!selected.empty()) {
+        } else if (!selected.empty() && (id.empty() || id == selected)) {
             if (k == "request_user_input" || k == "exec_approval_request" || k == "apply_patch_approval_request")
                 (*tasks)[selected].waiting = true;
             if (k == "user_message" || k == "user_input_response")
@@ -525,8 +764,10 @@ struct Reader {
             auto it = str(item, "type");
             if (k == "user_message" || (k == "item_completed" && (it == "UserMessage" || it == "user_message"))) {
                 auto &t = (*tasks)[selected];
-                if (t.prompt.empty() || t.prompt == L"Attachment or other input")
+                if (t.prompt.empty() || t.prompt == L"Attachment or other input") {
                     t.prompt = excerpt(k == "user_message" ? field(p, "message") : field(item, "content"));
+                    t.promptOffset = lineOffset;
+                }
                 if (t.prompt.empty())
                     t.prompt = L"Attachment or other input";
             }
@@ -536,36 +777,19 @@ struct Reader {
         if (!claude && l.find("\"session_meta\"") == S::npos && l.find("\"event_msg\"") == S::npos &&
             l.find("\"token_usage_record\"") == S::npos)
             return;
-        if (!claude && tasks && l.find("\"event_msg\"") != S::npos) {
-            size_t ix = l.find("\"payload\"");
-            if (ix != S::npos) {
-                auto s = string_view(l).substr(ix, 100);
-                if (s.find("approval_request") == S::npos && s.find("request_user_input") == S::npos &&
-                    s.find("user_input_response") == S::npos && s.find("task_started") == S::npos &&
-                    s.find("turn_started") == S::npos && s.find("user_message") == S::npos &&
-                    s.find("token_count") == S::npos && s.find("task_complete") == S::npos &&
-                    s.find("turn_completed") == S::npos && s.find("turn_aborted") == S::npos &&
-                    s.find("task_aborted") == S::npos && s.find("item_completed") == S::npos &&
-                    s.find("type") < 40)
+        if (!claude) {
+            auto kind = leadingEventType(l);
+            if (!kind.empty()) {
+                if (tasks && !historyEvent(kind))
                     return;
-            }
-        }
-        if (!claude && l.find("\"event_msg\"") != S::npos && l.find("\"task_complete\"") == S::npos &&
-            l.find("\"turn_completed\"") == S::npos) {
-            // Skip oversized tool output before allocating a JSON DOM for it.
-            auto start = l.find("\"payload\"");
-            if (start != S::npos) {
-                auto head = string_view(l).substr(start, 180);
-                if (head.find("exec_command_end") != S::npos || head.find("exec_command_begin") != S::npos) {
-                    if (live)
-                        send(Work);
+                if (kind == "agent_message" || kind == "agent_reasoning" || kind.starts_with("patch_apply_"))
                     return;
-                }
-                if (head.find("\"agent_message\"") != S::npos || head.find("agent_reasoning") != S::npos ||
-                    head.find("patch_apply_") != S::npos)
+                if (tasks && kind == "item_completed" && l.find("UserMessage") == S::npos &&
+                    l.find("user_message") == S::npos)
                     return;
-                if (head.find("item_completed") != S::npos && l.find("UserMessage") == S::npos &&
-                    l.find("user_message") == S::npos && !live)
+                // Avoid allocating a large JSON tree just for a progress pulse.
+                // Never wake another turn from an unchecked tool record.
+                if (live && (kind == "exec_command_end" || kind == "exec_command_begin") && l.size() > 262144)
                     return;
             }
         }
@@ -576,8 +800,16 @@ struct Reader {
             return;
         S k = str(r, "type");
         LL at = isoTime(str(r, "timestamp"));
-        if (minAt && at && at < minAt && k != "session_meta")
+        if (!claude && forkSince && (k == "event_msg" || k == "token_usage_record")) {
+            const auto &p = field(r, "payload");
+            if (str(p, "thread_id", threadId) != threadId || inherited(p, at))
+                return;
+        }
+        if (minAt && at && at < minAt && k != "session_meta") {
+            if (live && !claude)
+                hasLast = false;
             return;
+        }
         if (claude)
             anthropic(r, k, at);
         else if (tasks)
@@ -588,72 +820,96 @@ struct Reader {
         }
     }
 };
-template <class F> void walk(fs::path dir, F fn) {
+template <class F> bool walk(fs::path dir, F fn) {
     error_code ec;
     fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+    if (ec == errc::no_such_file_or_directory)
+        return true;
+    bool readable = true;
     for (; running && !ec && it != end; it.increment(ec)) {
-        if (!it->is_regular_file(ec))
+        if (!it->is_regular_file(ec)) {
+            if (ec)
+                readable = false;
             continue;
+        }
         auto p = it->path();
         if (p.extension() == L".jsonl" || p.wstring().ends_with(L".jsonl.zst"))
             fn(p);
     }
+    return running && !ec && readable;
 }
 bool scanFile(fs::path path, Reader &r) {
-    ifstream f(path, ios::binary);
-    if (!f)
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                            nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+    if (file.h == INVALID_HANDLE_VALUE)
         return false;
-    S l;
-    if (path.extension() != L".zst") {
-        while (running && getline(f, l))
-            r.line(l);
-        return true;
-    }
-    unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> decoder(ZSTD_createDStream(), ZSTD_freeDStream);
-    if (!decoder || ZSTD_isError(ZSTD_initDStream(decoder.get())))
-        return false;
-    vector<char> in(131072), out(131072);
-    while (running && f.read(in.data(), in.size()).gcount()) {
-        ZSTD_inBuffer input{in.data(), (size_t)f.gcount(), 0};
-        while (input.pos < input.size) {
-            ZSTD_outBuffer output{out.data(), out.size(), 0};
-            if (ZSTD_isError(ZSTD_decompressStream(decoder.get(), &output, &input)))
-                return false;
-            l.append(out.data(), output.pos);
-            size_t pos = 0, next;
-            while ((next = l.find('\n', pos)) != S::npos) {
-                r.line(l.substr(pos, next - pos));
-                pos = next + 1;
+    // Read in blocks even for plain JSONL. Look for newlines only in new bytes:
+    // a multi-block line must not rescan its accumulated prefix on every read.
+    S pending;
+    auto consume = [&](string_view block) {
+        while (running && !block.empty()) {
+            auto next = block.find('\n');
+            if (next == string_view::npos) {
+                pending.append(block);
+                break;
             }
-            l.erase(0, pos);
-            if (l.size() > 128 * 1024 * 1024)
+            pending.append(block.data(), next);
+            r.line(pending);
+            r.lineOffset += pending.size() + 1;
+            pending.clear();
+            block.remove_prefix(next + 1);
+        }
+    };
+    bool compressed = path.extension() == L".zst";
+    unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> decoder(compressed ? ZSTD_createDStream() : nullptr,
+                                                                  &ZSTD_freeDStream);
+    if (compressed && (!decoder || ZSTD_isError(ZSTD_initDStream(decoder.get()))))
+        return false;
+    vector<char> in(131072), out(compressed ? 131072 : 0);
+    size_t remaining = 0;
+    while (running) {
+        DWORD n = 0;
+        if (!ReadFile(file.h, in.data(), DWORD(in.size()), &n, nullptr))
+            return false;
+        if (!n)
+            break;
+        if (!compressed) {
+            consume({in.data(), n});
+            continue;
+        }
+        ZSTD_inBuffer input{in.data(), n, 0};
+        while (running && input.pos < input.size) {
+            ZSTD_outBuffer output{out.data(), out.size(), 0};
+            remaining = ZSTD_decompressStream(decoder.get(), &output, &input);
+            if (ZSTD_isError(remaining))
+                return false;
+            consume({out.data(), output.pos});
+            if (pending.size() > 128 * 1024 * 1024)
                 return false;
         }
     }
-    if (!l.empty())
-        r.line(l);
+    if (remaining || !running)
+        return false;
+    if (running && !pending.empty())
+        r.line(pending);
     return true;
 }
-struct Cached {
-    uintmax_t size = 0;
-    fs::file_time_type modified;
-    Tasks tasks;
-    Billing billing;
-};
+#include "history_index.hpp"
+#include "history_prompt.hpp"
 // Prefer explicit parent UUID / tool-use / agent links. A session-only fallback is
 // safe only for a single possible parent. Never charge ambiguous concurrent turns.
 void mergeChildren(Tasks &all, const map<S, S> &links, const vector<const Billing *> &children, set<S> seen) {
     map<S, vector<const TaskRow *>> sessions;
     for (auto &[id, t] : all)
         if (!t.session.empty())
-            sessions[t.session].push_back(&t);
+            sessions[sessionKey(t.session)].push_back(&t);
     for (auto child : children) {
         set<S> candidates;
         for (auto k : {"u:" + child->source, "u:" + child->parent, "t:" + child->tool, "a:" + child->agent})
             if (links.contains(k))
                 candidates.insert(links.at(k));
         if (candidates.empty() && !child->session.empty()) {
-            for (auto *row : sessions[child->session]) {
+            for (auto *row : sessions[sessionKey(child->session)]) {
                 const auto &t = *row;
                 if (t.parent.empty() && (!child->first || !t.began || t.began <= child->first) &&
                     (!child->first || !t.end || t.end >= child->first))
@@ -667,25 +923,63 @@ void mergeChildren(Tasks &all, const map<S, S> &links, const vector<const Billin
             continue;
         }
         auto &t = all.at(*candidates.begin());
-        if (!child->session.empty() && child->session != t.session)
+        if (!child->session.empty() && sessionKey(child->session) != sessionKey(t.session))
             continue;
         for (auto &[key, cost] : child->messages)
             if (seen.insert(key).second)
                 t.child = t.child + cost;
     }
 }
-void scan() {
+// The only file-derived values reused after a restart are per-file contributions.
+bool parseHistoryFile(const fs::path &file, int who, bool side, Cached &next) {
+    Reader r;
+    r.claude = who != 0;
+    r.tasks = &next.tasks;
+    if (who) {
+        r.bill = &next.billing;
+        r.child = side;
+        if (!side) {
+            auto log = file.extension() == L".zst" ? file.stem() : file;
+            auto id = utf(log.stem().wstring());
+            if (nav::uuid(id))
+                next.billing.session = sessionKey(id);
+        }
+    }
+    if (!scanFile(file, r))
+        return false;
+    if (side) {
+        auto &b = next.billing;
+        b.session = utf(file.parent_path().parent_path().filename().wstring());
+        if (b.agent.empty()) {
+            auto name = utf(file.filename().wstring());
+            if (name.starts_with("agent-"))
+                b.agent = name.substr(6, name.find(".jsonl") - 6);
+        }
+    }
+    if (!who)
+        erase_if(next.tasks, [&](auto &pair) {
+            auto &t = pair.second;
+            return r.nested.count(pair.first) && t.parent.empty();
+        });
+    return true;
+}
+
+#include "history_index_test.hpp"
+
+void scan(HistoryIndex *isolated = nullptr) {
     if (scanning || demo || (testing && panel))
         return;
     scanning = true;
-    thread([] {
-        static map<fs::path, Cached> cache;
+    thread([isolated] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        set<fs::path> seen;
+        static HistoryIndex shared(testing ? fs::path{} : storage);
+        auto &cache = isolated ? *isolated : shared;
+        cache.begin();
+        bool completeWalk = true;
         for (int who = 1; who >= 0; who--) {
             Tasks all;
             map<S, S> links;
-            set<S> charged;
+            LedgerBuilder builder;
             vector<const Billing *> subfiles;
             int bad = 0;
             auto process = [&](fs::path file) {
@@ -694,99 +988,86 @@ void scan() {
                             folder.parent_path().parent_path().parent_path() == claudeRoot / L"projects";
                 if (who && !side && folder.parent_path() != claudeRoot / L"projects")
                     return;
-                seen.insert(file);
-                error_code ec;
-                auto n = fs::file_size(file, ec);
-                auto modified = fs::last_write_time(file, ec);
-                auto &ref = cache[file];
-                if (ref.size != n || ref.modified != modified) {
-                    Cached next{n, modified};
-                    Reader r;
-                    r.claude = who;
-                    r.tasks = &next.tasks;
-                    if (who) {
-                        r.bill = &next.billing;
-                        r.child = side;
-                    }
-
-                    try {
-                        if (!scanFile(file, r)) {
-                            bad++;
-                            return;
-                        }
-                        if (side) {
-                            auto &b = next.billing;
-                            b.session = utf(folder.parent_path().filename().wstring());
-                            if (b.agent.empty()) {
-                                auto name = utf(file.filename().wstring());
-                                if (name.starts_with("agent-"))
-                                    b.agent = name.substr(6, name.find(".jsonl") - 6);
-                            }
-                        }
-                        if (!who)
-                            erase_if(next.tasks, [&](auto &pair) {
-                                auto &t = pair.second;
-                                return r.nested.count(pair.first) && t.parent.empty();
-                            });
-                        ref = move(next);
-                    } catch (...) {
-                        bad++;
-                        return;
-                    }
+                Cached *entry = nullptr;
+                try {
+                    entry = cache.get(file, who,
+                                      [&](Cached &value) { return parseHistoryFile(file, who, side, value); });
+                } catch (...) {
                 }
+                if (!entry) {
+                    ++bad;
+                    return;
+                }
+                auto &ref = *entry;
                 if (side) {
                     subfiles.push_back(&ref.billing);
                     return;
                 }
                 if (who) {
                     links.insert(ref.billing.owners.begin(), ref.billing.owners.end());
-                    for (auto &[id, cost] : ref.billing.messages)
-                        charged.insert(id);
+                    builder.observe(ref.billing);
                 }
                 for (auto &[id, t] : ref.tasks) {
                     auto &o = all[id];
                     if (o.id.empty() || (!o.end && t.end) ||
-                        (!!o.end == !!t.end && ((!o.known && t.known) || o.used.total < t.used.total)))
+                        (!!o.end == !!t.end && ((!o.known && t.known) || o.used.total < t.used.total))) {
                         o = t;
+                        if (who)
+                            builder.winners[id] = &ref.billing;
+                    }
                 }
             };
             auto publish = [&](bool complete = true) {
                 if (who)
-                    mergeChildren(all, links, subfiles, move(charged));
+                    mergeChildren(all, links, subfiles, move(builder.charged));
                 map<S, Tokens> children;
+                set<S> incomplete;
                 for (auto &[id, t] : all)
-                    if (!t.parent.empty())
-                        children[t.parent] = children[t.parent] + t.used;
+                    if (!t.parent.empty()) {
+                        if (t.known)
+                            children[t.parent] = children[t.parent] + t.used;
+                        if (!t.known || t.partialUsage)
+                            incomplete.insert(t.parent);
+                    }
                 vector<TaskRow> list, history;
                 for (auto &[id, t] : all)
-                    if (t.parent.empty() && !t.prompt.empty()) {
+                    if (t.parent.empty() && (!t.prompt.empty() || t.deferred)) {
                         if (!who)
                             t.child = children[id];
+                        t.partialUsage |= bad != 0 || incomplete.contains(id);
                         if (complete)
                             history.push_back(t);
                         if (t.end && !t.failed)
                             list.push_back(t);
                     }
-                sort(list.begin(), list.end(), [](auto &a, auto &b) { return a.end > b.end; });
-                post([who, bad, complete, history = move(history), list = move(list)]() mutable {
+                sort(list.begin(), list.end(), [](const auto &a, const auto &b) {
+                    return tie(a.end, a.began, a.sequence, a.id) > tie(b.end, b.began, b.sequence, b.id);
+                });
+                if (complete)
+                    builder.build(history);
+                post([who, bad, complete, history = move(history), list = move(list),
+                      index = move(builder.index)]() mutable {
+                    // Partial previews are useful only on a cold start. Otherwise
+                    // an older selected task would disappear halfway through a scan.
+                    if (!complete && !rows[who].empty())
+                        return;
                     if (complete) {
-                        if (bad)
-                            for (auto &t : history)
-                                t.partialUsage = true;
                         ledger[who] = move(history);
+                        ledgerIndex[who] = move(index);
                         ++revision[who];
                     }
-                    rows[who] = move(list);
+                    ui::replaceTasks(who, move(list));
                     unread[who] = bad;
                     refreshPanel();
                 });
             };
+            bool enumerated = true;
             if (who)
-                walk(claudeRoot / L"projects", process);
+                enumerated = walk(claudeRoot / L"projects", process);
             else {
                 // Show recent work while loading older and compressed rollouts in the background.
                 vector<fs::path> files;
-                walk(codexRoot / L"sessions", [&](auto path) { files.push_back(path); });
+                enumerated = walk(codexRoot / L"sessions", [&](auto path) { files.push_back(path); });
                 sort(files.rbegin(), files.rend());
                 LL preview = ms() + 1300;
                 bool shown = testing;
@@ -797,11 +1078,15 @@ void scan() {
                         shown = true;
                     }
                 }
-                walk(codexRoot / L"archived_sessions", process);
+                enumerated &= walk(codexRoot / L"archived_sessions", process);
+            }
+            if (!enumerated) {
+                completeWalk = false;
+                ++bad;
             }
             publish();
         }
-        erase_if(cache, [&](auto &pair) { return !seen.count(pair.first); });
+        cache.finish(completeWalk);
         post([] {
             scanning = false;
             refreshPanel();
@@ -811,8 +1096,25 @@ void scan() {
 struct Tail {
     Reader reader;
     uintmax_t offset = 0;
-    bool header = false;
+    bool header = false, seen = false;
+    FileStamp source{};
 };
+// If the startup snapshot ends in the middle of a JSON record, replay
+// that one record once its newline arrives. Never rescan the whole file.
+uintmax_t completePrefix(ifstream &file, uintmax_t offset) {
+    char block[4096];
+    uintmax_t limit = offset > 4000000 ? offset - 4000000 : 0;
+    for (auto end = offset; end > limit;) {
+        auto size = min<uintmax_t>(sizeof(block), end - limit);
+        end -= size;
+        if (!file.seekg(end).read(block, size))
+            break;
+        auto i = string_view(block, size).rfind('\n');
+        if (i != string_view::npos)
+            return end + i + 1;
+    }
+    return limit ? offset : 0;
+}
 struct Watch {
     fs::path dir;
     bool cl;
@@ -822,16 +1124,22 @@ struct Watch {
     map<fs::path, Tail> files;
     LL since = epoch(), recheck = 0;
     bool armed = false;
+    function<void(Event)> notify = [generation = scanId.load()](Event e) {
+        post([generation, e = move(e)]() mutable {
+            if (watching && generation == scanId)
+                activity(move(e));
+        });
+    };
     Watch(fs::path path, bool claude) : dir(path), cl(claude) {
-        folder.h =
-            CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
-        ov.hEvent = event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        event.h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         arm();
         walk(dir, [&](fs::path p) {
             error_code ec;
-            if (p.extension() == L".jsonl")
-                files[p].offset = fs::file_size(p, ec);
+            if (p.extension() == L".jsonl") {
+                auto size = fs::file_size(p, ec);
+                if (!ec)
+                    files[p].offset = size;
+            }
         });
     }
     ~Watch() {
@@ -842,11 +1150,27 @@ struct Watch {
         }
     }
     void arm() {
+        // A provider may be installed or start logging after AI Monitor.
+        // Resume change notifications once its directory becomes available.
+        armed = false;
+        if (!event.h)
+            return;
+        if (!folder.h || folder.h == INVALID_HANDLE_VALUE) {
+            folder.h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+            if (folder.h == INVALID_HANDLE_VALUE)
+                return;
+        }
+        ov = {};
+        ov.hEvent = event.h;
         ResetEvent(event.h);
         armed = ReadDirectoryChangesW(folder.h, buf, sizeof(buf), TRUE,
                                       FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_SIZE |
                                           FILE_NOTIFY_CHANGE_LAST_WRITE,
                                       nullptr, &ov, nullptr);
+        if (!armed)
+            folder.close();
     }
     void tail(fs::path p) {
         if (p.extension() != L".jsonl")
@@ -854,19 +1178,34 @@ struct Watch {
         error_code ec;
         auto size = fs::file_size(p, ec);
         if (ec) {
-            if (files.count(p)) {
-                files[p].reader.send(Detach);
-                files.erase(p);
+            // Sharing violations and transient I/O errors do not mean deletion.
+            auto it = files.find(p);
+            if (it != files.end() && (ec == errc::no_such_file_or_directory || ec == errc::not_a_directory)) {
+                it->second.reader.finish(Detach, 0);
+                files.erase(it);
             }
             return;
         }
         auto &t = files[p];
+        t.seen = true;
+        if (size == t.offset && !t.header)
+            return;
+        FileStamp stamp;
+        bool stamped = fileStamp(p, stamp);
+        if (stamped)
+            size = stamp.size;
+        bool replaced = stamped && t.source.identity &&
+                        (stamp.identity != t.source.identity || stamp.created != t.source.created ||
+                         stamp.volume != t.source.volume);
+        if (size < t.offset || replaced) {
+            t.reader.finish(Detach, 0);
+            t = Tail{};
+            t.seen = true;
+        }
         if (size == t.offset)
             return;
-        if (size < t.offset) {
-            t.reader.send(Detach);
-            t = Tail{};
-        }
+        if (stamped)
+            t.source = stamp;
         ifstream f(p, ios::binary);
         if (!f)
             return;
@@ -876,33 +1215,24 @@ struct Watch {
             r.claude = cl;
             r.child = cl && p.wstring().find(L"\\subagents\\") != W::npos;
             r.live = true;
-            r.emit = [](Event e) {
-                post([e] {
-                    if (watching)
-                        activity(e);
-                });
-            };
+            r.emit = notify;
+            if (t.offset) {
+                t.offset = completePrefix(f, t.offset);
+                f.clear();
+                f.seekg(0);
+            }
             if (!cl && t.offset) {
                 getline(f, line);
                 r.line(line, since);
+                r.hasLast = false;
                 f.clear();
-                // For older logs a cumulative token count needs a baseline from the previous turn.
-                if (t.offset > 0) {
-                    f.seekg(t.offset > 4000000 ? t.offset - 4000000 : 0);
-                    while (f.tellg() >= 0 && uintmax_t(f.tellg()) < t.offset && getline(f, line)) {
-                        if (line.find("\"token_count\"") == S::npos &&
-                            line.find("\"token_usage_record\"") == S::npos)
-                            continue;
-                        auto j = parse(line);
-                        auto &payload = field(j, "payload");
-                        auto &usageData = str(j, "type") == "token_usage_record"
-                                              ? field(payload, "thread_token_usage")
-                                              : field(field(payload, "info"), "total_token_usage");
-                        if (usageData.contains("input_tokens"))
-                            r.last = usage(usageData);
-                    }
-                    f.clear();
+                f.seekg(t.offset > 4000000 ? t.offset - 4000000 : 0);
+                while (f.tellg() >= 0 && uintmax_t(f.tellg()) < t.offset && getline(f, line)) {
+                    if (f.eof() || uintmax_t(f.tellg()) > t.offset)
+                        break;
+                    r.primeCodex(line);
                 }
+                f.clear();
             }
             t.header = true;
         }
@@ -917,6 +1247,22 @@ struct Watch {
             t.offset = f.tellg();
         }
     }
+    void rescan() {
+        // A lost change notification (e.g. buffer overflow) can hide a
+        // deletion. Confirm missing files before retiring active companions.
+        for (auto &[path, t] : files)
+            t.seen = false;
+        if (!walk(dir, [&](const fs::path &p) { tail(p); }))
+            return;
+        for (auto it = files.begin(); it != files.end();) {
+            error_code ec;
+            if (!it->second.seen && !fs::exists(it->first, ec) && !ec) {
+                it->second.reader.finish(Detach, 0);
+                it = files.erase(it);
+            } else
+                ++it;
+        }
+    }
     void poll() {
         if (armed && WaitForSingleObject(event.h, 0) == WAIT_OBJECT_0) {
             DWORD bytes = 0;
@@ -929,15 +1275,21 @@ struct Watch {
                         break;
                     i += e->NextEntryOffset;
                 }
-            } else
+            } else {
+                folder.close();
                 recheck = 0;
+            }
             arm();
+            if (!armed)
+                recheck = 0;
             for (auto &p : pending)
                 tail(p);
         }
         if (ms() >= recheck) {
+            if (!armed)
+                arm();
             recheck = ms() + (armed ? 30000 : 2500);
-            walk(dir, [&](fs::path p) { tail(p); });
+            rescan();
         }
     }
 };

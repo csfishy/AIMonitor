@@ -29,7 +29,10 @@ def check_startup(app):
             assert first.wait(timeout=60) == 0, (cwd / 'smoke.log').read_text()
             print('Duplicate blocked, original process completed PASS')
             for line in (cwd / 'smoke.log').read_text().splitlines():
-                if 'mini' in line or 'thread_spawn' in line:
+                if any(tag in line for tag in ('mini', 'thread_spawn', 'Hover ', 'recall',
+                                                'Late text', 'Visible prompt', 'Initial hover',
+                                                'Return spark', 'Completed pet', 'redirects flight',
+                                                'double click', 'close gesture')):
                     print(line)
 
 if __name__ == '__main__':

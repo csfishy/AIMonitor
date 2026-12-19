@@ -14,6 +14,7 @@
 #include <dwmapi.h>
 #include <winhttp.h>
 #include <bcrypt.h>
+#include <dpapi.h>
 #include <mmsystem.h>
 #include <shellscalingapi.h>
 #include <appmodel.h>
@@ -204,6 +205,7 @@ S iso(LL t) {
 }
 struct Prefs {
     bool light = true, pets = true, sound = true, navigate = true, autoCheck = true;
+    bool tokenBar = false, barQuota = false, syncCodexPins = true, syncClaudeCodePins = false;
     int alpha = 75, lang = 0, limit = 10;
     S notified;
 };
@@ -222,6 +224,10 @@ bool savePrefs() {
                                                           {"DesktopCompanions", pref.pets},
                                                           {"CompanionSounds", pref.sound},
                                                           {"OpenConversation", pref.navigate},
+                                                          {"TokenBar", pref.tokenBar},
+                                                          {"BarQuota", pref.barQuota},
+                                                          {"SyncCodexPins", pref.syncCodexPins},
+                                                          {"SyncClaudeCodePins", pref.syncClaudeCodePins},
                                                           {"IdleCompanionLimit", pref.limit}}
                                                             .dump()) &&
            saveFile(storage / L"updates.json",
@@ -231,14 +237,28 @@ struct Sample {
     LL at;
     int left;
 };
+enum class LimitState { Unknown, Value, Idle, NotReported, Cached };
+enum class LimitSource { Unknown, Api, Desktop };
 struct Limit {
     int left = -1;
     LL reset = 0;
+    LimitState state = left < 0 ? LimitState::Unknown : LimitState::Value;
+    LL at = 0; // When this period was observed, independent of subsequent failed queries.
+    LimitSource source = LimitSource::Unknown;
+    bool cachedIdle = false; // A second failure must not renew or discard a cached idle window.
 };
 struct Quota {
     Limit period[2];
     LL at = 0;
     int error = 0;
+    int missingFiveCount = 0;
+    LL missingFiveSince = 0;
+    bool persistentMissingFive() const {
+        return missingFiveCount >= 3 && at - missingFiveSince >= 15 * 60;
+    }
+    const Limit &trayPeriod() const {
+        return period[period[1].left >= 0 ? 1 : 0];
+    }
 };
 Quota quotas[2];
 vector<Sample> hist[2];
@@ -276,6 +296,10 @@ void initData() {
     pref.lang = clamp(int(val(j, "Language")), 0, 2);
     pref.pets = flag(j, "DesktopCompanions", true);
     pref.navigate = flag(j, "OpenConversation", true);
+    pref.tokenBar = flag(j, "TokenBar");
+    pref.barQuota = flag(j, "BarQuota");
+    pref.syncCodexPins = flag(j, "SyncCodexPins", true);
+    pref.syncClaudeCodePins = flag(j, "SyncClaudeCodePins");
     pref.sound = flag(j, "CompanionSounds", true);
     pref.limit = clamp(int(val(j, "IdleCompanionLimit", 10)), 1, 30);
     auto u = loadJson(storage / L"updates.json");
@@ -287,16 +311,31 @@ void initData() {
             if (when >= epoch() - 604800)
                 hist[i].push_back({when, clamp(int(val(p, "RemainingPercent")), 0, 100)});
         }
-    watching = pref.pets;
+    watching = pref.pets || pref.tokenBar;
 }
 struct Tokens {
     LL in = 0, cache = 0, out = 0, reason = 0, total = 0, write = 0;
+    bool hasBreakdown() const { return in + out == total; }
     Tokens operator+(Tokens b) const {
         return {in + b.in, cache + b.cache, out + b.out, reason + b.reason, total + b.total, write + b.write};
     }
     Tokens operator-(Tokens b) const {
         return {in - b.in, cache - b.cache, out - b.out, reason - b.reason, total - b.total, write - b.write};
     }
+};
+// The history index references the original user message; the text stays in memory.
+struct PromptSource {
+    fs::path path;
+    uintmax_t size;
+    fs::file_time_type modified;
+    bool claude;
+};
+struct PromptRef {
+    shared_ptr<const PromptSource> source;
+    uint64_t offset;
+    S digest;
+    W text;
+    bool requested = false;
 };
 struct TaskRow {
     S id, parent;
@@ -308,6 +347,12 @@ struct TaskRow {
     LL began = 0;
     bool failed = false, waiting = false, partialUsage = false;
     size_t sequence = 0;
+    uint64_t promptOffset = 0;
+    shared_ptr<PromptRef> deferred;
+    S creationId;
+    // A measured helper cost is a lower bound even when the main turn has no usage.
+    LL measured() const { return known ? used.total + child.total : child.total > 0 ? child.total : -1; }
+    bool lowerBound() const { return known ? partialUsage : child.total > 0; }
 };
 vector<TaskRow> rows[2];
 bool scanning = false;
@@ -331,6 +376,8 @@ struct Event {
     W summary;
     LL tokens = -1, duration = -1;
     nav::Target target;
+    Tokens reported;
+    W task;
 };
 void activity(Event e);
 void refreshPanel();

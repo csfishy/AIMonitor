@@ -172,11 +172,11 @@ struct Project {
             auto &a = art->resolve(k);
             art->paint(k, full ? a.duration / 2 : 0, x + w / 2.f, y + 143, 133, !full && i == 4, false);
             if (full) {
-                label(wide(k), x + 3, y + 144, w - 6, 22, 0xffffff, 14, true, 1);
+                label(wide(k), x + 3, y + 144, w - 6.f, 22, 0xffffff, 14, true, 1);
                 bool used = report["fallback"].contains(k);
                 label(used ? L"→ " + wide(str(report["fallback"], k.c_str()))
                            : to_wstring(a.frames.size()) + (a.frames.size() == 1 ? L" frame" : L" frames"),
-                      x + 3, y + 166, w - 6, 20, used ? 0xffc57a : 0x72ead7, 12, false, 1);
+                      x + 3, y + 166, w - 6.f, 20, used ? 0xffc57a : 0x72ead7, 12, false, 1);
             }
         }
         canvas.finish();

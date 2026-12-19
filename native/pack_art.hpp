@@ -133,7 +133,7 @@ struct Art {
                     name.size() <= 128 && !name.empty() && (supports(0) || supports(1)),
                 "Invalid ID, name or role");
         require(author.size() <= 256 && license.size() <= 256, "Metadata too long");
-        require(version(m.value("minAppVersion", "0.0.0")) <= array<int, 3>{0, 4, 2},
+        require(version(m.value("minAppVersion", "0.0.0")) <= array<int, 3>{0, 5, 0},
                 "Requires a newer AIMonitor");
         if (m.contains("canvas")) {
             auto &c = m.at("canvas");
@@ -416,7 +416,7 @@ struct Art {
                 LL age = clock % e.interval + j * e.interval;
                 if (age > clock || age >= e.life || (!a.loop && clock - age >= a.duration))
                     continue;
-                float f = age / float(e.life), k = size / 128.f, alpha = sinf(pi * f);
+                float f = age / float(e.life), k = size / 128.f, alpha = sinf(float(pi * f));
                 float dx = sin(f * 5 + j) * 6 * k, dy = (e.kind == "waterDrop" ? 24 * f * f : -30 * f) * k;
                 float r = e.radius * k * alpha;
                 if (e.kind == "star")

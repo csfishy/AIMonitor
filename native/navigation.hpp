@@ -25,7 +25,8 @@ Result focusOriginal(const Target &t) {
     return Result::Failed;
 }
 bool allowedUri(const W &uri) {
-    for (wstring_view prefix : {L"codex://threads/", L"claude://code/continue?session=local_"})
+    for (wstring_view prefix :
+         {L"codex://threads/", L"claude://code/continue?session=local_", L"claude://claude.ai/chat/"})
         if (uri.starts_with(prefix) && uri.size() == prefix.size() + 36)
             return uuid(utf(uri.substr(prefix.size())));
     return false;

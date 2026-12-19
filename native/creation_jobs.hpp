@@ -131,15 +131,11 @@ Ticket prepare(int who, int plan, int bits, bool cn, const W &prompt, const Spri
     return t;
 }
 W marker(const W &text) {
-    auto start = text.find(L"[AIMonitor-");
-    if (start == W::npos || start > 0 && (!text.starts_with(L"# Files mentioned") ||
-                                          text.substr(0, start).find(L"My request:") == W::npos))
-        return {};
-    auto tag = text.substr(start, 28);
-    if (tag.size() != 28 || tag.back() != L']' ||
-        tag.substr(11, 16).find_first_not_of(L"0123456789abcdef") != W::npos)
-        return {};
-    return tag;
+    return logs::creationMarker(text);
+}
+W marker(const TaskRow &row) {
+    return row.deferred && !row.creationId.empty() ? L"[AIMonitor-" + wide(row.creationId) + L"]"
+                                                   : marker(row.prompt);
 }
 auto order(const TaskRow &row) {
     return tuple(row.began, row.sequence, row.id);
@@ -152,7 +148,7 @@ const TaskRow *first(const Ticket &t, const vector<TaskRow> &tasks) {
             continue;
         if (!t.anchor.empty() && (r.id != t.anchor || t.session != r.session))
             continue;
-        if (marker(r.prompt) != t.tag())
+        if (marker(r) != t.tag())
             continue;
         if (!result || order(r) < order(*result))
             result = &r;
@@ -174,7 +170,7 @@ bool reconcile(Ticket &t, const vector<TaskRow> &tasks, int provider) {
     for (auto &r : tasks) {
         if (r.session != t.session || !r.parent.empty() || order(r) <= order(*root))
             continue;
-        auto id = marker(r.prompt);
+        auto id = marker(r);
         if (!id.empty() && id != t.tag() && (!next || order(r) < order(*next)))
             next = &r;
     }

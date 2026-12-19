@@ -15,7 +15,7 @@ int checkScan() {
         int measured = 0;
         vector<S> stats;
         for (auto &t : rows[i]) {
-            auto n = t.known ? t.used.total + t.child.total : -1;
+            auto n = t.measured();
             if (n >= 0) {
                 measured++;
                 total += n;

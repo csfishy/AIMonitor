@@ -2,17 +2,22 @@
 
 <img src="docs/screenshots/app-icon.png" width="48" height="48" align="right" alt="AI Monitor executable icon">
 
-Keep Codex and Claude subscription quotas in the Windows notification area, and inspect the recorded token usage of completed local coding tasks.
+See how many tokens your last request used without leaving your editor. Pin Codex and Claude Code conversations to the edge of your Windows desktop, check quota reset times and let a little companion tell you when a task finishes.
 
 **[Download AIMonitor-win-x64.exe](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[v0.4.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.4.2) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
+**[v0.5.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.0) · Native C++ for Windows x64** · [繁體中文使用指南](native/README.md) · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip)
 
-**New in v0.4.2** · [Create a companion](#create-a-companion) from a description or reference image. Preview its actions, then assign it to Codex or Claude. [Try Luma](creator-kit/Luma.aimon-pet) or [browse the creator kit](creator-kit/README.md).
+**New in v0.5.0** · [Pin a conversation](#pin-a-conversation) · [Check remaining quota](#popup-panel) · [Create a companion](#create-a-companion)
 
-![Moku and Poka wiggle when picked up and bounce back to work](docs/screenshots/companion-lift.gif)
+<table>
+<tr>
+<td width="53%"><img src="docs/screenshots/v050-bar-quota.png" alt="A pinned Codex task with 114,174 tokens, eight turns, a trend line and fixed quota rings"></td>
+<td width="47%"><img src="docs/screenshots/v050-bar-quota-hover-en.png" alt="Claude quota rings showing remaining percentages, reset time and a cached reading"><br><img src="docs/screenshots/v050-bar-sleep.png" alt="Moku and Poka sleeping beside idle conversations"></td>
+</tr>
+</table>
 
-The single executable is about **16.5 MiB**. It runs without a .NET installation or an installer. The native renderer uses seven companion sprite sheets and 21 sound clips.
+The single executable is about **17.3 MiB**. No installer or .NET runtime is required. All usage screenshots show sample data.
 
 **Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch Moku and Poka start work, welcome a helper and show their results. Demo mode uses sample data and leaves your settings unchanged.
 
@@ -32,18 +37,36 @@ https://github.com/user-attachments/assets/83b815fb-abd3-4cd5-bf89-0e42dfa42993
 
 If a provider card shows **Quota unavailable**, select **Setup help** to see its current status, open the official guide, or copy its sign-in command. Select **Retry** after setup to refresh that provider.
 
+## Pin a conversation
+
+1. Open the tray panel and choose **Settings → Token bar → Show token bar**. The bar starts off. Once enabled, it follows local Codex pins in sidebar order by default.
+2. Click **+** on the bar to choose a recent conversation, or right-click a task or companion to pin it locally. Turn on **Follow Claude pins · Beta** to include starred, unarchived conversations from Claude Desktop's **Code** tab. Drag Claude pins to reorder them in AI Monitor. Changes stay local.
+3. Hover over a row to see one turn's input, output, included helper usage and duration. Trace the chart to inspect up to 20 completed turns. The total covers the available history. Dashed values are provisional, **≥** means only part of the usage is known, and **—** means data is missing.
+4. Enable **Show remaining quota** to keep both providers' rings above the scrolling list. Hover for percentages and reset times. The outer ring is weekly and the inner ring is five-hour. Moving from a task to a ring hides unlocked details.
+
+**Double-click a row** with desktop companions enabled to call back a missing companion. An idle one sleeps until the next task in that conversation. Dismiss it and the sparkles fly to its visible row, or back to the tray if the row is out of view.
+
+<details>
+<summary>Position, contrast and pin settings</summary>
+
+Drag the top grip to change monitors. The collapsed bar is 77 logical pixels wide. Lock a detail pane to keep it open and drag its lower-left corner to resize it. Use **Deepen glass tint** over busy backgrounds. [Detailed guide in Traditional Chinese](native/TOKENBAR.zh-TW.md)
+
+![Token bar settings showing quota, contrast and pin source controls](docs/screenshots/v050-settings-bar-glass.png)
+
+</details>
+
 ## Create a companion
 
-Open **Settings → Companion packs → Create & share**. The light bulb starts an 11-step walkthrough. To try the editor without scanning task logs, run `AIMonitor-win-x64.exe --creator`.
+Open **Settings → Create & share**. [Try Luma](creator-kit/Luma.aimon-pet) in **Companions** or [browse the creator kit](creator-kit/README.md). The light bulb starts an 11-step walkthrough. To try the editor without scanning task logs, run `AIMonitor-win-x64.exe --creator`.
 
-![Text creation with separate Codex and Claude token estimates](docs/screenshots/v042-creator-light.png)
+![Text creation with separate Codex and Claude token estimates](docs/screenshots/v050-creator-light.png)
 
 1. **Describe the character** or choose **Reference image** and add details to keep or change. Choose Light (4 poses), Standard (16), Full (37), or Custom.
 2. **Review usage** before drafting. Full image mode shows one recorded run per model. Other plans estimate total tokens from the pose count and split input (including cache) and output using each sample's ratio. Prompt size is separate. [Estimation details](creator-kit/README.md)
 3. **Draft in Codex or Claude** in a local Code workspace. Check the folder, image path and permissions, then send the request yourself. If the editor cannot be verified, check for an existing draft before using **Copy prompt** and **Copy image**.
 4. **Import the result.** The agent is asked to report the finished file path. Open **Creations** to review validation or drag the `.aimon-pet` file into Companion Center. Preview and apply the pack to either provider. New companions use the new selection.
 
-![The light bulb walkthrough highlights the current field](docs/screenshots/v042-tour-light.png)
+![The light bulb walkthrough highlights the current field](docs/screenshots/v050-tour-light.png)
 
 **Share locally.** Export a pack to share it as a file. Check the included images, character references and licenses first. There is no hosted catalog or submission service in this version.
 
@@ -64,7 +87,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.4.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.5.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## System tray
 
@@ -76,33 +99,41 @@ The **upper teal bar is Codex** and the **lower orange bar is Claude**. Each sho
 
 The panel opens at the bottom-right of the tray monitor’s work area with an 8-pixel margin at 100% scaling. It follows display scaling and stays clear of the taskbar.
 
-Click the **Codex** or **Claude** card to pick the provider for the tabs below. The selected card has a thicker outline. Both cards show their five-hour and weekly quota windows when reported.
+Click **Codex** or **Claude**, then expand **Tasks** or **History**. Both sections start collapsed. Click the active section again or press **Esc** to collapse it.
+
+![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v050-usage-compact.png)
+
+If Codex reports only a weekly quota, the panel shows a single larger ring. Claude keeps both slots. A missing reading is marked **—**. Zero usage with no reset time shows **100%** and **Timer not started**. Cached readings include the time they were obtained.
+
+[See the weekly-only layout](docs/screenshots/v050-usage-weekly.png)
 
 ### Tasks
 
 Each row is a completed local task. Hover over or select a row for the recorded input, cache, and output token breakdown. The task and history screenshots use example data.
 
-![Traditional Chinese Tasks tab showing a selected Codex card, both providers' quotas, and completed tasks with recorded token counts](docs/screenshots/native-tasks.png)
+![Traditional Chinese Tasks tab showing a selected Codex card, both providers' quotas, and completed tasks with recorded token counts](docs/screenshots/v050-usage-glass.png)
 
 ### History
 
 The chart tracks the selected provider's weekly quota over time. History begins with the first successful sample for that provider. Use **All data** to show the retained samples across reset windows, **Copy PNG** to copy the graph, or **Download CSV** to export the samples.
 
-![History tab with the Codex card selected, plotting weekly quota and showing PNG and CSV controls](docs/screenshots/native-history.png)
+![History tab with the Codex card selected, plotting weekly quota and showing PNG and CSV controls](docs/screenshots/v050-history-glass.png)
 
 ### Appearance
 
-Open the gear to switch between **English** and **繁體中文** (Traditional Chinese as used in Taiwan), choose **Light** or **Dark**, and adjust the background opacity from **20% to 100%**. Drag to preview, then release to save. The settings card blocks the panel behind it until you choose **Done** or press **Esc**. The first launch uses the Windows app theme and **75%** opacity. Windows high contrast uses system colors and a solid background.
+Open the gear for **General**, **Token bar**, **Companions** and **Create & share** in one window. Changes save automatically. Close with **×**. Under **General**, switch between English and 繁體中文, choose a light or dark theme and adjust glass opacity. Windows high contrast uses a solid background.
 
-![Settings with theme, language, opacity, desktop companions, sounds, conversation navigation and the idle limit](docs/screenshots/native-settings.png)
+![General settings with theme, language, glass opacity, companions and sounds](docs/screenshots/v050-settings-en.png)
 
 Use **Tab** and **Shift+Tab** to move focus, **Enter** or **Space** to activate a control, and the arrow keys to adjust the slider or move through tasks.
 
 ### Desktop companions
 
-**Desktop companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. Choose **Preview companions** from the tray menu to meet the mint cloud (Codex) and orange flame (Claude Code).
+**Show companions** (啟用桌面互動) and **Companion sounds** (精靈音效) are on by default. Open the gear to change either setting. AI Monitor keeps your saved choices when you upgrade. Choose **Preview companions** from the tray menu to meet the mint cloud (Codex) and orange flame (Claude Code).
 
 You’ll hear a soft whoosh when a companion flies out and a little pop when a mini helper appears. Listen for occasional keystrokes, pencil strokes and other sounds that match their work. A chime signals success. Each reminder motion has its own sound. A soft descending chime follows the flight back to the system tray. Pickup and landing sounds can interrupt other sounds on the shared audio channel. Dragging does not repeat the sound. You can mute them at any time without stopping the animations. [Preview the original 16 sounds (WAV)](https://github.com/csfishy/AIMonitor/releases/download/v0.2.8/AI-Monitor-Sounds.wav)
+
+![Moku and Poka wiggle when picked up and bounce back to work](docs/screenshots/companion-lift.gif)
 
 Each new local task gets a companion. Linked subagents appear beside it as smaller helpers. Drag a group to move it. The companions look for space away from other windows and use the sides of the screen when space is limited. When you send additional guidance during a turn, a paper plane flies in with a short two-note chime. Mini helpers also chime when they receive guidance.
 
@@ -124,7 +155,7 @@ A new Codex or Claude Code turn with the same conversation ID reuses the compani
 
 ![Finished companions showing upright checkmarks, and pairs carrying a box, running a machine and sweeping together](docs/screenshots/companion-interactions-v0.2.4.png)
 
-At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the companion or its card to open the conversation. A finished companion waves and flies back to the tray once the opening request is accepted or the window comes forward. If opening fails, the card stays for another try. Use **×** to dismiss without opening anything.
+At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the companion or its card to open the conversation. Once the request is accepted or the window comes forward, the companion waves and returns to its visible pin or the tray. If opening fails, the card stays for another try. Use **×** to dismiss without opening anything.
 
 **Open conversation on click** is on by default. Turn it off in Settings to restore click-to-dismiss. Clicking a working companion leaves it on screen. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up without opening a chat.
 
@@ -150,8 +181,12 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 | Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app uses the access token for Anthropic's quota request and never writes the credentials file itself; only Claude Code renews it. If that fails, the usage label in the visible Claude desktop Code composer, read through Windows accessibility. |
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
 | Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Linked subagent usage is included when the owner can be identified. |
+| Codex pins | Read from the local desktop app server. AI Monitor follows the built-in pinned section without changing it. |
+| Claude pins | Read from local Code session metadata for one account and workspace. New pins append to the local order. General chats and Cowork are excluded. |
 
-The task list can take time to load on the first scan. A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
+The first scan builds a local index. Later launches reuse unchanged transcripts and can show the last saved Codex trend while checking for changes. Files in `%LOCALAPPDATA%\AiMonitorNative` include conversation IDs, pin titles, display order, token counts and references to source records. Task details can show a prompt excerpt. Hide the token bar before sharing your screen if the titles or prompts are sensitive.
+
+A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
 
 ## Build and test
 

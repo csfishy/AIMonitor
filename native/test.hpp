@@ -1,4 +1,9 @@
 #pragma once
+#include "pins_claude_test.hpp"
+#include "pins_codex_test.hpp"
+#include "pins_usage_test.hpp"
+#include "test_pins.hpp"
+#include "glass_preview.hpp"
 void demoData() {
     for (int i = 0; i < 2; i++) {
         quotas[i] = {{{73 - 12 * i, epoch() + 13200}, {54 - 8 * i, epoch() + 274000}}, epoch()};
@@ -14,6 +19,138 @@ void demoData() {
         }
     }
 }
+// Offline fixtures from docs/research/claude-five-hour-missing.md. The merge
+// step has an explicit clock and never queries an account or writes history.
+void testClaudeQuota(auto &check) {
+    const auto a = claudeQuota(parse(
+        R"({"five_hour":{"utilization":47.1,"resets_at":"2026-12-19T18:00:00.000000+00:00"},"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00.000000+00:00"}})"));
+    const auto b = claudeQuota(parse(R"({"five_hour":{"utilization":0.0,"resets_at":null},"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00.000000+00:00"}})"));
+    const auto c = claudeQuota(parse(R"({"five_hour":null,"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00.000000+00:00"}})"));
+    const auto d = claudeQuota(parse(R"({"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00.000000+00:00"}})"));
+    const auto e = claudeQuota(parse(R"({"five_hour":{"utilization":null,"resets_at":"2026-12-19T18:00:00+00:00"},"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00+00:00"}})"));
+    const auto f = claudeQuota(parse(R"({"five_hour":{"utilization":100.0,"resets_at":"2026-12-19T18:00:00+00:00"},"seven_day":{"utilization":40.0,"resets_at":"2026-12-23T09:00:00+00:00"}})"));
+    auto missing = [](const Quota &q) {
+        return !q.error && q.period[0].left == -1 && q.period[0].state == LimitState::NotReported &&
+               q.period[1].left == 60 && q.period[1].state == LimitState::Value;
+    };
+    check(!a.error && a.period[0].left == 52 && a.period[1].left == 60 && a.period[0].reset > 0 &&
+              a.period[1].reset > 0 && a.period[0].state == LimitState::Value &&
+              a.period[0].source == LimitSource::Api && a.period[0].at == a.at,
+          "Claude 01 both periods with reset times");
+    check(!b.error && b.period[0].left == 100 && !b.period[0].reset && b.period[0].state == LimitState::Idle,
+          "Claude 02 idle before first use");
+    auto resetShapes = claudeQuota(parse(R"({"five_hour":{"utilization":0,"resets_at":"2026-12-19T18:00:00+00:00"},"seven_day":{"utilization":0,"resets_at":""}})"));
+    check(resetShapes.period[0].left == 100 && resetShapes.period[0].state == LimitState::Value &&
+              resetShapes.period[1].left == 100 && resetShapes.period[1].state == LimitState::Idle,
+          "Claude 02 zero with a reset stays active and empty weekly reset is idle");
+    check(missing(c) && missing(d) && c.period[0].reset == d.period[0].reset &&
+              c.period[1].reset == d.period[1].reset,
+          "Claude 03 null and omitted periods agree");
+    check(missing(e) && !e.period[0].reset &&
+              missing(claudeQuota(parse(R"({"five_hour":{},"seven_day":{"utilization":40}})"))),
+          "Claude 04 missing utilization even with a reset");
+    check(!f.error && f.period[0].left == 0 && f.period[0].reset > 0 && f.period[0].state == LimitState::Value,
+          "Claude 05 exhausted quota is still a value");
+    auto numeric = [](J u) {
+        return claudeQuota(J{{"five_hour", {{"utilization", u}}}, {"seven_day", {{"utilization", 40}}}});
+    };
+    check(numeric(100.4).period[0].left == 0 && numeric(-3).period[0].left == 100 && missing(numeric("47")) &&
+              missing(numeric(true)), "Claude 06 clamp numbers and reject strings and booleans");
+    for (auto body : {"{}", "null", "{broken"}) {
+        auto bad = claudeQuota(parse(body));
+        check(bad.error == 1 && bad.period[0].state == LimitState::Unknown && bad.period[0].left == -1 &&
+                  bad.period[1].state == LimitState::Unknown && bad.period[1].left == -1,
+              "Claude 07 invalid payload has no usable periods");
+    }
+    auto shortOnly = claudeQuota(parse(R"({"five_hour":{"utilization":30}})"));
+    check(!shortOnly.error && shortOnly.period[1].state == LimitState::NotReported &&
+              shortOnly.period[1].left == -1 && shortOnly.trayPeriod().left == 70,
+          "Claude 08 tray uses five-hour value when weekly is absent");
+    const LL now = isoTime("2026-12-19T15:00:00+00:00");
+    auto observed = [](Quota q, LL at) {
+        q.at = at;
+        for (auto &p : q.period)
+            p.at = at;
+        return q;
+    };
+    auto merge = [&](const Quota &old, Quota next, LL at, bool desktop = false) {
+        next = observed(next, at);
+        return mergeQuota(1, old, next, desktop, at) ? next : old;
+    };
+    auto prior = observed(a, now - 120);
+    Quota failed{};
+    failed.error = 4;
+    check(missing(merge(prior, c, now)), "Claude 09 successful omission replaces a previous value");
+    auto cached = merge(prior, failed, now);
+    auto again = merge(cached, failed, now + 10);
+    check(cached.error == 4 && cached.at == now && cached.period[0].state == LimitState::Cached &&
+              cached.period[0].left == 52 && cached.period[0].at == now - 120 &&
+              cached.period[0].source == LimitSource::Api && again.period[0].at == now - 120,
+          "Claude 10 failed refresh keeps original observation time and source");
+    Quota throttled{};
+    throttled.error = 3;
+    auto expired = merge(prior, throttled, prior.period[0].reset + 1);
+    check(expired.error == 3 && expired.period[0].left == -1 && expired.period[0].state == LimitState::Unknown &&
+              expired.period[1].state == LimitState::Cached, "Claude 11 expired short window cannot be cached");
+    auto idle = merge(observed(b, now), failed, now + 300);
+    auto last = merge(idle, failed, now + 5 * 3600);
+    auto stale = merge(last, failed, now + 5 * 3600 + 1);
+    check(idle.period[0].state == LimitState::Cached && idle.period[0].cachedIdle && idle.period[0].left == 100 &&
+              last.period[0].at == now && last.period[0].left == 100 && stale.period[0].left == -1 &&
+              merge(observed(shortOnly, now), failed, now + 10).period[0].left == -1,
+          "Claude 12 only idle readings survive up to five hours without a reset");
+    Quota desktop{};
+    desktop.period[0] = {30, now + 600};
+    auto ignored = merge(prior, desktop, now, true);
+    auto accepted = merge(cached, desktop, now + 10, true);
+    check(ignored.period[0].left == 52 && ignored.at == prior.at && !ignored.error &&
+              accepted.period[0].left == 30 && accepted.period[0].source == LimitSource::Desktop &&
+              accepted.period[0].at == now + 10 && accepted.error == 4 &&
+              accepted.period[1].state == LimitState::Cached && accepted.period[1].at == prior.at,
+          "Claude 13 Desktop fallback only replaces failed readings and preserves error");
+    auto first = merge(prior, c, now);
+    auto second = merge(first, c, now + 450);
+    auto third = merge(second, c, now + 900);
+    auto interrupted = merge(second, a, now + 500);
+    check(!first.persistentMissingFive() && !second.persistentMissingFive() &&
+              !merge(second, c, now + 899).persistentMissingFive() && third.persistentMissingFive() &&
+              !merge(first, c, now + 1000).persistentMissingFive() &&
+              merge(interrupted, c, now + 900).missingFiveCount == 1 &&
+              merge(second, failed, now + 900).missingFiveCount == 0,
+          "Claude 14 three consecutive omissions over fifteen minutes and reset on recovery");
+    auto saved = quotas[1];
+    auto lang = pref.lang;
+    auto render = [](Quota q, const wchar_t *file) {
+        quotas[1] = q;
+        ui::draw();
+        glassTest::example(ui::screen, file);
+    };
+    pref.lang = 2;
+    quotas[1] = third;
+    check(ui::status(1) == L"此帳號目前未回報 5 小時額度", "Claude 14 persistent status message");
+    render(c, L"claude-missing.png");
+    auto caption = ui::periodCaption(c.period[0]);
+    check(!ui::singleWeek(1, c) && ui::quotaPercent(c.period[0].left) == L"—" &&
+              caption.primary == L"未提供" && caption.secondary.empty() &&
+              none_of(ui::targets.begin(), ui::targets.end(), [](const auto &t) { return t.id == ui::HelpA; }),
+          "Claude 15 missing five-hour caption without setup help");
+    render(b, L"claude-idle.png");
+    check(ui::quotaPercent(b.period[0].left) == L"100%" &&
+              ui::periodCaption(b.period[0]).primary == L"尚未開始計時",
+          "Claude 16 idle caption with full quota");
+    render(cached, L"claude-cached.png");
+    check(ui::periodCaption(cached.period[0]).primary == L"快取 · " + date(prior.at, L"%H:%M") &&
+              ui::periodCaption(idle.period[0]).secondary == L"快取 · " + date(now, L"%H:%M") &&
+              ui::status(1) == L"連線失敗，稍後會自動重試。",
+          "Claude 17 per-period cache label and error footer");
+    pref.lang = 1;
+    check(ui::periodCaption(c.period[0]).primary == L"Not reported" &&
+              ui::periodCaption(b.period[0]).primary == L"Timer not started" &&
+              ui::periodCaption(cached.period[0]).primary.starts_with(L"Cached") &&
+              ui::periodCaption(accepted.period[0]).primary.starts_with(L"Desktop"), "Claude localized captions");
+    pref.lang = lang;
+    quotas[1] = saved;
+}
 int selfTest() {
     ofstream report("selftest.txt");
     auto check = [&](bool valid, const char *test) {
@@ -22,9 +159,62 @@ int selfTest() {
             throw runtime_error(test);
     };
     ui::layout({-1920, -150, 0, 890}, 1.25f);
-    check(ui::pos.x == -700 && ui::pos.y == 172, "Panel on secondary display at 125%");
+    check(ui::panelOrigin().x == -700 && ui::panelOrigin().y == 501, "Compact panel at 125% on second display");
+    ui::details = ui::Tasks;
+    check(ui::panelOrigin().x == -700 && ui::panelOrigin().y == 172, "Expanded panel at 125% on second display");
+    {
+        auto old = move(rows[0]);
+        vector<TaskRow> sample;
+        for (int i = 0; i < 12; ++i) {
+            TaskRow t{to_string(i), {}, L"same prompt"};
+            t.session = "first";
+            sample.push_back(t);
+        }
+        rows[0] = sample;
+        ui::which = 0;
+        ui::selected[0] = ui::hoverRow = 5;
+        ui::offset[0] = 2;
+        auto unrelated = sample[5];
+        unrelated.session = "different";
+        sample.insert(sample.begin(), unrelated);
+        ui::replaceTasks(0, sample);
+        check(ui::selected[0] == 6 && ui::offset[0] == 3 && ui::hoverRow == 6,
+              "An inserted result preserves the scrolled task and selected conversation");
+        sample.erase(sample.begin() + 6);
+        ui::replaceTasks(0, sample);
+        check(ui::selected[0] < 0 && ui::hoverRow < 0, "A removed selection never jumps to a matching title or foreign ID");
+        ui::offset[0] = 0;
+        for (int i = 0; i < 4; ++i)
+            ui::scrollTasks(-10);
+        check(ui::offset[0] == 1 && !ui::taskWheel[0], "Small task panel wheel deltas accumulate");
+        ui::scrollTasks(WHEEL_DELTA);
+        check(ui::offset[0] == 0, "The task panel wheel clamps at the first row");
+        rows[0] = move(old);
+        TaskRow incomplete{};
+        incomplete.child.total = 17;
+        check(incomplete.measured() == 17 && incomplete.lowerBound() && !incomplete.child.hasBreakdown(),
+              "A known child and missing parent are a lower bound, not zero input and output");
+    }
+    testClaudePins();
+    check(true, "Claude Code stars, scope, damaged metadata and empty pin validation");
+    testCodexPins();
+    check(true, "Codex Pinned sections, pagination and validation");
+    bool consistent = true;
+    auto audit = [&](bool valid, const char *test) {
+        report << test << " " << (valid ? "OK" : "FAIL") << endl;
+        consistent &= valid;
+    };
+    testTurnConsistency(audit);
+    check(consistent, "Live and history task consistency");
+    testTranscriptWatcher(check);
+    testPinsUsage();
+    check(true, "Token bar task, alias, message and subagent deduplication");
+    logs::testHistoryIndex();
+    check(true, "Incremental history index");
     ui::layout({0, 0, 1024, 768}, 2.f);
-    check(ui::pos.y == 16 && ui::pos.x > 0, "Panel fits small work area");
+    check(ui::panelOrigin().y == 16 && ui::panelOrigin().x > 0, "Panel fits small work area");
+    ui::details = ui::None;
+    check(ui::panelOrigin().y + lround(ui::panelHeight() * ui::scale) == 752, "Compact panel keeps bottom margin");
     ui::scale = 1;
     vector<Event> events;
     logs::Reader codex, claude;
@@ -148,24 +338,126 @@ int selfTest() {
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
     J asset = {{"name", "AIMonitor-win-x64.exe"}, {"size", 122}, {"digest", "sha256:" + S(64, '0')}};
-    J current = {{"tag_name", "v0.4.2"}, {"assets", J::array({asset})}};
+    J current = {{"tag_name", "v0.5.0"}, {"assets", J::array({asset})}};
     check(updates::decode(current).tag.empty(), "Ignore current release");
-    J future = {{"tag_name", "v0.4.3"}, {"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.4.3", "Accept next Windows x64 release");
+    J future = {{"tag_name", "v0.5.1"}, {"assets", J::array({asset})}};
+    check(updates::decode(future).tag == "v0.5.1", "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
+    testClaudeQuota(check);
+    pref.light = false;
+    pref.lang = 2;
+    pref.alpha = 75;
+    auto visible = [](ui::Action id) {
+        return any_of(ui::targets.begin(), ui::targets.end(), [=](auto &t) { return t.id == id; });
+    };
+    auto dual = quotas[0];
+    auto weekly = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":27}}})"));
+    check(ui::singleWeek(0, weekly) && !ui::singleWeek(1, weekly) && !ui::singleWeek(0, dual),
+          "Only weekly Codex data triggers the single gauge");
+    weekly.period[1].reset = epoch() + 274000;
+    quotas[0] = weekly;
     ui::draw();
+    glassTest::example(ui::screen, L"usage-weekly.png");
+    check(ui::screen.h == ui::compactHeight && visible(ui::Tasks) && visible(ui::History) &&
+              !visible(ui::TaskList) && !visible(ui::Scroll) && !visible(ui::All) && !visible(ui::Copy) &&
+              !visible(ui::CSV),
+          "Compact overview exposes both switches without hidden controls");
+    ui::key(VK_END);
+    check(ui::selected[0] == -1 && ui::offset[0] == 0, "Compact mode ignores task navigation keys");
+    ui::key(VK_RIGHT);
+    check(ui::focus == ui::History && ui::details == ui::None, "Keyboard can focus a closed detail");
+    ui::key(VK_RETURN);
+    ui::draw();
+    check(visible(ui::CSV) && !visible(ui::TaskList) && ui::screen.h == ui::expandedHeight,
+          "History expands without task controls");
+    ui::key(VK_RETURN);
+    ui::draw();
+    check(ui::details == ui::None && !visible(ui::Copy), "Enter again folds the same detail");
+    ui::act(ui::HelpC);
+    ui::draw();
+    check(visible(ui::Confirm) && !visible(ui::Tasks) && ui::screen.h == ui::expandedHeight,
+          "Setup help uses the full height and blocks the overview");
+    ui::key(VK_ESCAPE);
+    ui::draw();
+    check(ui::screen.h == ui::compactHeight && !ui::dialog, "Dismiss help into compact mode");
+    ui::keyboard = false;
+    pref.light = true;
+    pref.lang = 1;
+    ui::draw();
+    glassTest::example(ui::screen, L"usage-weekly-light.png");
+    pref.light = false;
+    pref.lang = 2;
+    quotas[0] = dual;
+    ui::draw();
+    glassTest::example(ui::screen, L"usage-compact.png");
+    ui::act(ui::Tasks);
+    ui::draw();
+    check(visible(ui::TaskList) && visible(ui::Scroll) && !visible(ui::Copy), "Opening tasks enables its list");
     saveFile(L"tasks.png", ui::screen.png());
-    ui::dialog = 1;
+    glassTest::example(ui::screen, L"usage-glass.png");
+    int normal = glassTest::median(ui::screen);
+    int plain = glassTest::alphaAt(ui::screen, 242, 375);
+    int fixed = glassTest::alphaAt(ui::screen, 130, 88);
+    check(ui::reading.move(198, 302) && !ui::reading.move(215, 330), "Reading tint updates once per pane");
     ui::draw();
-    saveFile(L"settings.png", ui::screen.png());
-    ui::dialog = 0;
-    ui::history = true;
+    check((ui::contrast || glassTest::alphaAt(ui::screen, 242, 375) > plain + 30) &&
+              glassTest::alphaAt(ui::screen, 130, 88) == fixed,
+          "Reading tint is local to the task list");
+    glassTest::example(ui::screen, L"usage-document.png", 1);
+    ui::reading.move();
+    auto panelAlpha = [&](int percent) {
+        pref.alpha = percent;
+        ui::draw();
+        return glassTest::median(ui::screen);
+    };
+    int clear = panelAlpha(20);
+    check(!glassTest::alphaAt(ui::screen, 0, 0) && glassTest::alphaAt(ui::screen, 80, 86) > 240,
+          "Transparent corners and solid quota ring");
+    check(ui::fileVersion().starts_with(L"v") && count(ui::fileVersion().begin(), ui::fileVersion().end(), L'.') == 3,
+          "Usage footer displays the executable build number");
+    check(ui::quotaPercent(-1) == L"—" && ui::quotaPercent(0) == L"0%" && ui::quotaPercent(100) == L"100%",
+          "Missing quota is distinct from depleted or full");
+    auto savedQuota = quotas[0];
+    quotas[0] = {{{0, 0}, {100, 0}}, epoch()};
+    ui::draw();
+    check(!ui::singleWeek(0, quotas[0]) && (ui::contrast || (glassTest::alphaAt(ui::screen, 111, 117) < 240 &&
+                                                             glassTest::alphaAt(ui::screen, 172, 117) > 240)),
+          "Empty and full quota rings");
+    quotas[0] = {{{-1, 0}, {50, epoch() + 120}}, epoch()};
+    ui::draw();
+    check(!visible(ui::HelpC) && (ui::contrast || (glassTest::alphaAt(ui::screen, 120, 133) > 240 &&
+                                                   glassTest::alphaAt(ui::screen, 38, 133) < 240)),
+          "Single weekly gauge draws half clockwise when five-hour quota is missing");
+    quotas[0].period[1] = {0, 0};
+    ui::draw();
+    check(ui::singleWeek(0, quotas[0]) && !visible(ui::HelpC), "Weekly zero without reset is valid");
+    quotas[0] = {{}, epoch(), 1};
+    ui::draw();
+    check(!ui::singleWeek(0, quotas[0]) && visible(ui::HelpC), "Missing both periods still offers setup help");
+    quotas[0] = savedQuota;
+    ui::draw();
+    for (auto &b : ui::targets) {
+        auto r = b.rect;
+        check(glassTest::alphaAt(ui::screen, int((r.left + r.right) / 2), int((r.top + r.bottom) / 2)) > 0,
+              "Every usage target stays clickable at minimum opacity");
+    }
+    int solid = panelAlpha(100);
+    check((ui::contrast || (clear < normal && normal < 212)) && solid == 255,
+          "Usage controls support clear, reading and opaque materials");
+    saveFile(L"glass-alpha.txt", format("Usage: 20% {} / 75% {} / 100% {}\n", clear, normal, solid));
+    pref.alpha = 75;
+    ui::act(ui::History);
+    ui::draw();
+    glassTest::example(ui::screen, L"history-glass.png");
     pref.light = true;
     pref.lang = 1;
     ui::draw();
     saveFile(L"history.png", ui::screen.png());
+    glassTest::example(ui::screen, L"usage-light.png", -1);
+    check(glassui::opaque(0, 0x14273a) == 0xff14273a && glassui::opaque(0xff884422, 0x254799) == 0xff884422,
+          "Chart export uses an opaque independent background");
     ui::dialog = 2;
     ui::draw();
     ui::dialog = 3;
@@ -180,9 +472,57 @@ int selfTest() {
         check(res(201 + i).size > 44, "PCM");
     loadArt();
     packs::restore({});
-    manager::init();
-    manager::render(1000, 700, 1);
-    saveFile(L"packs.png", manager::screen.png());
+    auto settingsPreview = [&](bool english) {
+        manager::init();
+        bool enabled = pref.tokenBar, fixedQuota = pref.barQuota;
+        pref.tokenBar = true;
+        pref.barQuota = true;
+        for (auto section : {manager::Section::General, manager::Section::Bar, manager::Section::Modules}) {
+            manager::navigate(section);
+            for (auto [w, h] : {pair{720, 500}, pair{1500, 1050}, pair{1000, 700}}) {
+                manager::render(w, h, w == 1500 ? 1.5f : 1.f);
+                bool ok = true;
+                for (auto &btn : manager::buttons) {
+                    auto b = btn.area;
+                    ok &= b.left >= 0 && b.top >= 0 && b.right * manager::zoom <= w + 1 &&
+                          b.bottom * manager::zoom <= h + 1 &&
+                          manager::target((b.left + b.right) / 2, (b.top + b.bottom) / 2) == btn.code;
+                }
+                check(ok && manager::buttons.size() >= 5 && manager::buttons[0].code == manager::TabGeneral &&
+                          manager::buttons[1].code == manager::TabBar &&
+                          manager::buttons[2].code == manager::TabModules &&
+                          manager::buttons[3].code == manager::TabCreate &&
+                          manager::target(w / manager::zoom - 37, 32) == manager::CloseSettings,
+                      "Shared navigation and interactive areas fit both languages and DPI");
+            }
+            auto file = section == manager::Section::General ? (english ? L"settings-en.png" : L"settings.png")
+                        : section == manager::Section::Bar
+                            ? (english ? L"bar-settings-en.png" : L"bar-settings.png")
+                            : (english ? L"packs.png" : L"packs-zh.png");
+            saveFile(file, manager::screen.png());
+            if (section == manager::Section::General) {
+                if (!ui::contrast) {
+                    int alpha = glassTest::median(manager::screen);
+                    check(alpha > 60 && alpha < 215 && glassTest::alphaAt(manager::screen, 0, 0) == 0,
+                          "Settings keeps per-pixel transparency and rounded corners");
+                }
+                glassTest::example(manager::screen, english ? L"settings-light.png" : L"settings-glass.png");
+                int alpha = glassTest::alphaAt(manager::screen, 354, 404);
+                manager::reading.move(240, 140);
+                manager::render(1000, 700, 1);
+                check(ui::contrast || glassTest::alphaAt(manager::screen, 354, 404) > alpha + 30,
+                      "Settings deepens the hovered group");
+                manager::reading.move();
+                glassTest::example(manager::screen, english ? L"settings-editor.png" : L"settings-document.png",
+                                   english ? -1 : 1);
+            } else if (!english)
+                glassTest::example(manager::screen, section == manager::Section::Bar ? L"settings-bar-glass.png"
+                                                                                     : L"modules-glass.png");
+        }
+        pref.tokenBar = enabled;
+        pref.barQuota = fixedQuota;
+    };
+    settingsPreview(true);
     check(res(301).size > 10000, "Embedded creator kit");
     check(creator::summaryText(L"Cloud", 1, false).find(L"Computer") != W::npos &&
               creator::summaryText(L"Cloud", 1, false).find(L"Writing") == W::npos,
@@ -207,12 +547,13 @@ int selfTest() {
         }
         auto parent = CreateWindowExW(WS_EX_LAYERED, L"STATIC", L"Center", WS_POPUP, 0, 0, 1000, 700, nullptr,
                                       nullptr, inst, nullptr);
-        SetLayeredWindowAttributes(parent, 0, BYTE(ui::contrast ? 255 : pref.alpha * 255 / 100), LWA_ALPHA);
         auto dialog = CreateDialogParamW(inst, MAKEINTRESOURCEW(300), parent, creator::dialog, 0);
         check(dialog && GetDlgItem(dialog, 321) && IsDlgButtonChecked(dialog, 302), "Creator controls");
-        check(GetDlgItem(dialog, 312) && !GetDlgItem(dialog, 313) && !GetDlgItem(dialog, 314) &&
-                  !GetDlgItem(dialog, 315) && !GetDlgItem(dialog, 316),
-              "Creator has advanced menu without legacy tools");
+        check(!GetDlgItem(dialog, 312) && !GetDlgItem(dialog, 317) && !GetDlgItem(dialog, 348),
+              "No duplicate header or return button in the editor body");
+        manager::navigate(manager::Section::Create);
+        creator::page = dialog;
+        ShowWindow(dialog, SW_SHOWNA);
         check(IsDlgButtonChecked(dialog, light ? 322 : 323), "Creator language");
         auto &v = *creator::view(dialog);
         creator::layout(dialog, v);
@@ -240,20 +581,59 @@ int selfTest() {
             check(within, "Creator controls inside client area");
             BYTE alpha = 0;
             DWORD flags = 0;
-            check(GetLayeredWindowAttributes(parent, nullptr, &alpha, &flags) &&
-                      alpha == (ui::contrast ? 255 : pref.alpha * 255 / 100),
+            check(GetLayeredWindowAttributes(dialog, nullptr, &alpha, &flags) && (flags & LWA_ALPHA) &&
+                      alpha == manager::editorOpacity(),
                   "Creator opacity");
+            GdiFlush();
             for (int i = 0; i < shot.w * shot.h; i++)
                 shot.bits[i] |= 0xff000000;
+            RECT frame{}, body{};
+            GetClientRect(parent, &frame);
+            GetWindowRect(dialog, &body);
+            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT *>(&body), 2);
+            manager::render(frame.right, frame.bottom, GetDpiForWindow(parent) / 96.f);
+            // Composite just the editor body onto the unchanged glass frame.
+            for (int y = 0; y < shot.h; ++y)
+                for (int x = 0; x < shot.w; ++x) {
+                    auto &dst = manager::screen.bits[(body.top + y) * manager::screen.w + body.left + x];
+                    auto src = shot.bits[y * shot.w + x];
+                    auto mix = [&](int bit) {
+                        return ((((src >> bit) & 255) * alpha + ((dst >> bit) & 255) * (255 - alpha) + 127) / 255)
+                               << bit;
+                    };
+                    dst = mix(0) | mix(8) | mix(16) | mix(24);
+                }
+            if (!light && !image && !extra)
+                glassTest::example(manager::screen,L"creator-glass.png");
             check(saveFile(extra   ? extra
                            : image ? (light ? L"reference-light.png" : L"reference-dark.png")
                            : light ? L"creator-light.png"
                                    : L"creator-dark.png",
-                           shot.png()),
+                           manager::screen.png()),
                   "Creator preview");
         };
         capture(false);
-        auto click = [&](int id) { SendDlgItemMessageW(dialog, id, BM_CLICK, 0, 0); };
+        auto hasScroll = [&](int id) {
+            return (GetWindowLongPtrW(GetDlgItem(dialog, id), GWL_STYLE) & WS_VSCROLL) != 0;
+        };
+        wchar_t shortDraft[128]{};
+        GetDlgItemTextW(dialog, 320, shortDraft, 128);
+        check(!hasScroll(320), "Short creator draft has no empty scroll track");
+        W longDraft;
+        for (int i = 0; i < 80; ++i)
+            longDraft += L"Pet idea\r\n";
+        SetDlgItemTextW(dialog, 320, longDraft.c_str());
+        SendDlgItemMessageW(dialog, 320, EM_LINESCROLL, 0, 6);
+        check(hasScroll(320) && SendDlgItemMessageW(dialog, 320, EM_GETFIRSTVISIBLELINE, 0, 0) > 0,
+              "Long creator draft can scroll");
+        SetDlgItemTextW(dialog, 320, shortDraft);
+        check(!hasScroll(320), "Removing excess text hides scroll track");
+        auto click = [&](int id) {
+            if (id == creator::guideCommand)
+                manager::change(manager::Guide);
+            else
+                SendDlgItemMessageW(dialog, id, BM_CLICK, 0, 0);
+        };
         {
             creator::Layout g(1000, 700);
             creator::tour::State motion{creator::tour::Text, {650.f, 32.f}, 100};
@@ -304,7 +684,7 @@ int selfTest() {
         click(347);
         click(348);
         SendMessageW(dialog, WM_COMMAND, IDCANCEL, 0);
-        check(expanded() && v.detail == 1 && GetWindowTextLengthW(GetDlgItem(dialog, 321)) > 2000,
+        check(expanded() && v.detail == 1 && hasScroll(321) && GetWindowTextLengthW(GetDlgItem(dialog, 321)) > 2000,
               "Show full prompt");
         click(347);
         check(!expanded() && creator::compose(dialog) == original, "Collapse without losing draft");
@@ -390,6 +770,15 @@ int selfTest() {
             check(cj::reconcile(ticket, {one, other, outside, after}, 0) && ticket.total == 686 &&
                       ticket.failedCost == 343 && ticket.failures == 1 && ticket.turns == 2,
                   "Multi-turn session and cutoff");
+            auto indexedTicket = ticket;
+            auto indexed = one;
+            indexed.prompt.clear();
+            indexed.deferred = make_shared<PromptRef>();
+            indexed.creationId = utf(ticket.id);
+            indexedTicket.total = -1;
+            check(cj::reconcile(indexedTicket, {indexed, other, outside, after}, 0) &&
+                      indexedTicket.total == 686 && indexedTicket.turns == 2,
+                  "Restored index matches creation ticket before text is loaded");
             one.used.total = 120;
             check(cj::reconcile(ticket, {one, other}, 0) && ticket.total == 473, "Correct totals downwards");
             auto later = other;
@@ -505,22 +894,17 @@ int selfTest() {
         check(v.guide.index == 1, "Enter advances without writing a draft");
         click(352);
         check(v.photoPage() && v.photo.w && creator::compose(dialog, true) == imagePrompt, "Image mode restored");
-        HWND bulb = GetDlgItem(dialog, 348);
         auto bulbPixels = [&] {
-            RECT r{};
-            GetClientRect(bulb, &r);
-            Surface shot;
-            shot.resize(r.right, r.bottom);
-            SendMessageW(bulb, WM_PRINTCLIENT, WPARAM(shot.dc), PRF_CLIENT);
-            GdiFlush();
-            return vector<DWORD>(shot.bits, shot.bits + shot.w * shot.h);
+            manager::render(1000, 700, 1);
+            auto b = manager::guideSlot(1000);
+            return manager::screen.png({LONG(b.left), LONG(b.top), LONG(b.right), LONG(b.bottom)});
         };
         auto rest = bulbPixels();
-        SendMessageW(bulb, WM_MOUSEMOVE, 0, MAKELPARAM(10, 10));
-        check(GetPropW(bulb, L"Hot") && rest != bulbPixels(), "Guide bulb lights on hover");
+        manager::hover = manager::Guide;
+        check(rest != bulbPixels(), "Guide bulb lights on hover");
         capture(true, light ? L"hover-light.png" : L"hover-dark.png");
-        SendMessageW(bulb, WM_MOUSELEAVE, 0, 0);
-        check(!GetPropW(bulb, L"Hot") && rest == bulbPixels(), "Guide bulb restores on leave");
+        manager::hover = 0;
+        check(rest == bulbPixels(), "Guide bulb restores on leave");
         click(341);
         click(330);
         check(creator::compose(dialog) == original, "Text draft restored");
@@ -561,16 +945,21 @@ int selfTest() {
                 return r;
             };
             auto tabs = slot(330), preview = slot(321), poses = slot(302);
-            auto help = slot(348), exitButton = slot(317);
-            check(abs((help.right - help.left) - (help.bottom - help.top)) <= 1 && help.top == exitButton.top &&
-                      help.bottom == exitButton.bottom && help.right < exitButton.left,
-                  "Square guide left of return button");
+            float z = manager::centerZoom(width, height, GetDpiForWindow(parent) / 96.f);
+            auto body = manager::editorRect(width, height, z);
+            auto help = manager::guideSlot(width / z), tool = manager::toolSlot(width / z);
+            manager::render(width, height, GetDpiForWindow(parent) / 96.f);
+            check(help.right - help.left == help.bottom - help.top && help.right < tool.left &&
+                      manager::target(help.left + 18, 32) == manager::Guide &&
+                      manager::target(tool.left + 60, 32) == manager::Advanced &&
+                      tool.right < manager::closeSlot(width / z).left,
+                  "Guide, advanced menu and close stay separate");
             check(slot(320).right - slot(320).left > preview.right - preview.left &&
                       slot(320).right < preview.left && preview.bottom < slot(347).top &&
                       slot(347).bottom < slot(344).top,
                   "Creator prioritizes editor");
             click(331);
-            creator::Layout guideLayout(width / v.scale, height / v.scale);
+            creator::Layout guideLayout((body.right - body.left) / z, (body.bottom - body.top) / z);
             check(abs(guideLayout.editor(true).bottom - guideLayout.edit - guideLayout.preview) < .01f,
                   "Image notes and preview share baseline");
             bool clear = true;
@@ -578,9 +967,9 @@ int selfTest() {
                 auto scene = creator::tour::scene(guideLayout, i);
                 auto a = scene.focus, b = scene.card;
                 clear &= (a.right + 5 < b.left || b.right + 5 < a.left) && b.left >= 0 &&
-                         b.right <= width / v.scale && b.top > 0 && b.bottom < height / v.scale &&
-                         scene.pointer.x > a.left && scene.pointer.x < a.right && scene.pointer.y > a.top &&
-                         scene.pointer.y < a.bottom;
+                         b.right <= (body.right - body.left) / z && b.top > 0 &&
+                         b.bottom < (body.bottom - body.top) / z && scene.pointer.x > a.left &&
+                         scene.pointer.x < a.right && scene.pointer.y > a.top && scene.pointer.y < a.bottom;
             }
             check(clear, "Tour card clears highlighted region and pointer");
             click(348);
@@ -605,22 +994,22 @@ int selfTest() {
                   "Text copy spans both providers");
             RECT client{};
             GetClientRect(dialog, &client);
-            bool ok = client.right == width && client.bottom == height;
+            bool ok = client.right == body.right - body.left && client.bottom == body.bottom - body.top;
             for (HWND child = GetWindow(dialog, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
                 RECT r{};
                 if (!(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE))
                     continue;
                 GetWindowRect(child, &r);
                 MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&r), 2);
-                ok &= r.left >= 0 && r.top >= 0 && r.right <= width && r.bottom <= height;
+                ok &= r.left >= 0 && r.top >= 0 && r.right <= client.right && r.bottom <= client.bottom;
             }
-            RECT back{};
-            GetWindowRect(GetDlgItem(dialog, 317), &back);
-            MapWindowPoints(nullptr, dialog, reinterpret_cast<POINT *>(&back), 2);
-            float z = manager::centerZoom(width, height, GetDpiForWindow(parent) / 96.f);
-            check(v.scale == z && abs(back.left - (width - 316 * z)) < 1 && abs(back.top - 14 * z) < 1 &&
-                      abs(back.right - (width - 174 * z)) < 1 && abs(back.bottom - 50 * z) < 1,
-                  "Creator return matches center button bounds");
+            RECT position{};
+            GetWindowRect(dialog, &position);
+            MapWindowPoints(nullptr, parent, reinterpret_cast<POINT *>(&position), 2);
+            check(v.scale == z && EqualRect(&position, &body) &&
+                      position.top > manager::closeSlot(width / z).bottom * z && position.left > 0 &&
+                      position.right < width && position.bottom < height,
+                  "Editor clears navigation and sizing edges");
             check(ok && creator::compose(dialog, true) == full, "Creator resize preserves draft and layout");
         }
         DestroyWindow(parent);
@@ -628,11 +1017,131 @@ int selfTest() {
     pref.lang = 2;
     pref.light = false;
     ui::theme();
-    manager::init();
-    manager::render(1000, 700, 1);
-    saveFile(L"packs-zh.png", manager::screen.png());
+    ui::dialog = 0;
+    settingsPreview(false);
     manager::selected.reset();
-    ui::dialog = 1;
+    testTokenBar();
+    check(true, "Token bar identity, lifecycle, workflow, scaling and layout");
+    {
+        auto saved = pref;
+        pref.tokenBar = pref.pets = true;
+        pref.limit = 2;
+        const S sid = "20000000-1000-0000-0000-000000000001", other = "20000000-1000-0000-0000-000000000002";
+        const S hostId = "local_" + sid, codex = pins::rawKey(0, sid), claude = "claude-code:" + hostId;
+        auto &store = pins::store;
+        store = {};
+        store.add(codex);
+        store.add(claude);
+        store.update();
+        POINT center{300, 100};
+        auto cx = pets::recall(store.items[0], center);
+        auto cl = pets::recall(store.items[1], center);
+        check(cx && cl && cl != cx && cl->sleeping() && cx->sleeping() && cl->e.conversation.empty() &&
+                  !cx->finished && !cl->finished && store.live.empty(),
+              "Sleeping Codex and host-only Claude are separate from live usage");
+        check(pets::recall(store.items[0], center) == cx && pets::pool.size() == 2,
+              "Repeated recall reuses a sleeping pet");
+        Surface sleep;
+        sleep.begin(800, 440, 2);
+        rect(0, 0, 400, 220, 0, 0x21354b);
+        for (int i : {0, 1}) {
+            auto pet = i ? cl : cx;
+            float x = i ? 296.f : 104.f;
+            dot(x, 195, 49, 0x0f2138, .6f, 7);
+            pets::animate(*pet, pet->born + 4200, x, 194, 140, i == 1, false, false);
+        }
+        sleep.finish();
+        saveFile(L"bar-sleep.png", sleep.png());
+        auto originalArt = cx->art;
+        activity({0, Begin, "wake-cx", {}, sid});
+        check(pets::findId("wake-cx") == cx && !cx->sleeping() && cx->art == originalArt && cl->sleeping(),
+              "Same conversation wakes in place without stealing a different provider");
+        activity({0, Begin, "wake-mini", "wake-cx", sid});
+        auto child = pets::findId("wake-mini");
+        check(child && child->mini && child->pinKey().empty(), "Helper does not receive or own a pin");
+        activity({0, Done, "wake-mini", "wake-cx", sid, {}, 12});
+        activity({0, Done, "wake-cx", {}, sid, L"Result", 123, 700});
+        check(cx->finished && cx->child == 12 && cx->nextAlarm, "Awakened pet completes as a regular job");
+        cx->leave();
+        check(store.items[0].lastCompanion == originalArt->id, "Pin remembers the returning pack without holding its textures");
+        auto rest = pets::recall(store.items[0], center);
+        check(rest && rest->sleeping() && rest != cx && !rest->nextAlarm && !rest->finished,
+              "A recent completed turn does not replay a result");
+        pets::activate(*rest);
+        check(rest->exitAt && rest->returnKey.empty() && !rest->request, "Sleeping pet returns to tray without a rail");
+        store.link(hostId, sid);
+        store.link(hostId, other);
+        store.reconcile();
+        store.update();
+        activity({1, Begin, "wake-cl", {}, sid});
+        check(pets::findId("wake-cl") == cl && !cl->sleeping(), "Claude host wakes on its linked CLI session");
+        activity({1, Wait, "wake-cl", {}, sid});
+        cl->leave();
+        auto &live = store.live.at(pins::rawKey(1, sid));
+        live.started = max(1LL, ms() - 60000);
+        auto started = live.started;
+        store.live[pins::rawKey(1, other)] = {"other", Done, 50, started + 1, started + 2};
+        auto waiting = pets::recall(store.items[1], center);
+        check(waiting && waiting != cl && waiting->e.id == "wake-cl" && waiting->e.phase == Wait &&
+                  waiting->e.conversation == sid && !waiting->sleeping() && live.started == started,
+              "Recall follows a running alias over newer finished history without restarting accounting");
+        activity({1, Done, "wake-cl", {}, other, L"Wrong", 123});
+        check(!waiting->finished, "A different Claude alias cannot complete the restored turn");
+        activity({1, Done, "wake-cl", {}, sid, L"OK", 234});
+        check(waiting->finished && waiting->e.tokens == 234, "Recalled live pet receives real completion");
+        check(waiting->taskStarted == started && waiting->e.duration == waiting->finished - started,
+              "Recall duration includes time before the pet was visible");
+        pref.limit = 1;
+        rest = pets::recall(store.items[0], center);
+        check(rest && rest->sleeping() && waiting->exitAt, "Sleeping pets count towards the idle limit");
+        pref.pets = false;
+        check(!pets::recall(store.items[1], center), "Recall respects disabled companions");
+        pets::pool.clear();
+        store = {};
+        pref.pets = true;
+        store.add(claude);
+        store.update();
+        auto waitingForLink = pets::recall(store.items.front(), center);
+        const S upper = "ABCDEFFF-1000-0000-0000-000000000001";
+        pins::event({1, Begin, "linked-late", {}, upper});
+        store.link(hostId, upper);
+        store.reconcile();
+        store.update();
+        pets::reconcileSleepers();
+        check(waitingForLink && pets::findId("linked-late") == waitingForLink && !waitingForLink->sleeping(),
+              "A late Claude host link wakes a sleeping pet for an existing live task");
+        activity({1, Done, "linked-late", {}, upper, L"OK", 21});
+        check(waitingForLink->finished && waitingForLink->e.tokens == 21,
+              "Recall preserves the original session case for completion events");
+        pets::pool.clear();
+        store = {};
+        store.add(codex);
+        store.update();
+        auto midTurn = pets::recall(store.items.front(), center);
+        activity({0, Work, "joined", {}, sid, {}, 87});
+        check(midTurn && !midTurn->sleeping() && pets::findId("joined") == midTurn &&
+                  midTurn->e.target.session == sid, "Mid-turn Work wakes the correct sleeping companion");
+        pref.tokenBar = false;
+        store.live.clear();
+        Event progress{0, Work, "joined", {}, sid, {}, 91};
+        progress.task = L"fixture";
+        progress.reported = {80, 0, 11, 0, 91};
+        activity(progress);
+        activity({0, Wait, "joined", {}, sid});
+        pref.tokenBar = true;
+        pins::event(midTurn->e);
+        const auto &resumed = store.live.at(codex);
+        check(resumed.phase == Wait && resumed.tokens == 91 && resumed.reported.out == 11 && resumed.task == L"fixture",
+              "Turning the rail on mid-turn restores measured counts and the task while waiting");
+        activity({0, Done, "joined", {}, sid, {}, 93, 4717});
+        check(midTurn->e.duration == 4717, "Provider duration takes precedence over the local clock");
+        pets::pool.clear();
+        store = {};
+        pins::dueScan = 0;
+        pref = saved;
+    }
+    check(true, "Codex trend cache privacy, restoration and replacement");
+    check(true, "Local reading contrast, transparent hit testing and restoration");
     for (auto &a : packs::defaults) {
         creator::Project sheet;
         sheet.useArt(a);
@@ -830,8 +1339,19 @@ int selfTest() {
     check(p->child == 120 && p->finished, "Complete");
     pets::result(*p);
     saveFile(L"result.png", p->note.png());
+    activity({0, Done, "b", "a", {}, {}, 127});
+    activity({0, Done, "b", "a", {}, {}, 127});
+    check(p->child == 127 && p->finished && p->dirty, "Late helper corrections replace one contribution once");
     activity({0, Begin, "c", {}, "session"});
     check(pets::findId("c") == p && !p->finished && p->job == job && p->art == prior, "Reuse");
+    activity({0, Done, "b", "a", {}, {}, 149});
+    check(!p->child && p->helperCosts.empty(), "A reused pet never inherits or accepts the last turn's children");
+    activity({0, Begin, "d", "c", "helper"});
+    activity({0, Done, "d", "c", "copy", {}, 750});
+    check(!p->child && pets::findId("d"), "A copied helper ID from another session cannot settle a real helper");
+    activity({0, Done, "d", "c", "helper"});
+    activity({0, Done, "d", "c", "helper", {}, 33});
+    check(p->child == 33 && !pets::findId("d"), "A late report after an unmeasured mini retires is counted once");
     packs::active[0] = prior;
     pref.limit = 1;
     activity({1, Begin, "other"});

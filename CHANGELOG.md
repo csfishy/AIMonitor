@@ -1,5 +1,13 @@
 # AI Monitor
 
+## [v0.5.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.0) · 2026-12-20
+
+- Pin local conversations in a right-edge token bar. Follow Codex pins or optionally import starred Claude Code conversations. Arrange Claude pins locally.
+- Hover to switch tasks and inspect per-turn totals, input, output, linked helpers and trends. Optional quota rings stay above the scrolling list and show reset times on hover.
+- Double-click a pin to recall its companion. Idle companions sleep until work resumes. Dismissals return to a visible pin or the tray.
+- Use a compact quota panel, collapsible tasks and history, and a shared glass settings window. Distinguish missing, idle and cached Claude quota readings.
+- Reuse unchanged local history on startup. Cached Codex trends appear while the index refreshes.
+
 ## [v0.4.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.4.2) · 2026-12-18
 
 - Import, preview, favorite and export local companion packs. Choose a fixed character or a random selection for each provider.
