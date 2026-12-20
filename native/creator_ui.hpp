@@ -12,6 +12,7 @@ bool advanced(HWND w) {
     auto menu = CreatePopupMenu();
     require(menu != nullptr, "Cannot create menu");
     auto title = tr(L"Export developer templates (.zip)…", L"匯出開發範本 (.zip)…");
+    AppendMenuW(menu, MF_STRING, 2, tr(L"Submit a companion…", L"投稿精靈模組…").c_str());
     AppendMenuW(menu, MF_STRING, 1, title.c_str());
     auto center = GetParent(w);
     RECT client{};
@@ -23,6 +24,8 @@ bool advanced(HWND w) {
     int choice =
         TrackPopupMenu(menu, TPM_RIGHTALIGN | TPM_RETURNCMD | TPM_NONOTIFY, anchor.x, anchor.y, 0, w, nullptr);
     DestroyMenu(menu);
+    if (choice == 2)
+        manager::submit::action(manager::SubmitFile);
     return choice == 1;
 }
 // Read the exact offline kit shipped with this build. No user files or account data.

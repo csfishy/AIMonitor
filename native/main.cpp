@@ -20,6 +20,10 @@
 #include "manager.hpp"
 #include "creator_ui.hpp"
 #include "test.hpp"
+#include "gallery_check.hpp"
+#include "community_check.hpp"
+#include "submission_check.hpp"
+#include "moderation_check.hpp"
 NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
 bool installed = false;
@@ -1097,12 +1101,24 @@ int usageHelp(int code) {
                                    "  --creator                  Open the companion creator\r\n"
                                    "  --preview-pack FILE        Preview a companion\r\n"
                                    "  --list-actions             List supported actions\r\n"
+                                   "  --review-center           Open the private reviewer workspace\r\n"
+                                   "  --demo-review             Practice with a temporary inbox\r\n"
+                                   "  --moderation-check        Exercise review decisions offline\r\n"
+                                   "  --validate-revision DIR   Verify a local revision and print JSON\r\n"
+                                   "  --demo-submission         Practice submitting with a temporary pack\r\n"
+                                   "  --submission-check        Test private review ZIPs offline\r\n"
+                                   "  --validate-submission ZIP  Inspect a pending ZIP and print JSON\r\n"
                                    "  --validate-pack PATH       Validate a folder or .aimon-pet\r\n"
                                    "  --missing-actions PATH     Report missing actions\r\n"
                                    "  --contact-sheet PATH       Render the contact sheet\r\n"
                                    "  --init-pack PNG --output FOLDER\r\n"
                                    "  --pack FOLDER --output FILE.aimon-pet\r\n"
                                    "  --demo | --demo-center     Optional: --pack FILE\r\n"
+                                   "  --demo-gallery      Open Explore in a temporary session\r\n"
+                                   "  --demo-community    Try sample community packs in memory\r\n"
+                                   "  --demo-gallery-update     Try updating a temporary companion\r\n"
+                                   "  --community-check  Test community browsing with offline fixtures\r\n"
+                                   "  --gallery-check     Test public downloads in a temporary library\r\n"
                                    "  --self-test | --scan-check | --smoke-test [--pack FILE]\r\n";
     auto id = code ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE;
     HANDLE h = GetStdHandle(id);
@@ -1141,12 +1157,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return usageHelp(2);
         restart = DWORD(number);
     }
-    bool validate = op == L"--validate-pack" || op == L"--missing-actions" || op == L"--contact-sheet" ||
+    bool validate = op == L"--validate-revision" || op == L"--validate-submission" || op == L"--validate-pack" || op == L"--missing-actions" || op == L"--contact-sheet" ||
                     op == L"--list-actions" || op == L"--pack" || op == L"--init-pack";
     bool viewer = op == L"--preview-pack";
     bool creatorOnly = op == L"--creator";
     bool smoke = op == L"--smoke-test";
-    bool centerDemo = op == L"--demo-center" || viewer || creatorOnly;
+    bool submissionDemo = op == L"--demo-submission";
+    bool reviewMode = op == L"--review-center" || op == L"--demo-review";
+    bool galleryDemo = reviewMode || submissionDemo || op == L"--demo-gallery" || op == L"--demo-gallery-update" || op == L"--demo-community";
+    if (galleryDemo && argc != 2)
+        return usageHelp(2);
+    bool centerDemo = op == L"--demo-center" || viewer || creatorOnly || galleryDemo;
     bool preview =
         viewer || (argv && argc == 4 && (op == L"--demo" || centerDemo || smoke) && W(argv[2]) == L"--pack");
     fs::path selectedPack, output;
@@ -1155,6 +1176,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (argc != 5 || W(argv[3]) != L"--output")
                 return 2;
             output = argv[4];
+        } else if (op == L"--validate-revision" && argc == 5 && W(argv[3]) == L"--against") {
+            output = fs::absolute(argv[4]);
         } else if (argc != (op == L"--list-actions" ? 2 : 3))
             return 2;
         if (argc > 2)
@@ -1163,17 +1186,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         selectedPack = argv[3];
     if ((op == L"--demo" || op == L"--demo-center" || smoke) && argc != 2 && !preview)
         return 2;
-    bool scan = op == L"--scan-check", self = op == L"--self-test";
+    bool liveGallery = op == L"--gallery-check";
+    bool reviewCheck = op == L"--moderation-check";
+    bool submissionCheck = op == L"--submission-check";
+    bool communityCheck = op == L"--community-check";
+    bool scan = op == L"--scan-check", self = op == L"--self-test" || liveGallery || communityCheck || submissionCheck || reviewCheck;
     if ((creatorOnly || scan || self) && argc != 2)
         return usageHelp(2);
     if (argc != 1 && !validate && !centerDemo && !smoke && op != L"--demo" && !scan && !self && !restart)
         return usageHelp(2);
     demo = centerDemo || op == L"--demo" || smoke;
     testing = validate || scan || self;
+    // Review modes use the offline renderer, but never share activation.
+    // Redirect a second launch only to the same kind of review desk.
+    const wchar_t *hostName = op == L"--review-center" ? L"ReviewCenter" :
+                              op == L"--demo-review" ? L"ReviewPractice" : demo ? L"Demo" : L"Native";
+    const W mutexName = W(L"Local\\AiMonitorNative") + (demo ? hostName : L"");
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        bool updateHandoff = false;
         if (restart) {
             Handle old(OpenProcess(SYNCHRONIZE, FALSE, restart));
+            updateHandoff = updates::updaterParent(restart);
             if (old.h && WaitForSingleObject(old.h, 30000) != WAIT_OBJECT_0)
                 return 2;
         }
@@ -1181,10 +1215,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!testing && !viewer && !creatorOnly) {
             // Refuse to monitor if the mutex is inaccessible. A sandbox may
             // also have a private kernel namespace but share the desktop.
-            lock.h =
-                CreateMutexW(nullptr, FALSE, demo ? L"Local\\AiMonitorNativeDemo" : L"Local\\AiMonitorNative");
+            lock.h = CreateMutexW(nullptr, FALSE, mutexName.c_str());
             DWORD err = GetLastError();
-            HWND existing = FindWindowW(L"AiNative.Host", demo ? L"Demo" : L"Native");
+            HWND existing = FindWindowW(L"AiNative.Host", hostName);
             if (existing || (lock.h && err == ERROR_ALREADY_EXISTS)) {
                 if (smoke)
                     return 4;
@@ -1196,11 +1229,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 return 4;
         }
         verify(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
-        initData();
+        initData(galleryDemo);
         if (scan)
             return checkScan();
         graphics();
-        if (creatorOnly || viewer) {
+        if (creatorOnly || viewer || op == L"--review-center") {
             auto appearance = loadJson(storage / L"panel-appearance.json");
             pref.light = flag(appearance, "Light", false);
             pref.alpha = clamp(int(val(appearance, "Opacity", 100)), 20, 100);
@@ -1208,10 +1241,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         if (demo)
             packs::restore({});
+        if (op == L"--validate-revision")
+            return validateRevisionCli(selectedPack,output);
+        if (reviewCheck)
+            return testModeration();
+        if (op == L"--validate-submission")
+            return validateSubmission(selectedPack);
+        if (submissionCheck)
+            return testSubmissions();
         if (validate)
             return creator::cli(op, selectedPack, output);
         if (preview)
             packs::preview(fs::absolute(selectedPack));
+        if (communityCheck)
+            return testCommunityGallery();
+        if (liveGallery)
+            return galleryCheck();
         if (testing)
             return selfTest();
         if (!demo)
@@ -1233,7 +1278,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         reg(tokenbar::klass, tokenbar::proc, CS_DBLCLKS);
         reg(tokenbar::quotaTip::klass, tokenbar::quotaTip::proc);
         reg(manager::klass, manager::proc);
-        host = CreateWindowExW(WS_EX_TOOLWINDOW, L"AiNative.Host", demo ? L"Demo" : L"Native", WS_POPUP, 0, 0, 0,
+        host = CreateWindowExW(WS_EX_TOOLWINDOW, L"AiNative.Host", hostName, WS_POPUP, 0, 0, 0,
                                0, nullptr, nullptr, inst, nullptr);
         panel = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"AiNative.Panel", L"AI Monitor",
                                 WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
@@ -1241,8 +1286,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return 3;
         if (demo)
             demoData();
-        refreshTray();
-        SetTimer(host, 6, 5000, nullptr);
+        if (!galleryDemo) {
+            refreshTray();
+            SetTimer(host, 6, 5000, nullptr);
+        }
         if (demo) {
             if (smoke) {
                 resultCode = 1;
@@ -1251,8 +1298,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (centerDemo) {
                 ui::theme();
                 ui::layout(workArea(cursor()), dpiAt(cursor()));
-                manager::viewerOnly = viewer || creatorOnly;
+                manager::viewerOnly = viewer || creatorOnly || galleryDemo;
+                if (reviewMode)
+                    manager::review::start(op == L"--demo-review");
+                else if (galleryDemo && !submissionDemo) {
+                    gallery::browser.demoUpdate = op == L"--demo-gallery-update";
+                    gallery::browser.demoCommunity = true;
+                    gallery::browser.enter({}, gallery::browser.demoUpdate ? "org.aimonitor.luna" : "",
+                                           false, op == L"--demo-community");
+                }
                 manager::open(creatorOnly ? manager::Section::Create : manager::Section::Modules);
+                if (galleryDemo && !manager::window) {
+                    manager::review::stop();
+                    return 3;
+                }
+                if (reviewMode)
+                    manager::review::update();
+                if (submissionDemo)
+                    manager::submit::example();
                 if (viewer && manager::window) {
                     manager::reveal(packs::library.selected(packs::installed[0].empty() ? 1 : 0));
                     InvalidateRect(manager::window, nullptr, FALSE);
@@ -1275,6 +1338,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             SetTimer(host, 3, 15000, nullptr);
             SetTimer(host, 7, 18000, nullptr);
             SetTimer(host, 4, 86400000, nullptr);
+            if (updateHandoff)
+                updates::finishRestart();
         }
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -1296,8 +1361,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        manager::review::stop();
         ExitProcess(int(msg.wParam));
     } catch (const exception &e) {
+        manager::review::stop();
         if (validate)
             saveFile(L"pack-report.json",
                      J{{"valid", false}, {"error", e.what()}}.dump(2, 32, false, J::error_handler_t::replace));

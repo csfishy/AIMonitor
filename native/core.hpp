@@ -161,12 +161,21 @@ S readFile(const fs::path &p) {
     return S(istreambuf_iterator<char>(f), {});
 }
 bool saveFile(const fs::path &p, const S &s) {
+    // A failed rename (for example a locked settings file) must not leave
+    // a partial write behind or remove another writer's staging file.
+    static atomic<unsigned> serial{};
     auto t = p;
-    t += L".tmp." + to_wstring(GetCurrentProcessId());
-    ofstream f(t, ios::binary);
-    f.write(s.data(), s.size());
-    f.close();
-    return f.good() && MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    t += format(L".tmp.{}.{}.{}", GetCurrentProcessId(), ms(), ++serial);
+    HANDLE h = CreateFileW(t.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    bool ok = s.size() <= MAXDWORD && WriteFile(h, s.data(), DWORD(s.size()), &written, nullptr) &&
+              written == s.size();
+    if (CloseHandle(h) && ok && MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return true;
+    DeleteFileW(t.c_str());
+    return false;
 }
 J loadJson(const fs::path &p) {
     auto j = parse(readFile(p));
@@ -265,7 +274,7 @@ struct Quota {
 Quota quotas[2];
 vector<Sample> hist[2];
 const wchar_t *histories[] = {L"usage-history.json", L"claude-usage-history.json"};
-void initData() {
+void initData(bool galleryDemo) {
     wchar_t path[32768];
     GetModuleFileNameW(nullptr, path, 32768);
     exe = path;
@@ -279,7 +288,8 @@ void initData() {
     fs::path base = env(L"LOCALAPPDATA");
     storage = base / L"AiMonitorNative";
     if (demo || testing) {
-        pref.lang = 2;
+        // The packaged gallery demos follow Windows without accessing saved preferences.
+        pref.lang = galleryDemo ? 0 : 2;
         pref.light = false;
         return;
     }

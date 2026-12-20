@@ -1,4 +1,4 @@
-# AI Monitor 原生 C++ 版 v0.5.1
+# AI Monitor 原生 C++ 版 v0.7.3
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
 
@@ -35,7 +35,7 @@
 
 ![操作指南示範創作方案](../docs/screenshots/v050-tour-plan.png)
 
-建立草稿或複製提示詞會將規格、草稿和參考圖副本保留在 `%LOCALAPPDATA%\AiMonitorNative\Creations`。送出前請確認所選 AI 可以讀取這些檔案。一般模式會依創作識別碼配對本機任務紀錄。可匯出模組檔分享，請先檢查內含素材及授權。此版尚未開放雲端投稿。[模組規格](PACKS.zh-TW.md)
+建立草稿或複製提示詞會將規格、草稿和參考圖副本保留在 `%LOCALAPPDATA%\AiMonitorNative\Creations`。送出前請確認所選 AI 可以讀取這些檔案。一般模式會依創作識別碼配對本機任務紀錄。可匯出模組檔分享，請先檢查內含素材及授權。如要投稿，請在「精靈模組」選取自己創作的本機作品，按「投稿」。也可以在「創作與分享 → 進階功能 → 投稿精靈模組」選擇檔案。填寫署名、授權和至少一種語言的簡介，按「驗證模組」，檢查後確認散布權，再儲存待審 ZIP。請私下交給審核者，或存到雙方約定的私人共享資料夾。程式不會自動上傳或公開作品。[模組規格](PACKS.zh-TW.md)
 
 手動更新前請先結束所有舊版系統匣程序。`--help`、`-h`、`/?` 只顯示說明，未知參數不再啟動監測。
 
@@ -77,7 +77,7 @@
 
 一般模式首次啟動會從 `%LOCALAPPDATA%\AiMonitor` 複製已有的面板偏好、額度歷史、通知與更新設定至 `%LOCALAPPDATA%\AiMonitorNative`，缺少的檔案才會複製。開機啟動分開使用目前使用者的 Run 項目 `AIMonitorNative`。程式使用原有 Codex / Claude 登入環境，與原版共用供應商的登入狀態。Claude 到期時會嘗試透過已安裝的 CLI 更新授權。任務內容不會上傳到 GitHub。
 
-保留自動及手動檢查 GitHub 發行版本的功能。只接受版本較新的 `AIMonitor-win-x64.exe`，須有相符的大小與 SHA-256，並由使用者選擇安裝。更新需使用可寫入的資料夾，成功替換時舊檔保留為 .previous 備份。尚未以實際的新原生發行版驗證線上替換與重啟。
+保留自動及手動檢查 GitHub 發行版本的功能。只接受版本較新的 `AIMonitor-win-x64.exe`，須有相符的大小與 SHA-256，並由使用者選擇安裝。更新需使用可寫入的資料夾。新版成功啟動後，會檢查並清理這次替換的舊執行檔。檔案使用中或無法確認來源時會保留，以免誤刪。尚未以實際的新原生發行版驗證線上替換與重啟。
 
 ## 從原始碼建置與驗證
 
@@ -96,12 +96,12 @@ Start-Process .\bin\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 
 ### 本機測試版封裝
 
-在 `native` 目錄完成建置與測試後，執行 `.\package-preview.ps1 -PreviewDir .`。若自我測試使用其他目錄，將 `-PreviewDir` 指向該次測試輸出。省略參數可封裝不含預覽圖的版本。
+在 `native` 目錄完成建置與測試後，執行 `.\package-preview.ps1 -Gallery -PreviewDir .\bin`。若自我測試使用其他目錄，將 `-PreviewDir` 指向該次測試輸出。省略參數可封裝不含預覽圖的版本。
 
 後續測試版一律使用下列固定位置，請先結束從這裡啟動的程式再更新。
 
 - `bin\preview\AIMonitor-win-x64.exe`
-- `bin\preview\AIMonitor-win-x64.zip`（含同一份執行檔、檢查碼及[浮窗操作說明](TOKENBAR.zh-TW.md)）
+- `bin\preview\AIMonitor-win-x64.zip`（含同一份執行檔、檢查碼、示範啟動檔及[精靈探索中心操作說明](GALLERY.md)）
 
 ## 授權
 

@@ -23,12 +23,14 @@ shared_ptr<Art> decode(Files &files, int who) {
     require(who < 0 || art->supports(who), "Incompatible Codex / Claude role");
     return art;
 }
-S fingerprint(const Files &files) {
+S fingerprint(const Files &files, J *receipt = nullptr) {
     S digest;
     for (auto &[file, data] : files) {
         auto hash = updates::hash(data);
         require(!hash.empty(), "Hash failure");
         digest += file + ":" + hash + "\n";
+        if (receipt)
+            (*receipt)[file] = hash;
     }
     S key = updates::hash(digest);
     require(key.starts_with("sha256:"), "Snapshot hash failure");
@@ -71,31 +73,89 @@ S zip(const Files &files) {
     require(collect({}, &result) == files, "ZIP round trip failed");
     return result;
 }
-void storeSnapshot(const fs::path &root, const S &key, const Files &data) {
+bool digestKey(const S &key) {
+    return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == S::npos;
+}
+bool plainPackDir(const fs::path &path) {
+    auto a = GetFileAttributesW(path.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+// The source lives through commit. Only a directory created by this write
+// belongs to the guard. Reusing an existing snapshot never arms it.
+struct SnapshotWrite {
+    fs::path dir, displaced;
+    const Files *source = nullptr;
+    SnapshotWrite() = default;
+    SnapshotWrite(const SnapshotWrite &) = delete;
+    SnapshotWrite &operator=(const SnapshotWrite &) = delete;
+    void finish() { dir.clear(); }
+    ~SnapshotWrite() {
+        if (dir.empty())
+            return;
+        try {
+            if (!plainPackDir(dir.parent_path()) || !plainPackDir(dir))
+                return;
+            // Don't recursively delete the directory: an unknown, changed or
+            // linked file must survive even if this is an incomplete write.
+            vector<fs::path> owned;
+            for (auto &entry : fs::recursive_directory_iterator(dir)) {
+                auto path = entry.path();
+                if (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT)
+                    return;
+                if (!entry.is_directory()) {
+                    auto name = utf(path.lexically_relative(dir).generic_wstring());
+                    auto found = source->find(name);
+                    if (found == source->end() || bytes(path, found->second.size()) != found->second)
+                        return;
+                }
+                owned.push_back(path);
+            }
+            for (auto p = owned.rbegin(); p != owned.rend(); ++p)
+                fs::remove(*p);
+            fs::remove(dir);
+            if (!displaced.empty() && plainPackDir(displaced.parent_path()))
+                fs::rename(displaced, dir);
+        } catch (...) {
+            // Never mask the original write error or erase unverified files.
+        }
+    }
+};
+void storeSnapshot(const fs::path &root, const S &key, const Files &data, SnapshotWrite *pending = nullptr) {
     if (root.empty())
         return;
+    require(digestKey(key), "Invalid snapshot key");
     auto base = root / L"Packs";
     fs::create_directories(base);
+    require(plainPackDir(base), "Invalid pack folder");
     auto dir = base / wide(key);
-    if (fs::exists(dir))
+    if (fs::exists(dir)) {
+        require(plainPackDir(dir), "Invalid snapshot folder");
         try {
             if (collect(dir) == data)
                 return;
         } catch (...) {
         }
+    }
     auto suffix = wide(key + "-" + to_string(GetCurrentProcessId()) + "-" + to_string(ms()));
     auto temp = base / suffix;
+    SnapshotWrite local;
+    auto &guard = pending ? *pending : local;
+    require(guard.dir.empty(), "Snapshot already staged");
     require(fs::create_directory(temp), "Cannot create snapshot");
+    guard.source = &data;
+    guard.dir = temp;
     for (auto &[file, content] : data) {
+        safeName(file);
         auto path = temp / wide(file);
         fs::create_directories(path.parent_path());
-        require(saveFile(path, content), "Cannot save pack");
+        require(!fs::exists(path) && saveFile(path, content), "Cannot save pack");
     }
     require(fingerprint(collect(temp)) == key, "Staged pack invalid");
     auto quarantine = root / L"Quarantine" / suffix;
     bool replacing = fs::exists(dir);
     if (replacing) {
         fs::create_directories(quarantine.parent_path());
+        require(plainPackDir(quarantine.parent_path()), "Invalid quarantine folder");
         fs::rename(dir, quarantine);
     }
     try {
@@ -105,6 +165,11 @@ void storeSnapshot(const fs::path &root, const S &key, const Files &data) {
             fs::rename(quarantine, dir);
         throw;
     }
+    guard.dir = move(dir);
+    if (replacing)
+        guard.displaced = move(quarantine);
+    if (!pending)
+        guard.finish();
 }
 struct Edition {
     S key, ver, minimum;
@@ -113,10 +178,13 @@ struct Edition {
     shared_ptr<Files> memory;
     bool failed = false;
     W name;
+    S galleryDigest; // Original verified archive SHA-256, distinct from the snapshot fingerprint.
+    bool community = false; // Meaningful only with a valid gallery receipt.
+    S author; // Preserve the verified community credit across restarts.
 };
 struct Entry {
     W title;
-    vector<Edition> versions; // Newest selection first, prior versions remain available.
+    vector<Edition> versions; // Preferred edition first. Legacy libraries may contain older versions.
     bool favorite = false;
     int mask = 0;
     bool broken() const {
@@ -161,6 +229,7 @@ struct Catalog {
                 auto a = load(v);
                 require(a->id == id, "Unexpected pack ID");
                 v.ver = a->ver;
+                require(!v.community || (!v.author.empty() && v.author == a->author), "Community creator mismatch");
                 v.name = clean(wide(a->name));
                 item.title = v.name;
                 return a;
@@ -205,9 +274,38 @@ struct Catalog {
         else if (persist)
             storeSnapshot(root, key, data);
         e.name = clean(wide(a->name));
+        e.author = a->author;
         entry.mask &= (a->supports(0) ? 1 : 0) | (a->supports(1) ? 2 : 0);
         entry.title = clean(wide(a->name));
         entry.versions.insert(entry.versions.begin(), e);
+    }
+    // Prepare a replacement on a copy of the catalog. The caller stages the
+    // verified snapshot before commit; live tasks keep their own Art references.
+    void replace(const Files &data, shared_ptr<Art> a, S key) {
+        require(a && !a->id.empty() && entries.contains(a->id) && digestKey(key), "Unknown pack replacement");
+        auto &entry = entries.at(a->id);
+        require(!entry.versions.empty() && !entry.builtin(), "Cannot replace a built-in pack");
+        auto &effective = entry.effective();
+        require(effective.failed || version(a->ver) > version(effective.ver), "Update must be newer");
+        auto m = manifest(data.at("manifest.json"));
+        require(str(m, "id") == a->id && str(m, "version") == a->ver, "Replacement manifest mismatch");
+        for (int i = 0; i < 2; ++i)
+            require(a->supports(i) || (fixed[i] != a->id && !(entry.mask & (1 << i))),
+                    "Update would remove an assigned provider");
+        add(data, a, false, key);
+        // A user may have rolled back to an older version on a previous build.
+        // In that case add() refreshed an existing edition instead of inserting it.
+        auto &versions = entry.versions;
+        auto replacement = find_if(versions.begin(), versions.end(), [&](auto &v) { return v.key == key; });
+        require(replacement != versions.end(), "Missing replacement snapshot");
+        if (replacement != versions.begin())
+            swap(versions.front(), *replacement);
+        versions.resize(1);
+        // A replacement may have reused an old snapshot. Only a verified
+        // gallery download can set the new receipt before commit.
+        versions.front().galleryDigest.clear();
+        versions.front().community = false;
+        entry.title = versions.front().name;
     }
     void use(const S &id, int who) {
         require(current(id)->supports(who), "Incompatible provider");
@@ -247,6 +345,11 @@ struct Catalog {
                                    {"version", v.ver},
                                    {"minimum", v.minimum},
                                    {"bytes", v.bytes}};
+                    if (digestKey(v.galleryDigest)) {
+                        meta[v.key]["galleryDigest"] = v.galleryDigest;
+                        meta[v.key]["community"] = v.community;
+                        if (v.community) meta[v.key]["author"] = v.author;
+                    }
                 }
             settings["items"].push_back(
                 {{"id", id}, {"favorite", item.favorite}, {"mask", item.mask}, {"keys", keys}, {"meta", meta}});
@@ -256,11 +359,12 @@ struct Catalog {
 };
 Catalog library;
 
-bool digestKey(const S &key) {
-    return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == S::npos;
-}
 W warning;
-using Pending = map<S, weak_ptr<Art>>;
+struct Retirement {
+    weak_ptr<Art> held;
+    unsigned failures = 0;
+};
+using Pending = map<S, Retirement>;
 Pending retiring;
 bool validIndex(const J &cfg) {
     if (!cfg.is_object() || !field(cfg, "codex").is_string() || !field(cfg, "claude").is_string())
@@ -297,35 +401,55 @@ void persist(const Catalog &catalog, const Pending &queue, bool backup) {
 void cleanup() {
     if (library.transient() || retiring.empty())
         return;
+    // Never follow a junction into a folder outside the managed library.
+    for (auto folder : {L"Packs", L"Retired", L"Quarantine"}) {
+        auto attrs = GetFileAttributesW((library.root / folder).c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+            return;
+    }
     bool changed = false;
     for (auto it = retiring.begin(); it != retiring.end();) {
-        if (!it->second.expired()) {
+        // A long-lived lock can be retried on restart. Don't reread a large
+        // snapshot every five seconds for the lifetime of the monitor.
+        if (!it->second.held.expired() || it->second.failures >= 3) {
             ++it;
             continue;
         }
         auto key = it->first;
         try {
+            require(digestKey(key), "Invalid cleanup key");
             auto dir = library.root / L"Packs" / wide(key);
             auto trash = library.root / L"Retired" / wide(key);
             // A receipt binds each file to the original snapshot even if a previous
             // run stopped halfway through removal. Never delete unknown files.
             auto receipt = trash.parent_path() / wide(key + ".json");
             if (fs::exists(dir)) {
-                auto data = collect(dir);
-                if (fingerprint(data) != key) {
+                require(plainPackDir(dir), "Invalid retired snapshot folder");
+                Files data;
+                bool malformed = false;
+                try {
+                    data = collect(dir);
+                } catch (const PackReadError &) {
+                    throw; // Locked file
+                } catch (const system_error &) {
+                    throw; // Filesystem failure
+                } catch (const runtime_error &) {
+                    malformed = true;
+                }
+                J hashes = J::object();
+                if (malformed || fingerprint(data, &hashes) != key) {
                     // Preserve a manually edited snapshot instead of repeatedly trying to erase it.
                     auto dest = library.root / L"Quarantine" / wide(key + "-removed-" + to_string(ms()));
                     fs::create_directories(dest.parent_path());
                     fs::rename(dir, dest);
+                    warning = tr(L"Modified pack files were preserved in Quarantine.",
+                                 L"偵測到模組檔案異動，已移至 Quarantine 資料夾保留。");
                     it = retiring.erase(it);
                     changed = true;
                     continue;
                 }
                 fs::create_directories(trash.parent_path());
                 require(!fs::exists(trash), "Previous removal pending");
-                J hashes = J::object();
-                for (auto &[file, content] : data)
-                    hashes[file] = updates::hash(content);
                 require(saveFile(receipt, hashes.dump()), "Cannot save cleanup receipt");
                 fs::rename(dir, trash);
             }
@@ -358,6 +482,9 @@ void cleanup() {
             it = retiring.erase(it);
             changed = true;
         } catch (...) {
+            if (++it->second.failures == 3)
+                warning = tr(L"Pack cleanup paused. Close files in use and restart AI Monitor.",
+                             L"已暫停清理模組，請關閉使用中的檔案後重新啟動 AI Monitor。");
             ++it;
         }
     }
@@ -381,18 +508,50 @@ void activate(Catalog &next, shared_ptr<Art> (&chosen)[2]) {
             chosen[i] = defaults[i];
     }
 }
-void commit(Catalog next) {
+void commit(Catalog next, SnapshotWrite *pending = nullptr) {
     shared_ptr<Art> chosen[2];
     activate(next, chosen);
     auto queue = retiring;
-    for (auto &[id, entry] : library.entries)
-        if (!next.entries.contains(id) && !entry.builtin() && !library.transient())
+    bool replacing = false;
+    for (auto &[id, entry] : library.entries) {
+        if (entry.builtin() || library.transient())
+            continue;
+        auto after = next.entries.find(id);
+        if (after == next.entries.end()) {
             for (auto &v : entry.versions)
-                queue[v.key] = v.texture;
+                queue[v.key] = {v.texture};
+        } else if (after->second.versions.size() == 1) {
+            auto &incoming = after->second.versions.front();
+            if (entry.versions.size() == 1 && entry.versions.front().key == incoming.key)
+                continue;
+            require(!incoming.failed && digestKey(incoming.key) && next.root == library.root,
+                    "Invalid replacement snapshot");
+            auto dir = next.root / L"Packs" / wide(incoming.key);
+            DWORD attrs = GetFileAttributesW(dir.c_str());
+            require(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) &&
+                        !(attrs & FILE_ATTRIBUTE_REPARSE_POINT), "Missing replacement snapshot");
+            // Unlike an uninstall, replacing a version needs no delay: a running
+            // companion already owns its decoded art and audio in memory.
+            for (auto &v : entry.versions)
+                if (v.key != incoming.key)
+                    queue[v.key] = {};
+            replacing = true;
+        }
+    }
     for (auto &[id, entry] : next.entries)
         for (auto &v : entry.versions)
             queue.erase(v.key);
-    persist(next, queue, true);
+    // The old library and its files remain authoritative if the atomic save fails.
+    persist(next, queue, !replacing);
+    if (pending)
+        pending->finish();
+    if (replacing) {
+        auto backup = next.root / L"PackSettings.bak.json";
+        auto attrs = GetFileAttributesW(backup.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+            && validIndex(loadJson(backup)))
+            DeleteFileW(backup.c_str());
+    }
     retiring = move(queue);
     library = move(next);
     for (int i = 0; i < 2; i++) {
@@ -452,6 +611,14 @@ void restore(const fs::path &location = storage) {
             return;
         Edition v;
         v.key = key;
+        auto digest = str(meta, "galleryDigest");
+        // Receipts written by v0.6.2 and v0.6.3 were official-only.
+        // Never infer a community receipt from a local pack's ID alone.
+        if (digestKey(digest) && (!meta.contains("community") || field(meta, "community").is_boolean()) &&
+            flag(meta, "community") == id.starts_with("community.")) {
+            v.galleryDigest = move(digest);
+            v.community = flag(meta, "community");
+        }
         W title;
         try {
             if (!str(meta, "version").empty() && !str(meta, "name").empty()) {
@@ -475,6 +642,20 @@ void restore(const fs::path &location = storage) {
                 v.ver = str(m, "version");
                 v.minimum = str(m, "minAppVersion", "0.0.0");
                 title = clean(wide(str(m, "name")));
+            }
+            if (v.community) {
+                v.author = str(meta,"author");
+                if (v.author.empty()) {
+                    // v0.7.0–2 receipts: recover the credit only from the installed snapshot.
+                    auto dir = location / L"Packs" / wide(key);
+                    require(plainPackDir(dir), "Missing community pack");
+                    auto files = collect(dir);
+                    require(fingerprint(files) == key, "Changed community pack");
+                    auto m = manifest(files.at("manifest.json"));
+                    require(str(m,"id") == id && str(m,"version") == v.ver, "Invalid community pack");
+                    v.author = str(m,"author");
+                }
+                require(!v.author.empty() && v.author.size() <= 256, "Missing community author");
             }
             version(v.ver);
         } catch (...) {

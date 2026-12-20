@@ -28,12 +28,18 @@ void safeName(const S &s) {
                 "Reserved name");
     }
 }
+struct PackReadError : runtime_error {
+    using runtime_error::runtime_error;
+};
 S bytes(const fs::path &path, size_t maxBytes) {
     ifstream file(path, ios::binary | ios::ate);
     auto size = file.tellg();
-    require(size >= 0 && size_t(size) <= maxBytes, "File too large or inaccessible");
+    if (size < 0)
+        throw PackReadError("Inaccessible file");
+    require(size_t(size) <= maxBytes, "File too large or inaccessible");
     S value(size_t(size), '\0');
-    require(bool(file.seekg(0).read(value.data(), value.size())), "Read failed");
+    if (!file.seekg(0).read(value.data(), value.size()))
+        throw PackReadError("Read failed");
     return value;
 }
 unsigned u32(const S &s, size_t p, int n = 4) {

@@ -11,9 +11,13 @@ def check_startup(app):
         cwd = Path(folder)
         for arg in ['--help', '-h', '/?']:
             result = subprocess.run([app, arg], cwd=cwd, capture_output=True, timeout=5, check=True)
-            assert b'--pack' in result.stdout and b'--creator' in result.stdout
+            for option in (b'--review-center', b'--demo-review', b'--moderation-check', b'--validate-revision', b'--validate-submission', b'--demo-submission', b'--submission-check', b'--pack', b'--creator', b'--demo-gallery', b'--demo-gallery-update', b'--demo-community', b'--community-check', b'--gallery-check'):
+                assert option in result.stdout
         for args in [['--unsupported'], ['--restart'], ['--restart', '0'], ['--restart', '42abc'],
-                     ['--help', 'extra'], ['--creator', 'extra'], ['--self-test', 'extra'], ['']]:
+                     ['--help', 'extra'], ['--creator', 'extra'], ['--self-test', 'extra'],
+                     ['--review-center','extra'], ['--demo-review','extra'], ['--moderation-check','extra'], ['--validate-revision'],
+                     ['--submission-check', 'extra'], ['--demo-submission', 'extra'], ['--validate-submission'],
+                     ['--community-check', 'extra'], ['--demo-community', 'extra'], ['--demo-gallery', 'extra'], ['--demo-gallery-update', 'extra'], ['--gallery-check', 'extra'], ['']]:
             result = subprocess.run([app, *args], cwd=cwd, capture_output=True, timeout=5)
             assert result.returncode == 2, (args, result.returncode)
         assert not list(cwd.iterdir())

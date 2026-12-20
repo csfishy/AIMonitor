@@ -151,6 +151,9 @@ void testClaudeQuota(auto &check) {
     pref.lang = lang;
     quotas[1] = saved;
 }
+#include "gallery_catalog_test.hpp"
+#include "gallery_update_test.hpp"
+#include "updater_test.hpp"
 int selfTest() {
     ofstream report("selftest.txt");
     auto check = [&](bool valid, const char *test) {
@@ -338,10 +341,13 @@ int selfTest() {
         "Codex quota");
     check(claudeQuota(parse(R"({"five_hour":{"utilization":47.1}})")).period[0].left == 52, "Claude quota");
     J asset = {{"name", "AIMonitor-win-x64.exe"}, {"size", 122}, {"digest", "sha256:" + S(64, '0')}};
-    J current = {{"tag_name", "v0.5.1"}, {"assets", J::array({asset})}};
+    const auto [releaseMajor, releaseMinor, releasePatch] = packs::appVersion;
+    const auto currentTag = format("v{}.{}.{}", releaseMajor, releaseMinor, releasePatch);
+    const auto futureTag = format("v{}.{}.{}", releaseMajor, releaseMinor, releasePatch + 1);
+    J current = {{"tag_name", currentTag}, {"assets", J::array({asset})}};
     check(updates::decode(current).tag.empty(), "Ignore current release");
-    J future = {{"tag_name", "v0.5.2"}, {"assets", J::array({asset})}};
-    check(updates::decode(future).tag == "v0.5.2", "Accept next Windows x64 release");
+    J future = {{"tag_name", futureTag}, {"assets", J::array({asset})}};
+    check(updates::decode(future).tag == futureTag, "Accept next Windows x64 release");
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
@@ -415,8 +421,9 @@ int selfTest() {
     int clear = panelAlpha(20);
     check(!glassTest::alphaAt(ui::screen, 0, 0) && glassTest::alphaAt(ui::screen, 80, 86) > 240,
           "Transparent corners and solid quota ring");
-    check(ui::fileVersion().starts_with(L"v") && count(ui::fileVersion().begin(), ui::fileVersion().end(), L'.') == 3,
-          "Usage footer displays the executable build number");
+    check(ui::fileVersion().starts_with(wide(currentTag) + L".") &&
+              count(ui::fileVersion().begin(), ui::fileVersion().end(), L'.') == 3,
+          "Usage footer displays the build number for the current release");
     check(ui::quotaPercent(-1) == L"—" && ui::quotaPercent(0) == L"0%" && ui::quotaPercent(100) == L"100%",
           "Missing quota is distinct from depleted or full");
     auto savedQuota = quotas[0];
@@ -472,6 +479,11 @@ int selfTest() {
         check(res(201 + i).size > 44, "PCM");
     loadArt();
     packs::restore({});
+    check(updates::testRetirement(), "Update retirement removes only a verified previous build");
+    testPackReplacement();
+    check(true, "Pack updates preserve active companions and keep official, community and local sources separate");
+    gallery::testCatalog();
+    check(true, "Gallery validation, compatibility, thumbnails and cache");
     auto settingsPreview = [&](bool english) {
         manager::init();
         bool enabled = pref.tokenBar, fixedQuota = pref.barQuota;
@@ -1232,7 +1244,16 @@ int selfTest() {
         check(packs::library.shuffle[0] && packs::library.entries.at("test.pet").favorite &&
                   packs::forTask(0)->ver == "1.1.0",
               "Persist favorites and modes");
+        check(packs::library.entries.at("test.pet").versions.size() == 1 &&
+                  !fs::exists(scratch / L"Packs" / wide(snapshot)) &&
+                  packs::collect(output) == files,
+              "Manual upgrade replaces the managed version and keeps the user's import file");
+        // Older libraries may contain rollback history. Seed one deliberately,
+        // independently of the one-version update path tested above.
         auto old = packs::library;
+        old.add(files, a);
+        auto &history = old.entries.at("test.pet").versions;
+        swap(history.front(), history.back());
         old.rollback("test.pet", 1);
         packs::commit(old);
         check(packs::active[0]->ver == "1.0.0" && packs::library.entries.at("test.pet").versions.size() == 2,

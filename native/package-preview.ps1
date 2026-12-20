@@ -1,5 +1,5 @@
 # Run after native/build.ps1. PreviewDir is an optional --self-test output directory.
-param([string]$PreviewDir)
+param([string]$PreviewDir, [switch]$Gallery)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
@@ -7,7 +7,8 @@ Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
 $bin = Join-Path $PSScriptRoot 'bin'
 $name = 'AIMonitor-win-x64.exe'
 $source = Get-Item -LiteralPath (Join-Path $bin $name)
-$docs = Get-Item -LiteralPath (Join-Path $PSScriptRoot 'TOKENBAR.zh-TW.md')
+$guide = if ($Gallery) { 'GALLERY.md' } else { 'TOKENBAR.zh-TW.md' }
+$docs = Get-Item -LiteralPath (Join-Path $PSScriptRoot $guide)
 $out = [IO.Directory]::CreateDirectory((Join-Path $bin 'preview'))
 if ($out.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Expected a local preview directory.' }
 $exe = Join-Path $out.FullName $name
@@ -25,6 +26,7 @@ if ($PreviewDir) {
     $files += 'usage-glass.png','usage-document.png','usage-light.png','history-glass.png'
     $files += 'settings-glass.png','settings-bar-glass.png','modules-glass.png','creator-glass.png'
     $files += 'settings-light.png','settings-document.png','settings-editor.png'
+    if ($Gallery) { $files = @('gallery-en.png', 'motion-en.png', 'update-en.png', 'confirm-en.png', 'community-en.png', 'community-install-en.png', 'submission-en.png', 'submission-review-en.png', 'review-en.png', 'review-confirm-en.png', 'review-closed-en.png', 'review-sheets-en.png', 'review-frames-en.png', 'review-audio-en.png', 'submission-files-en.png') }
     $images = Get-ChildItem -LiteralPath $PreviewDir -File | Where-Object {
         $_.Name -in $files -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     }
@@ -46,6 +48,43 @@ try {
     try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, "$stage.exe", $name)
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $docs.FullName, $docs.Name)
+        if ($Gallery) {
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('Try-Gallery.cmd').Open(), [Text.Encoding]::ASCII)
+            try {
+                $writer.WriteLine('@echo off')
+                $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" --demo-gallery')
+            } finally { $writer.Dispose() }
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('Try-Community.cmd').Open(), [Text.Encoding]::ASCII)
+            try {
+                $writer.WriteLine('@echo off')
+                $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" --demo-community')
+            } finally { $writer.Dispose() }
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('Try-Submission.cmd').Open(), [Text.Encoding]::ASCII)
+            try {
+                $writer.WriteLine('@echo off')
+                $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" --demo-submission')
+            } finally { $writer.Dispose() }
+            foreach ($launcher in @(
+                @{ Name = 'Try-Review.cmd'; Mode = '--demo-review' }
+                @{ Name = 'Review-Community.cmd'; Mode = '--review-center' }
+            )) {
+                $writer = [IO.StreamWriter]::new($archive.CreateEntry($launcher.Name).Open(), [Text.Encoding]::ASCII)
+                try {
+                    $writer.WriteLine('@echo off')
+                    $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" ' + $launcher.Mode)
+                } finally { $writer.Dispose() }
+            }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot 'Publish-Community.ps1'), 'Publish-Community.ps1')
+            $writer = [IO.StreamWriter]::new($archive.CreateEntry('Try-Update.cmd').Open(), [Text.Encoding]::ASCII)
+            try {
+                $writer.WriteLine('@echo off')
+                $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" --demo-gallery-update')
+            } finally { $writer.Dispose() }
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot '../LICENSE'), 'LICENSE')
+            foreach ($license in @('json-LICENSE','miniz-LICENSE','zstd-LICENSE')) {
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot "vendor/$license"), "Licenses/$license.txt")
+            }
+        }
         foreach ($image in $images) {
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $image.FullName, "Preview/$($image.Name)")
         }

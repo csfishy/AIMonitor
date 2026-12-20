@@ -1,4 +1,7 @@
 #pragma once
+#include <tlhelp32.h>
+#include <winver.h>
+#pragma comment(lib, "version.lib")
 namespace updates {
 struct Release {
     S tag, digest;
@@ -27,7 +30,9 @@ Release decode(const J &j) {
     unsigned a, b, c;
     char tail;
     if (sscanf_s(tag.c_str(), "v%u.%u.%u%c", &a, &b, &c, &tail, 1) != 3 || format("v{}.{}.{}", a, b, c) != tag ||
-        tuple(a, b, c) <= tuple(0u, 5u, 1u))
+        array<unsigned, 3>{a, b, c} <= array<unsigned, 3>{unsigned(packs::appVersion[0]),
+                                                         unsigned(packs::appVersion[1]),
+                                                         unsigned(packs::appVersion[2])})
         return {};
     for (auto &v : field(j, "assets")) {
         auto d = str(v, "digest");
@@ -37,6 +42,84 @@ Release decode(const J &j) {
             return {tag, d, size};
     }
     return {};
+}
+// --restart is also understood by older builds. The parent may have already
+// exited at startup, but our own process entry still records its original PID.
+bool updaterParent(DWORD pid) {
+    Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    PROCESSENTRY32W e{sizeof(e)};
+    if (snapshot.h == INVALID_HANDLE_VALUE)
+        return false;
+    for (BOOL ok = Process32FirstW(snapshot.h, &e); ok; ok = Process32NextW(snapshot.h, &e))
+        if (e.th32ProcessID == GetCurrentProcessId())
+            return pid && pid == e.th32ParentProcessID;
+    return false;
+}
+using Build = array<int, 3>;
+fs::path previousFile(const fs::path &image, Build target) {
+    return image.wstring() + format(L".v{}.{}.{}.previous", target[0], target[1], target[2]);
+}
+bool olderNativeBuild(const fs::path &path, Build target) {
+    DWORD unused = 0;
+    auto bytes = GetFileVersionInfoSizeW(path.c_str(), &unused);
+    if (!bytes || bytes > 1024 * 1024)
+        return false;
+    vector<BYTE> info(bytes);
+    if (!GetFileVersionInfoW(path.c_str(), 0, bytes, info.data()))
+        return false;
+    void *value = nullptr;
+    UINT n = 0;
+    if (!VerQueryValueW(info.data(), L"\\", &value, &n) || n < sizeof(VS_FIXEDFILEINFO))
+        return false;
+    const auto &v = *static_cast<const VS_FIXEDFILEINFO *>(value);
+    Build from{HIWORD(v.dwFileVersionMS), LOWORD(v.dwFileVersionMS), HIWORD(v.dwFileVersionLS)};
+    auto matches = [&](const wchar_t *key, wstring_view expected) {
+        return VerQueryValueW(info.data(), key, &value, &n) && n == expected.size() + 1 &&
+               wstring_view(static_cast<const wchar_t *>(value), n - 1) == expected;
+    };
+    return v.dwSignature == VS_FFI_SIGNATURE && v.dwFileType == VFT_APP && from < target &&
+           matches(L"\\StringFileInfo\\040904b0\\ProductName", L"AI Monitor") &&
+           matches(L"\\StringFileInfo\\040904b0\\FileDescription", L"AI Monitor Native");
+}
+// Only retire this transition's exact sibling. Verify the file while locked,
+// then delete by handle after confirming its identity survived the reopen.
+bool retirePrevious(const fs::path &image, Build target) {
+    const auto path = previousFile(image, target);
+    auto open = [&](DWORD access) {
+        return Handle(CreateFileW(path.c_str(), access, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    };
+    auto identity = [](HANDLE h, BY_HANDLE_FILE_INFORMATION &i) {
+        return h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, &i) && i.nNumberOfLinks == 1 &&
+               (i.nFileIndexHigh || i.nFileIndexLow) &&
+               !(i.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY));
+    };
+    BY_HANDLE_FILE_INFORMATION before{}, after{};
+    auto file = open(GENERIC_READ);
+    if (!identity(file.h, before) || !olderNativeBuild(path, target))
+        return false;
+    file.close();
+    auto remove = open(FILE_READ_ATTRIBUTES | DELETE);
+    if (!identity(remove.h, after) || before.dwVolumeSerialNumber != after.dwVolumeSerialNumber ||
+        before.nFileIndexHigh != after.nFileIndexHigh || before.nFileIndexLow != after.nFileIndexLow ||
+        CompareFileTime(&before.ftLastWriteTime, &after.ftLastWriteTime) != 0)
+        return false;
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    return SetFileInformationByHandle(remove.h, FileDispositionInfo, &disposition, sizeof(disposition)) != FALSE;
+}
+void finishRestart() {
+    // The new host, tray and library are now ready. Creation or staging
+    // failures in the previous process still use its original recovery path.
+    try {
+        for (int i = 0; i < 4; ++i) {
+            SetLastError(ERROR_SUCCESS);
+            if (retirePrevious(exe, packs::appVersion) || GetLastError() != ERROR_SHARING_VIOLATION)
+                return;
+            Sleep(50);
+        }
+    } catch (...) {
+        // A locked or unrecognized sibling cannot prevent the new app opening.
+    }
 }
 void install();
 void offer(const Release &r) {

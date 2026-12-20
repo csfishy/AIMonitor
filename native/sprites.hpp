@@ -38,6 +38,13 @@ struct Audio {
         until = workAt = 0;
     }
     shared_ptr<S> playing;
+    // The review desk runs this on a worker. Synchronous playback confirms
+    // completion and keeps one sample from interrupting another.
+    static bool audition(const S &wave) {
+        return !testing && !wave.empty() &&
+               PlaySoundW(reinterpret_cast<LPCWSTR>(wave.data()), nullptr,
+                          SND_MEMORY | SND_SYNC | SND_NODEFAULT | SND_NOSTOP);
+    }
     void play(int cue, shared_ptr<S> data = {}, int sample = -1) {
         if (!pref.sound || !pref.pets || testing)
             return;

@@ -1,6 +1,7 @@
 #pragma once
 #include "pack_files.hpp"
 namespace packs {
+constexpr array<int, 3> appVersion{0, 7, 3};
 const vector<S> cues = {"flight", "return",  "guidance", "helper",  "original", "desktop",   "machine",
                         "sweep",  "write",   "water",    "bake",    "carry",    "completed", "hop",
                         "sway",   "shuffle", "pickup1",  "pickup2", "pickup3",  "pickup4",   "pickup5"};
@@ -14,6 +15,15 @@ struct Frame {
     P anchor{}, offset{}, pickup{};
     int end = 0;
     shared_ptr<array<Lid, 2>> lids;
+    // Both the desktop and the review desk use these exact source pixels.
+    void paintEyes(BoxF dst, bool closed) const {
+        if (!closed || closedImage || !lids)
+            return;
+        float k = (dst.bottom - dst.top) / (src.bottom - src.top);
+        for (auto &lid : *lids)
+            if (lid.img.bitmap)
+                lid.img.paint(box(dst.left + k * lid.x, dst.top + k * lid.y, k * 43, k * 43), box(0, 0, 43, 43));
+    }
 };
 struct Emitter {
     S kind;
@@ -133,7 +143,7 @@ struct Art {
                     name.size() <= 128 && !name.empty() && (supports(0) || supports(1)),
                 "Invalid ID, name or role");
         require(author.size() <= 256 && license.size() <= 256, "Metadata too long");
-        require(version(m.value("minAppVersion", "0.0.0")) <= array<int, 3>{0, 5, 1},
+        require(version(m.value("minAppVersion", "0.0.0")) <= appVersion,
                 "Requires a newer AIMonitor");
         if (m.contains("canvas")) {
             auto &c = m.at("canvas");
@@ -404,10 +414,7 @@ struct Art {
             image->paint(dst, box(src.left + area.left, src.top + area.top, area.right - area.left,
                                   area.bottom - area.top));
         }
-        if (closed && !f.closedImage && f.lids)
-            for (auto &lid : *f.lids)
-                if (lid.img.bitmap)
-                    lid.img.paint(box(l + k * lid.x, y + k * lid.y, k * 43, k * 43), box(0, 0, 43, 43));
+        f.paintEyes(box(l, y, w, size), closed);
         // Coordinates are relative to the same clipped frame as the sprite.
         for (auto &e : a.emitters) {
             float cx = l + e.at.x * w, cy = y + e.at.y * size;

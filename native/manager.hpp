@@ -1,5 +1,7 @@
 #pragma once
-#include <future>
+#include "gallery.hpp"
+#include "submission_queue.hpp"
+#include "moderation_inbox.hpp"
 namespace creator {
 HWND page{};
 void open(HWND);
@@ -18,7 +20,8 @@ namespace manager {
 using namespace packs;
 constexpr wchar_t klass[] = L"AiNative.CompanionCenter";
 HWND window{};
-bool viewerOnly = false, processing = false, cancelRequested = false;
+bool viewerOnly = false, processing = false, canCancel = false;
+atomic_bool cancelRequested{false};
 Surface screen, animation;
 BoxF animatedArea{};
 constexpr UINT animate = 17;
@@ -61,9 +64,44 @@ enum Command {
     Guide,
     Advanced,
     CloseSettings,
+    Explore,
+    RefreshGallery,
+    GalleryPrev,
+    GalleryNext,
+    GalleryGet,
+    GalleryCancel,
     Option = 40,
-    Card = 100
+    GalleryPlay = 85,
+    GalleryBack,
+    GalleryForward,
+    GalleryListen,
+    DesktopTry,
+    CheckGallery,
+    ConfirmUpdate,
+    CancelUpdate,
+    NextUpdate,
+    FindMore,
+    OpenUnlisted,
+    Card = 100,
+    GallerySlot = 100000,
+    OfficialFeed = GallerySlot + gallery::pageSize,
+    CommunityFeed,
+    ForAll,
+    ForCodex,
+    ForClaude,
+    OpenCommunityDemo,
+    SubmitFile, SubmitLocal, PickSource, SubmitBack, Slug, Minimum, Author, License, EnglishNote, ChineseNote,
+    VerifySubmission, Consent, SaveSubmission, OpenFolder
 };
+namespace review {
+bool active();
+void render(float,float);
+}
+namespace submit {
+bool active();
+bool localSelection();
+void render(float, float);
+}
 vector<Button> buttons;
 vector<S> listing;
 map<S, Sprite> icons;
@@ -118,7 +156,18 @@ W actionName(const Art &a, const S &key, W fallback = {}) {
         return zh() ? it->second.second : it->second.first;
     return tr(L"Custom action ", L"自訂動作 ") + to_wstring(choices.size());
 }
+W jobTitle(const Art &a, const S &job) {
+    static const map<S, pair<W, W>> jobs = {
+        {"work.original", {L"Original", L"日常工作"}}, {"work.desktop", {L"Computer", L"操作電腦"}},
+        {"work.sweep", {L"Sweeping", L"大掃除"}},      {"work.write", {L"Writing", L"寫作"}},
+        {"work.water", {L"Watering", L"澆花"}},        {"work.bake", {L"Baking", L"烘焙"}},
+        {"work.machine", {L"Machine", L"操作機器"}}};
+    auto it = jobs.find(job);
+    W name = it == jobs.end() ? W() : (zh() ? it->second.second : it->second.first);
+    return actionName(a, job, name.empty() ? tr(L"Working", L"工作中") : name);
+}
 void selectId(S key) {
+    gallery::trial::stop();
     shared_ptr<Art> a;
     try {
         a = library.current(key);
@@ -132,14 +181,7 @@ void selectId(S key) {
     id = key;
     choices = {{"idle", tr(L"Idle", L"待機")}};
     for (auto &job : a->jobs) {
-        static const map<S, pair<W, W>> jobs = {
-            {"work.original", {L"Original", L"日常工作"}}, {"work.desktop", {L"Computer", L"操作電腦"}},
-            {"work.sweep", {L"Sweeping", L"大掃除"}},      {"work.write", {L"Writing", L"寫作"}},
-            {"work.water", {L"Watering", L"澆花"}},        {"work.bake", {L"Baking", L"烘焙"}},
-            {"work.machine", {L"Machine", L"操作機器"}}};
-        auto it = jobs.find(job);
-        W name = it == jobs.end() ? W() : (zh() ? it->second.second : it->second.first);
-        choices.push_back({job, tr(L"Work · ", L"工作 · ") + actionName(*a, job, name)});
+        choices.push_back({job, tr(L"Work · ", L"工作 · ") + jobTitle(*a, job)});
     }
     choices.push_back({"guidance", tr(L"Guidance", L"收到引導")});
     choices.push_back({"mini", tr(L"Helper", L"子精靈")});
@@ -331,6 +373,7 @@ BoxF pageBounds(float w, float h) {
 }
 } // namespace manager
 #include "settings.hpp"
+#include "gallery_ui.hpp"
 namespace manager {
 void render(int width, int height, float dpi) {
     auto &p = ui::colors;
@@ -338,7 +381,7 @@ void render(int width, int height, float dpi) {
     float w = width / zoom, h = height / zoom;
     auto bounds = pageBounds(w, h);
     float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = bounds.right - r;
-    if (current == Section::Modules) {
+    if (!review::active() && !submit::active() && current == Section::Modules && !gallery::browser.visible) {
         rows = max(1, int((h - 237) / 83));
         refreshList();
         for (int i = scroll; i < min(int(listing.size()), scroll + rows); i++)
@@ -351,10 +394,25 @@ void render(int width, int height, float dpi) {
     screen.begin(width, height, zoom);
     reading.panes.clear();
     glassui::sheet(w, h, window && IsZoomed(window) ? 0.f : 17.f);
+    if (review::active() || submit::active()) {
+        if (review::active())
+            review::render(w,h);
+        else
+            submit::render(w,h);
+        screen.finish();
+        glassui::finish(screen, zoom);
+        return;
+    }
     navigation(w);
     if (current != Section::Modules) {
         if (current != Section::Create)
             renderSettings(w, h);
+        screen.finish();
+        glassui::finish(screen, zoom);
+        return;
+    }
+    if (gallery::browser.visible) {
+        galleryPage(w, h, split);
         screen.finish();
         glassui::finish(screen, zoom);
         return;
@@ -376,10 +434,7 @@ void render(int width, int height, float dpi) {
                library.shuffle[i] ? tr(L"Random", L"隨機") : tr(L"Fixed", L"固定"), library.shuffle[i]);
         button(Reset0 + i, x + width - 89, 83, 76, 30, tr(L"Default", L"還原內建"));
     }
-    button(All, 22, 148, (split - 30) / 2, 34,
-           tr(L"My packs", L"我的精靈") + L"  " + to_wstring(library.entries.size()), !favorites);
-    button(Favorites, 30 + (split - 30) / 2, 148, (split - 30) / 2, 34, tr(L"★ Favorites", L"★ 我的收藏"),
-           favorites);
+    packTabs(split);
     for (int i = 0; i < rows && i + scroll < int(listing.size()); i++) {
         auto key = listing[i + scroll];
         auto &entry = library.entries.at(key);
@@ -394,8 +449,13 @@ void render(int width, int height, float dpi) {
             icons.at(key).paint(box(30, y + 5, 64, 64), box(0, 0, 120, 120));
         auto name = entry.broken() ? tr(L"⚠ Repair · ", L"⚠ 異常 · ") + entry.title : entry.title;
         label(name, 103, y + 10, split - 144, 25, p.ink, 15, true);
-        label((entry.builtin() ? tr(L"Built-in", L"內建") : tr(L"Local", L"本機")) + L"  ·  v" + wide(v.ver), 103,
-              y + 36, split - 128, 23, p.muted, 12);
+        if (gallery::hasUpdate(key))
+            label(tr(L"Update  ", L"可更新  ") + L"v" + wide(v.ver) + L"  →  v" +
+                      wide(gallery::known.at(key).version), 103, y + 36, split - 128, 23, p.accent, 12, true);
+        else
+            label((entry.builtin() ? tr(L"Built-in", L"內建") : !gallery::tracked(key, v) ? tr(L"Local", L"本機")
+                       : v.community ? tr(L"Community", L"社群") : tr(L"Official", L"官方")) + L"  ·  v" + wide(v.ver),
+                  103, y + 36, split - 128, 23, p.muted, 12);
         if (entry.favorite)
             label(L"★", split - 36, y + 18, 30, 32, p.warn, 18, true, 1);
     }
@@ -422,6 +482,8 @@ void render(int width, int height, float dpi) {
                   clean(wide(selected->license)) +
                   (v.bytes ? L"   ·   " + to_wstring((v.bytes + 1023) / 1024) + L" KiB" : L""),
               x, 186, len - (entry.broken() ? 232 : 104), 22, p.muted, 12);
+        if (!entry.broken())
+            button(DesktopTry, r + rw - 258, 165, 130, 32, trialCaption(), gallery::trial::active());
         button(Star, r + rw - 118, 165, 100, 32,
                entry.favorite ? tr(L"★ Saved", L"★ 已收藏") : tr(L"☆ Save", L"☆ 加入收藏"), entry.favorite);
         animatedArea = box(x, 217, len, h - 425);
@@ -447,10 +509,17 @@ void render(int width, int height, float dpi) {
         }
         float unit = (len - 32) / 5;
         button(Details, x, y + 124, unit, 29, tr(L"Details", L"詳細資料"));
-        button(CheckLocal, x + unit + 8, y + 124, unit, 29, tr(L"Update file", L"檢查更新檔"), false,
+        button(CheckLocal, x + unit + 8, y + 124, unit, 29, tr(L"From file", L"從檔案更新"), false,
                !entry.builtin());
-        button(Versions, x + (unit + 8) * 2, y + 124, unit, 29, tr(L"Rollback", L"還原舊版"), false,
-               entry.versions.size() > 1);
+        bool hasNew = gallery::hasUpdate(id);
+        if (entry.versions.size() > 1 && !hasNew)
+            button(Versions, x + (unit + 8) * 2, y + 124, unit, 29, tr(L"Rollback", L"還原舊版"));
+        else if (gallery::tracked(id, v))
+            button(CheckGallery, x + (unit + 8) * 2, y + 124, unit, 29,
+                   hasNew ? tr(L"View update", L"查看更新") : tr(L"Check online", L"檢查更新"),
+                   false, true, hasNew);
+        else
+            button(FindMore, x + (unit + 8) * 2, y + 124, unit, 29, tr(L"Gallery", L"探索中心"));
         button(Export, x + (unit + 8) * 3, y + 124, unit, 29, tr(L"Export", L"匯出"), false, !entry.builtin());
         button(Remove, x + (unit + 8) * 4, y + 124, unit, 29, tr(L"Remove", L"移除"), false, !entry.builtin());
         label(message.empty() ? tr(L"Changes apply to new companions only.", L"變更只會套用至新出現的精靈。")
@@ -482,7 +551,8 @@ struct Cancelled {};
 template <class F> auto background(W progress, F fn, bool cancellable = true) {
     struct Scope {
         W title;
-        Scope(W text) {
+        Scope(W text, bool allowCancel) {
+            canCancel = allowCancel;
             processing = true;
             cancelRequested = false;
             if (window) {
@@ -495,14 +565,14 @@ template <class F> auto background(W progress, F fn, bool cancellable = true) {
             }
         }
         ~Scope() {
-            processing = false;
+            processing = canCancel = false;
             message.clear();
             if (window) {
                 SetWindowTextW(window, title.c_str());
                 InvalidateRect(window, nullptr, FALSE);
             }
         }
-    } guard(progress);
+    } guard(progress, cancellable);
     auto job = std::async(std::launch::async, [task = move(fn)]() mutable {
         verify(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
         struct Apartment {
@@ -534,31 +604,44 @@ template <class F> auto background(W progress, F fn, bool cancellable = true) {
         throw Cancelled{};
     return result;
 }
-void importFile(fs::path path, bool confirm = true, bool update = false) {
-    struct Prepared {
-        Files data;
-        shared_ptr<Art> art;
-        S hash;
-        bool matches;
-    };
-    auto prepared = background(tr(L"Checking pack… (Esc to cancel)", L"正在驗證模組…（Esc 取消）"),
-                               [path, root = library.root] {
-                                   auto data = collect(path);
-                                   auto art = decode(data, -1);
-                                   auto hash = fingerprint(data);
-                                   bool matches = root.empty();
-                                   if (!matches)
-                                       try {
-                                           matches = collect(root / L"Packs" / wide(hash)) == data;
-                                       } catch (...) {
-                                       }
-                                   return Prepared{move(data), move(art), hash, matches};
-                               });
+} // namespace manager
+#include "submission_ui.hpp"
+#include "moderation_ui.hpp"
+namespace manager {
+// Both file imports and Gallery installs use the same decoder and commit path.
+// Keep verified bytes in memory to avoid a second read of an untrusted file.
+gallery::Prepared preparePack(fs::path path, optional<gallery::Item> official = nullopt, S archive = {}) {
+    return background(
+        tr(L"Checking pack… (Esc to cancel)", L"正在驗證模組…（Esc 取消）"),
+        [path, root = library.root, official, archive = move(archive)] {
+            if (official)
+                require(archive.size() == official->size && updates::hash(archive) == "sha256:" + official->sha256,
+                        "Gallery archive integrity");
+            auto data = collect(path, official ? &archive : nullptr);
+            auto art = decode(data, -1);
+            if (official) {
+                gallery::verifyPack(*official, *art);
+                require(str(manifest(data.at("manifest.json")), "minAppVersion") == official->minimum,
+                        "Gallery minimum version");
+            }
+            auto hash = fingerprint(data);
+            bool matches = root.empty();
+            if (!matches && !official)
+                try {
+                    matches = collect(root / L"Packs" / wide(hash)) == data;
+                } catch (...) {
+                }
+            return gallery::Prepared{move(data), move(art), hash, matches};
+        });
+}
+void installPack(gallery::Prepared &prepared, bool confirm, bool update, const gallery::Item *official = nullptr) {
     auto &f = prepared.data;
     auto a = prepared.art;
-    bool repair = false;
-    if (update) {
-        if (a->id != id) {
+    bool exists = library.entries.contains(a->id);
+    if (official)
+        require(exists == update, "Local installation changed");
+    if (update && !official) {
+        if (a->id != id || !selected) {
             status(tr(L"This file belongs to another companion.", L"這個檔案屬於另一隻精靈，未進行更新。"));
             return;
         }
@@ -567,44 +650,71 @@ void importFile(fs::path path, bool confirm = true, bool update = false) {
             return;
         }
     }
+    bool repair = false;
     W note = tr(L"Import this local pack?", L"要匯入這個本機模組嗎？");
-    if (library.entries.contains(a->id)) {
+    if (exists) {
         auto &old = library.entries.at(a->id);
-        for (auto &e : old.versions)
-            if (e.key == prepared.hash || e.ver == a->ver) {
-                require(e.key == prepared.hash, "Duplicate version with different content");
-                if (!prepared.matches || e.failed) {
-                    repair = true;
-                    break;
-                }
-                favorites = false;
-                reveal(a->id);
-                status(tr(L"Already installed. Use Rollback for an earlier version.",
-                          L"此版本已安裝，可用「還原舊版」切換。"));
+        require(!old.builtin(), "Cannot replace a built-in pack");
+        const auto &installed = old.effective();
+        if (installed.community && (installed.author.empty() || installed.author != a->author)) {
+            status(tr(L"Creator changed. The installed companion was kept.",
+                      L"作者與安裝紀錄不符，已保留原本的精靈。"));
+            return;
+        }
+        for (auto &e : old.versions) {
+            if (e.key != prepared.hash && e.ver != a->ver)
+                continue;
+            require(e.key == prepared.hash, "Duplicate version with different content");
+            if (update && &e != &old.versions.front())
+                break; // A newer version might already exist in a legacy library.
+            if (!prepared.matches || e.failed) {
+                repair = true;
+                break;
+            }
+            favorites = false;
+            reveal(a->id);
+            status(tr(L"Already installed.", L"這個版本已安裝。"));
+            return;
+        }
+        if (repair)
+            note = tr(L"Repair this version from the original file?", L"要用原始檔修復此版本嗎？");
+        else {
+            const auto &currentVersion = old.effective();
+            if (!currentVersion.failed && version(a->ver) <= version(currentVersion.ver)) {
+                require(!official, "Update must be newer");
+                status(tr(L"The selected file is not newer.", L"選取的檔案沒有更新的版本。"));
                 return;
             }
-        note = tr(L"Switch to the imported version? The previous version will be kept.",
-                  L"要切換到匯入的版本嗎？原版本將保留，可隨時還原。");
-        note += L"\n" + clean(old.title) + L"  v" + wide(old.versions.front().ver) + L" → v" + wide(a->ver);
+            note = tr(L"Replace this pack? Previous versions will not be kept.",
+                      L"要更新這個精靈嗎？更新後不保留舊版備份。");
+            note += L"\n" + clean(old.title) + L"  v" + wide(currentVersion.ver) + L" → v" + wide(a->ver);
+        }
     }
-    if (repair)
-        note = tr(L"Repair this version from the original file?", L"要用原始檔修復此版本嗎？");
     note += L"\n\n" + clean(wide(a->name)) + L"   v" + wide(a->ver) + L"\n" + clean(wide(a->author)) + L"   ·   " +
             clean(wide(a->license)) + L"\n" + wide(a->id);
     if (confirm && !ask(note))
         return;
     Catalog next = library;
     a->uploadPending();
-    next.add(f, a, false, prepared.hash);
+    if (exists && !repair)
+        next.replace(f, a, prepared.hash);
+    else
+        next.add(f, a, false, prepared.hash);
+    if (official) {
+        auto &edition = next.entries.at(a->id).versions.front();
+        edition.galleryDigest = official->sha256;
+        edition.community = official->community;
+    }
+    SnapshotWrite pending;
     if (!next.transient())
         background(
             tr(L"Saving pack…", L"正在儲存模組…"),
             [&] {
-                storeSnapshot(next.root, prepared.hash, f);
+                storeSnapshot(next.root, prepared.hash, f, &pending);
                 return true;
             },
             false);
-    commit(move(next));
+    commit(move(next), &pending);
     icons.erase(a->id);
     favorites = false;
     reveal(a->id);
@@ -612,9 +722,13 @@ void importFile(fs::path path, bool confirm = true, bool update = false) {
         status(tr(L"Pack repaired.", L"已修復模組。"));
         return;
     }
-    status(update
+    status(exists
                ? tr(L"Updated. Existing companions keep their appearance.", L"已更新，現有精靈會保留原本的造型。")
                : tr(L"Imported. Choose a provider below the preview.", L"已匯入，可在預覽下方選擇套用來源。"));
+}
+void importFile(fs::path path, bool confirm = true, bool update = false) {
+    auto prepared = preparePack(path);
+    installPack(prepared, confirm, update);
 }
 void chooseFile(bool save, bool update = false) {
     wchar_t file[32768]{};
@@ -652,29 +766,28 @@ void chooseFile(bool save, bool update = false) {
         }
     }
 }
-void listen() {
+W listenTo(const shared_ptr<Art> &art, const S &key) {
     if (!pref.sound || !pref.pets) {
-        status(tr(L"Enable desktop companions and sounds in Settings.", L"請先在設定開啟桌面互動與精靈音效。"));
-        return;
+        return tr(L"Enable desktop companions and sounds in Settings.", L"請先在設定開啟桌面互動與精靈音效。");
     }
-    auto &key = choices[action].key;
-    auto &a = selected->resolve(key);
+    auto &a = art->resolve(key);
     if (!a.markers.empty())
-        selected->cue(Guidance, a.markers.front().second);
+        art->cue(Guidance, a.markers.front().second);
     else if (key == "carried")
-        selected->cue(audio.pickupCue());
+        art->cue(audio.pickupCue());
     else if (key == "mini")
-        selected->cue(HelperPop);
+        art->cue(HelperPop);
     else if (key == "success" || key.starts_with("party."))
-        selected->cue(Completed);
+        art->cue(Completed);
     else if (key.starts_with("reminder."))
-        selected->cue(Hop);
+        art->cue(Hop);
     else if (key == "guidance")
-        selected->cue(Guidance);
+        art->cue(Guidance);
     else if (key == "idle")
-        selected->cue(Flight);
+        art->cue(Flight);
     else
-        status(tr(L"No sound for this action.", L"這個動作沒有音效。"));
+        return tr(L"No sound for this action.", L"這個動作沒有音效。");
+    return {};
 }
 void details() {
     auto &e = library.entries.at(id);
@@ -718,8 +831,160 @@ void details() {
     require(saveFile(dest, sheet.sheet(true)), "Cannot save contact sheet");
     status(tr(L"Contact sheet saved.", L"已儲存動作總覽圖。"));
 }
+void installGallery(gallery::Prepared &pack) {
+    auto &b = gallery::browser;
+    auto &item = b.items.at(b.index);
+    gallery::verifyPack(item, *pack.art);
+    bool replacing = b.purpose == gallery::Purpose::Update;
+    require(item.community == b.community, "Gallery source changed");
+    if (replacing || item.community)
+        require(b.matchesReview() && replacing == !b.replacing.empty(), "Gallery selection changed");
+    installPack(pack, false, replacing, &item);
+    b.leave();
+    focus = hover = 0;
+    buttons.clear();
+}
+void tryGallery() {
+    auto &b = gallery::browser;
+    try {
+        gallery::trial::start(b.player.art(), window, ms());
+    } catch (...) {
+        b.notice = tr(L"Could not start the desktop trial.", L"無法啟動桌面試用。");
+    }
+}
+void galleryAction(int code) {
+    auto &b = gallery::browser;
+    if (b.items.empty() || b.download.active() || b.unlisted())
+        return;
+    auto &item = b.items[b.index];
+    auto &player = b.player;
+    b.notice.clear();
+    if (b.reviewing) {
+        if (code == CancelUpdate)
+            b.dismissReview();
+        else if (code == ConfirmUpdate && b.matchesReview()) {
+            b.reviewing = false;
+            b.purpose = b.replacing.empty() ? gallery::Purpose::Install : gallery::Purpose::Update;
+            if (b.hasSample())
+                installGallery(*b.sample);
+            else
+                b.startDownload(b.purpose);
+        }
+        return;
+    }
+    if (code == DesktopTry && gallery::trial::active()) {
+        gallery::trial::stop();
+        return;
+    }
+    if (code == GalleryForward || code == GalleryBack) {
+        player.step(code == GalleryBack ? -1 : 1, ms());
+        return;
+    }
+    if (code == GalleryListen) {
+        if (player.actor)
+            b.notice = listenTo(player.art(), player.scene().key);
+        return;
+    }
+    if (code == GalleryPlay && player.actor) {
+        player.paused = !player.paused;
+        player.last = ms();
+        return;
+    }
+    if (b.catalog.active())
+        return;
+    auto local = library.entries.find(item.id);
+    bool newer = gallery::stateOf(item) == gallery::State::Update;
+    if (code == GalleryGet) {
+        if (newer || (item.community && local == library.entries.end())) {
+            b.review();
+        } else if (local != library.entries.end()) {
+            auto key = item.id;
+            b.leave();
+            favorites = false;
+            reveal(key);
+        } else if (b.hasSample()) {
+            b.purpose = gallery::Purpose::Install;
+            installGallery(*b.sample);
+        } else
+            b.startDownload();
+        return;
+    }
+    if (item.community && (gallery::stateOf(item) == gallery::State::Local ||
+                           gallery::stateOf(item) == gallery::State::Conflict))
+        return;
+    if (!player.actor) {
+        if (newer || local == library.entries.end()) {
+            b.startDownload(code == DesktopTry ? gallery::Purpose::Trial : gallery::Purpose::Preview);
+            return;
+        }
+        // Never change the live library or its failure flags merely by previewing.
+        try {
+            auto art = background(tr(L"Loading local copy…", L"正在載入本機模組…"),
+                                  [catalog = library, edition = local->second.effective()] {
+                                      auto files = catalog.files(edition);
+                                      return decode(files, -1);
+                                  });
+            require(art->id == item.id, "Local ID mismatch");
+            art->uploadPending();
+            player.load(art);
+        } catch (const Cancelled &) {
+            b.notice = tr(L"Preview canceled.", L"已取消預覽。");
+            return;
+        } catch (...) {
+            b.notice = tr(L"Check your local copy in My packs.", L"請到「我的精靈」檢查本機模組。");
+            return;
+        }
+    }
+    if (code == DesktopTry)
+        tryGallery();
+}
+// Called only from the UI timer, or by the isolated end-to-end test.
+bool galleryTick() {
+    auto &b = gallery::browser;
+    if (busy || processing || !b.visible)
+        return false;
+    bool dirty = b.poll();
+    if (!b.download.ready() || down)
+        return dirty;
+    busy = true;
+    bool verifiedTransfer = false;
+    try {
+        auto archive = b.download.result.get();
+        verifiedTransfer = true;
+        auto &entry = b.items.at(b.index);
+        // Discard the previous one-pack buffer before decoding another large pack.
+        b.sample.reset();
+        auto pack = preparePack({}, entry, move(archive));
+        if (b.purpose == gallery::Purpose::Install || b.purpose == gallery::Purpose::Update) {
+            installGallery(pack);
+        } else {
+            pack.art->uploadPending();
+            b.sample = move(pack);
+            b.sampleDigest = entry.sha256;
+            b.player.load(b.sample->art);
+            if (b.purpose == gallery::Purpose::Trial)
+                tryGallery();
+        }
+    } catch (const Cancelled &) {
+        b.notice = tr(L"Canceled. Nothing was installed.", L"已取消，未安裝模組。");
+    } catch (...) {
+        b.notice = verifiedTransfer
+            ? tr(L"Cannot verify or install this pack. Refresh and try again.", L"模組驗證或安裝失敗，請重新整理後再試。")
+            : tr(L"Download failed. Check your connection and try again.", L"下載失敗，請確認網路連線後再試。");
+    }
+    busy = false;
+    return true;
+}
 void close();
 void change(int code) {
+    if (review::active()) {
+        review::handle(code);
+        return;
+    }
+    if (submit::active() || code == SubmitFile || code == SubmitLocal) {
+        submit::action(code);
+        return;
+    }
     if (code >= TabGeneral && code <= TabCreate) {
         if (code == TabCreate && creator::active()) {
             focus = 0;
@@ -771,6 +1036,59 @@ void change(int code) {
         return;
     }
     message.clear();
+    auto &b = gallery::browser;
+    if (code == CheckGallery && !b.visible) {
+        auto &v = library.entries.at(id).effective();
+        b.enter(library.root, id, !gallery::hasUpdate(id), gallery::tracked(id, v) && v.community);
+        return;
+    }
+    if (code == Explore || code == FindMore) {
+        if (!b.visible)
+            b.enter(library.root, {}, false, gallery::updateCount() ? !gallery::updateCount(false) : b.lastCommunity);
+        return;
+    }
+    if (code == Import || code == All || code == Favorites)
+        b.leave();
+    else if (b.visible) {
+        if (code == OfficialFeed || code == CommunityFeed) {
+            if (!b.download.active() && b.community != (code == CommunityFeed)) {
+                b.enter(library.root, {}, false, code == CommunityFeed);
+                buttons.clear();
+                hover = down = 0;
+            }
+        } else if (code >= ForAll && code <= ForClaude) {
+            b.filter(code - ForAll);
+        } else if (code == OpenCommunityDemo && b.community && !demo && !testing && !b.download.active()) {
+            if (INT_PTR(ShellExecuteW(window, L"open", exe.c_str(), L"--demo-community", nullptr, SW_SHOWNORMAL)) <= 32)
+                b.notice = tr(L"Could not open the demo.", L"無法開啟示範。");
+        } else if (code == GalleryCancel) {
+            b.download.cancel();
+            b.dismissReview();
+            b.notice = tr(L"Download canceled.", L"已取消下載。");
+        } else if (code == OpenUnlisted && b.unlisted() && library.entries.contains(b.wanted)) {
+            auto key = b.wanted;
+            b.leave();
+            favorites = false;
+            reveal(key);
+        } else if (code == RefreshGallery)
+            b.refresh();
+        else if (code == GalleryPrev || code == GalleryNext)
+            b.choose(b.unlisted() ? 0 : b.index + (code == GalleryNext ? 1 : -1));
+        else if (code == NextUpdate && !b.items.empty()) {
+            int count = int(b.items.size());
+            for (int i = 1; i <= count; ++i) {
+                int n = (b.index + i) % count;
+                if (gallery::stateOf(b.items[n]) == gallery::State::Update) {
+                    b.choose(n);
+                    break;
+                }
+            }
+        } else if (code >= GallerySlot && code < OfficialFeed)
+            b.choose(b.first() + code - GallerySlot);
+        else if (code == GalleryGet || (code >= GalleryPlay && code <= CancelUpdate))
+            galleryAction(code);
+        return;
+    }
     if (code == Import) {
         chooseFile(false);
         return;
@@ -841,6 +1159,13 @@ void change(int code) {
     }
     if (!selected && (id.empty() || code != Remove))
         return;
+    if (code == DesktopTry) {
+        if (gallery::trial::active())
+            gallery::trial::stop();
+        else
+            gallery::trial::start(selected, window, ms());
+        return;
+    }
     if (code == CheckLocal) {
         chooseFile(false, true);
         return;
@@ -858,7 +1183,7 @@ void change(int code) {
         return;
     }
     if (code == Listen) {
-        listen();
+        status(listenTo(selected, choices[action].key));
         return;
     }
     if (code == Prev || code == Next || code == Pose) {
@@ -919,6 +1244,8 @@ void change(int code) {
 void close() {
     if (!window)
         return;
+    submit::leave(false);
+    gallery::browser.leave();
     auto w = window;
     window = nullptr;
     DestroyWindow(w);
@@ -994,6 +1321,20 @@ void roundFrame(HWND w) {
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
         switch (m) {
+        case WM_COMMAND:
+            if (submit::editor && HWND(b) == submit::editor && HIWORD(a) == EN_CHANGE)
+                submit::edited();
+            return 0;
+        case WM_CTLCOLOREDIT:
+            if (submit::editor && HWND(b) == submit::editor) {
+                SetTextColor(HDC(a),submit::rgb(ui::colors.ink));
+                SetBkColor(HDC(a),submit::rgb(ui::colors.field));
+                return LRESULT(submit::fill);
+            }
+            return DefWindowProcW(w,m,a,b);
+        case WM_APP + 81:
+            submit::editorKey(int(b),a);
+            return 0;
         case WM_NCCALCSIZE:
             return 0;
         case WM_NCHITTEST:
@@ -1034,6 +1375,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (a == SIZE_MINIMIZED)
                 return 0;
             roundFrame(w);
+            submit::fit();
             if (creator::active())
                 creator::fit();
             InvalidateRect(w, nullptr, FALSE);
@@ -1044,9 +1386,39 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 refreshBarSettings();
                 return 0;
             }
+            if (submit::active() || a != animate || current != Section::Modules)
+                return 0;
+            {
+                auto now = ms();
+                static int lastSecond = 0;
+                gallery::trial::tick(now);
+                int seconds = gallery::trial::remaining(now);
+                if (seconds != lastSecond) {
+                    lastSecond = seconds;
+                    if (!IsIconic(w))
+                        InvalidateRect(w, nullptr, FALSE);
+                }
+                auto &b = gallery::browser;
+                if (!b.visible && !busy && !processing && b.catalog.active() && b.poll())
+                    InvalidateRect(w, nullptr, FALSE);
+                if (review::active()) {
+                    if (!review::tick()) return 0;
+                } else if (b.visible) {
+                    bool changed = galleryTick();
+                    bool playing = b.visible && !b.items.empty() && !b.unlisted() &&
+                                   !IsIconic(w) && !busy && !processing;
+                    if (b.player.advance(now, playing) || changed) {
+                        InvalidateRect(w, nullptr, FALSE);
+                        return 0;
+                    }
+                    if (!playing || b.player.paused ||
+                        (!b.player.actor && !b.previews.contains(b.items[b.index].previewSha256)))
+                        return 0;
+                }
+            }
             // Keep the large library surface static between user actions. Only
             // re-rasterize the preview and blit its dirty rectangle on a tick.
-            if (a == animate && current == Section::Modules && !busy && !IsIconic(w) && selected &&
+            if (!busy && !processing && !IsIconic(w) && (review::active() || gallery::browser.visible || selected) &&
                 !GetUpdateRect(w, nullptr, FALSE)) {
                 auto r = animatedArea;
                 int x = int(ceil(r.left * zoom)), y = int(ceil(r.top * zoom));
@@ -1060,9 +1432,15 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     // touching the surrounding controls during animation.
                     float w = screen.w / zoom, h = screen.h / zoom;
                     glassui::sheet(w, h, IsZoomed(window) ? 0.f : 17.f);
-                    reading.paint(r.left - 18, 148, r.right - r.left + 36, pageBounds(w, h).bottom - 148, 18,
-                                  false);
-                    preview(r.left, r.top, r.right - r.left, r.bottom - r.top);
+                    if (review::active())
+                        review::stage(w,h,false);
+                    else if (gallery::browser.visible)
+                        galleryCanvas(w, h, false);
+                    else {
+                        reading.paint(r.left - 18, 148, r.right - r.left + 36, pageBounds(w, h).bottom - 148, 18,
+                                      false);
+                        preview(r.left, r.top, r.right - r.left, r.bottom - r.top);
+                    }
                 }
                 animation.finish();
                 glassui::finish(animation, zoom);
@@ -1103,7 +1481,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         }
         case WM_DROPFILES: {
             auto drop = (HDROP)a;
-            if (busy || processing || creator::active()) {
+            if (busy || processing || review::active() || submit::active() || creator::active()) {
                 DragFinish(drop);
                 return 0;
             }
@@ -1111,6 +1489,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             auto n = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
             DragQueryFileW(drop, 0, file, 32768);
             DragFinish(drop);
+            gallery::browser.leave();
             if (!busy && current != Section::Modules)
                 navigate(Section::Modules);
             if (!busy && n == 1) {
@@ -1122,8 +1501,25 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             break;
         }
         case WM_MOUSEWHEEL:
+            if (review::active()) {
+                if (!processing && !busy && !down)
+                    review::wheel(GET_WHEEL_DELTA_WPARAM(a)<0?1:-1);
+                break;
+            }
+            if (submit::active()) {
+                if (!processing && !busy && !down)
+                    submit::wheel(GET_WHEEL_DELTA_WPARAM(a)<0?1:-1);
+                break;
+            }
             if (current != Section::Modules)
                 return 0;
+            if (busy || processing)
+                return 0;
+            if (gallery::browser.visible) {
+                if (!down)
+                    gallery::browser.wheel(GET_WHEEL_DELTA_WPARAM(a));
+                break;
+            }
             scroll -= GET_WHEEL_DELTA_WPARAM(a) / WHEEL_DELTA;
             refreshList();
             break;
@@ -1144,8 +1540,24 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     cancelRequested = true;
                 return 0;
             }
+            if (down && gallery::browser.visible && a != VK_ESCAPE)
+                return 0;
             if (a == VK_ESCAPE) {
-                if (creator::active())
+                if (review::active()) {
+                    if (review::state->confirm || review::state->details)
+                        review::handle(review::Back);
+                    else
+                        SendMessageW(w,WM_CLOSE,0,0);
+                } else if (submit::active()) {
+                    change(SubmitBack);
+                    InvalidateRect(w, nullptr, FALSE);
+                } else if (gallery::browser.reviewing || gallery::browser.download.active()) {
+                    change(gallery::browser.reviewing ? CancelUpdate : GalleryCancel);
+                    InvalidateRect(w, nullptr, FALSE);
+                } else if (gallery::trial::active()) {
+                    gallery::trial::stop();
+                    InvalidateRect(w, nullptr, FALSE);
+                } else if (creator::active())
                     SendMessageW(creator::page, WM_COMMAND, IDCANCEL, 0);
                 else
                     SendMessageW(w, WM_CLOSE, 0, 0);
@@ -1154,6 +1566,21 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             bool backwards = GetKeyState(VK_SHIFT) < 0;
             bool arrow = a == VK_LEFT || a == VK_RIGHT || a == VK_UP || a == VK_DOWN;
             int d = a == VK_LEFT || a == VK_UP ? -1 : 1;
+            if (review::active() && (arrow || (a==VK_TAB && GetKeyState(VK_CONTROL)<0))) {
+                if (arrow && !review::state->confirm && !down) {
+                    if (review::state->details)
+                        review::wheel(d);
+                    else if (review::state->initialized && review::state->count()) {
+                        busy=true;
+                        review::select(review::state->tab,review::state->index+d);
+                        busy=false;
+                    }
+                    InvalidateRect(w,nullptr,FALSE);
+                }
+                return 0;
+            }
+            if (submit::active() && (arrow || (a == VK_TAB && GetKeyState(VK_CONTROL) < 0)))
+                return 0;
             if (a == VK_F6 && creator::active()) {
                 if (GetFocus() == w) {
                     focus = 0;
@@ -1178,6 +1605,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 if (i == N && !backwards)
                     i = -1;
                 focus = buttons[(i + (backwards ? N - 1 : 1)) % N].code;
+                if (submit::active() && focus >= Slug && focus <= ChineseNote)
+                    submit::edit(focus);
             } else if (a == VK_RETURN || a == VK_SPACE) {
                 if (any_of(buttons.begin(), buttons.end(), [](auto &b) { return b.code == focus; })) {
                     int command = focus;
@@ -1195,15 +1624,18 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 setRange(focus, range(focus).value + d);
                 commitRange(focus);
             } else if (current == Section::Modules && (a == VK_LEFT || a == VK_RIGHT))
-                change(a == VK_LEFT ? Prev : Next);
+                change(gallery::browser.visible ? (a == VK_LEFT ? GalleryPrev : GalleryNext)
+                                                : (a == VK_LEFT ? Prev : Next));
             break;
         }
         case WM_LBUTTONDOWN:
         case WM_MOUSEMOVE:
         case WM_LBUTTONUP: {
-            if (processing && m == WM_LBUTTONDOWN &&
-                target(GET_X_LPARAM(b) / zoom, GET_Y_LPARAM(b) / zoom) == CloseSettings)
-                cancelRequested = true;
+            if (processing && canCancel && m == WM_LBUTTONDOWN) {
+                int hit = target(GET_X_LPARAM(b) / zoom, GET_Y_LPARAM(b) / zoom);
+                if (hit == CloseSettings || (gallery::browser.visible && hit == GalleryCancel))
+                    cancelRequested = true;
+            }
             if (busy || processing)
                 return 0;
             px = GET_X_LPARAM(b) / zoom;
@@ -1215,7 +1647,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (m == WM_MOUSEMOVE) {
                 if (slider(down))
                     dragRange(down, px);
-                if (current == Section::Modules && !selected)
+                if (current == Section::Modules && !gallery::browser.visible && !selected)
                     InvalidateRect(w, nullptr, FALSE);
                 TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w};
                 TrackMouseEvent(&track);
@@ -1227,6 +1659,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 return 0;
             }
             if (m == WM_LBUTTONDOWN) {
+                if (submit::editor) {
+                    submit::endEdit();
+                    SetFocus(w);
+                    InvalidateRect(w, nullptr, FALSE);
+                }
                 focus = 0;
                 down = hover;
                 if (down)
@@ -1285,7 +1722,7 @@ void open(Section requested) {
         if (IsIconic(window))
             ShowWindow(window, SW_RESTORE);
         SetForegroundWindow(window);
-        if (!viewerOnly && !busy && !processing && requested != current) {
+        if (!viewerOnly && !busy && !processing && !submit::active() && requested != current) {
             navigate(requested);
             UpdateWindow(window);
         }

@@ -1,0 +1,179 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Monitor community catalog v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "catalogVersion",
+    "companions",
+    "collection"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "catalogVersion": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "companions": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "collection": {
+      "const": "community"
+    }
+  },
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,5})(\\.(0|[1-9][0-9]{0,5})){2}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "maxLength": 64
+    },
+    "component": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9_-]([A-Za-z0-9_.-]*[A-Za-z0-9_-])?$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "author",
+        "version",
+        "minAppVersion",
+        "official",
+        "featured",
+        "builtin",
+        "description",
+        "providers",
+        "actions",
+        "sounds",
+        "release",
+        "file",
+        "size",
+        "sha256",
+        "preview",
+        "previewSha256",
+        "approved",
+        "license"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^community\\.[a-z0-9](?:[a-z0-9-]|\\.[a-z0-9-])*$"
+        },
+        "name": {
+          "$ref": "#/$defs/text",
+          "maxLength": 128
+        },
+        "author": {
+          "$ref": "#/$defs/text",
+          "maxLength": 256
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "minAppVersion": {
+          "$ref": "#/$defs/version"
+        },
+        "official": {
+          "const": false
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "builtin": {
+          "const": false
+        },
+        "description": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "en",
+            "zh-TW"
+          ],
+          "properties": {
+            "en": {
+              "$ref": "#/$defs/text"
+            },
+            "zh-TW": {
+              "$ref": "#/$defs/text"
+            }
+          }
+        },
+        "providers": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "codex",
+              "claude"
+            ]
+          }
+        },
+        "actions": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        },
+        "sounds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "release": {
+          "$ref": "#/$defs/component",
+          "pattern": "^community-.+"
+        },
+        "file": {
+          "$ref": "#/$defs/component",
+          "pattern": "\\.aimon-pet$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 33554432
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "preview": {
+          "type": "string",
+          "pattern": "^community/[a-z0-9](?:[a-z0-9-]|\\.[a-z0-9-])*/preview\\.png$"
+        },
+        "previewSha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "approved": {
+          "const": true
+        },
+        "license": {
+          "$ref": "#/$defs/text",
+          "maxLength": 128
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

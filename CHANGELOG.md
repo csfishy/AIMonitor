@@ -1,5 +1,59 @@
 # AI Monitor
 
+## v0.7.3 · Companion Gallery and community review
+
+This release brings the v0.6 and v0.7 previews together. Explore official and community companions, try them on your desktop for a minute and submit your own work for private review.
+
+- Inspect whole sprite sheets, closed-eye variants, individual frames and every sound before approval. Review practice, the private desk and ordinary demos can run side by side.
+- Check the public file inventory before submission. Both ends now enforce nested manifest rules and the same UTF-8 license checks. Reviewers can cancel scans and get a clear warning about oversized inboxes.
+- Cancel superseded approvals without publishing them. Verify assets in a draft and resume interrupted releases. Record the public creator and highest released version for each ID, including delisted companions.
+- Refuse community updates when the installed creator credit differs, including verified installations from earlier previews.
+
+## v0.7.2 · Preview
+
+- Open the private review center with **Review-Community.cmd**, or practice offline with **Try-Review.cmd**. Review actual animation, thumbnail, audio, descriptions and license information.
+- Require both review checks and a separate confirmation for approvals. Recheck ZIP contents at decision time and record private reasons for rejections and delistings.
+- Preserve ownership and version history after delisting. Stage only the approved files and an incremented community catalog. Existing downloads and installations remain available.
+- Validate a staged revision with `--validate-revision`. The maintainer's PowerShell publishing tool defaults to an offline preview. Explicit publication checks the live catalog before updating GitHub.
+
+## v0.7.1 · Preview
+
+- Prepare a private review ZIP for an original companion from **Companions → Submit** or **Create & share → Advanced**. Check the generated cover, public credit, distribution license, minimum version and listing before confirming rights.
+- Validate the pack and its assets again when saving. Keep reference images, creator notes and unused assets out of the review copy. Existing local imports keep their original requirements.
+- Practice with **Try-Submission.cmd**. Reviewers can check a ZIP offline with `--validate-submission`. A pending submission never appears in a public feed automatically.
+
+## v0.7.0 · Preview
+
+- Switch between **Official** and **Community** in Explore. Filter community packs by provider and review the author, license and ID before installing.
+- Keep catalogs, version checks and installation records separate. Withdrawing a listing leaves installed copies available. A local import with a matching ID cannot be replaced by a gallery update.
+- Try Momo, Sora and Kinako with **Try-Community.cmd** or `--demo-community`. These offline examples live only in the temporary session.
+
+## v0.6.3 · Preview
+
+- Prevent a double-click on **Update** from confirming a replacement. The second click now lands on **Cancel**. Choose **Confirm update** on the left to install.
+- If a pack leaves the catalog, keep its name and a shortcut to the installed copy on screen. Reject older catalogs that would bring withdrawn entries back.
+- Clean up files created by an unsuccessful update. Protect existing files and working fallback versions. Move modified packs aside and limit retries for locked files.
+- Follow the Windows display language in both gallery demos.
+
+## v0.6.2 · Preview
+
+- Check installed gallery companions for updates, compare versions and try a new release before confirming the change. Use **Try-Update.cmd** in the preview ZIP to test the flow with a temporary older Luna.
+- Preserve favorites, random lists and provider assignments. Keep active companions on their existing artwork. Protect custom packs with matching IDs and reject incompatible updates.
+- Remove replaced pack versions after a successful save. After a successful app restart, remove the verified previous executable when unlocked.
+
+## v0.6.1 · Preview
+
+- Watch real pack animations in **Explore**. Pause playback, step through scenes or listen to a sound on demand.
+- Bring one companion onto the desktop for a silent, interactive 60-second trial from **Explore** or **My packs**. Try a lift, a wave or a hover without attaching the companion to a task.
+- Keep previews in memory for the current gallery visit. Installing the previewed pack reuses the verified download. Switching tabs releases the preview and ends the trial.
+
+## v0.6.0 · Preview
+
+- Browse Luna, Moku and Poka under **Settings → Companions → Explore**. The [official companion catalog](https://github.com/csfishy/AIMonitor-Gallery) is maintained independently of the Windows executable.
+- Download a compatible pack, cancel a transfer or open an existing local copy. AI Monitor verifies the archive and leaves provider assignments up to you.
+- Revisit the saved catalog and previews offline. Use **Refresh** to check for changes before the six-hour cache expires.
+- Run `AIMonitor-win-x64.exe --demo-gallery` to try the gallery in a temporary session alongside your regular monitor.
+
 ## [v0.5.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.1) · 2026-12-20
 
 - Drag the top or bottom edge of the token bar to set a persistent height. Double-click either edge to restore automatic sizing.

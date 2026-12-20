@@ -6,6 +6,8 @@ Keep coding while Codex and Claude Code work. Pin a conversation to see how many
 
 **[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
+**[New in v0.7.3](#companion-gallery)** · Try a companion for 60 seconds, explore community creations and prepare your own pack for review.
+
 ## Meet Luna
 
 https://github.com/user-attachments/assets/b12304df-b23e-4c86-9f45-664102f8f745
@@ -24,6 +26,10 @@ Luna is an optional pack for AI Monitor v0.5.0 or later. It includes seven work 
 
 #### Install Luna
 
+Open **Settings → Companions → Explore → Official** and select Luna. Choose **Try on desktop** for a one-minute visit or **Install** to keep her. Once installed, apply her to Codex, Claude or both. If you imported Luna earlier, **Open in My packs** takes you to your local copy.
+
+**For manual installation in v0.5.0 or later**
+
 1. Save **Luna.aimon-pet** without extracting it.
 2. Open the AI Monitor tray icon and go to **Settings → Companions → Import pack**. Select the file and confirm the import.
 3. Select **Luna** and choose **Apply to Codex** or **Apply to Claude**. Repeat for the other provider if you want both.
@@ -31,9 +37,41 @@ Luna is an optional pack for AI Monitor v0.5.0 or later. It includes seven work 
 
 <br clear="both">
 
+## Companion Gallery
+
+Open **Settings → Companions → Explore**. Switch between **Official** and **Community**, filter community packs by provider and select a companion to inspect its author, license and animation.
+
+![Official companion gallery with Luna on the animation stage](docs/screenshots/v073-motion.png)
+
+Choose **Try on desktop** for a silent 60-second visit. Drag the companion, click to wave or right-click to finish early. A trial leaves your tasks, pins and assignments alone. If you install Luna during the same visit, AI Monitor reuses the verified download.
+
+| Browse community examples | Compare a companion update |
+| --- | --- |
+| ![Momo, Sora and Kinako in the offline community demo](docs/screenshots/v073-community.png) | ![Comparing Luna with a simulated earlier version](docs/screenshots/v073-update.png) |
+
+Open **View update** to compare versions. Choose **Update**, then **Confirm update** on the left. Favorites and assignments carry over. Active companions keep their artwork until dismissed. A successful update removes the old pack, so export it first if you want a copy. A changed creator credit blocks a community update.
+
+### Share an original companion
+
+1. Select your own pack in **Companions → Submit**, or choose **Create & share → Advanced → Submit a companion**.
+2. Enter your public credit, license and description. Choose **Validate pack → View public files** and check the artwork, filenames and license text.
+3. Confirm distribution rights, choose **Save review ZIP** and send that unencrypted file privately to the reviewer. Saving the ZIP does not upload it. Your published ID, credit and highest version stay on record after delisting.
+
+| Check your listing | See what becomes public |
+| --- | --- |
+| ![Reviewing a sample submission](docs/screenshots/v073-submission-review.png) | ![Public files including the creator registry and closed-eye sprite](docs/screenshots/v073-submission-files.png) |
+
+### Review before publication
+
+![Original and closed-eye frames side by side in the media inspector](docs/screenshots/v073-review.png)
+
+Reviewers inspect the cover, sprite sheets, individual frames and audio before approving a pack. Approval prepares a local decision. A maintainer with repository write access publishes it separately. [Read the submission and review guide](docs/gallery/README.md).
+
+**Try the workflow** with the [portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip). Extract it and run **Try-Community.cmd**, **Try-Submission.cmd** or **Try-Review.cmd** for offline examples. **Try-Gallery.cmd** and **Try-Update.cmd** use the online gallery. [See the gallery guide](native/GALLERY.md).
+
 ## Get started
 
-The [v0.5.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.7.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.7.3) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -98,7 +136,7 @@ Open **Settings → Create & share** to design a character. To try an existing p
 
 </details>
 
-**Share locally.** Export a pack to share it as a file. Check the included images, character references and licenses first. There is no hosted catalog or submission service in this version.
+**Share locally.** Export a pack to share the full file. Check the included images, character references and licenses first. For gallery review, use **Submit** to prepare a separate ZIP. Share it privately with the maintainer. This preview has no hosted submission endpoint.
 
 **Local files.** Drafting or copying creates a workspace under `%LOCALAPPDATA%\AiMonitorNative\Creations`. It can contain a PNG copy of your reference, the instructions and output. They remain until you remove them. Sending the draft lets the selected agent access the referenced files subject to its permissions. Keep the leading tracking ID to match eligible task logs in normal mode.
 
@@ -197,6 +235,7 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 
 | Data | Source |
 | --- | --- |
+| Companion Gallery | Explore requests the selected Official or Community catalog and missing previews from GitHub. Opening Companions can also refresh a missing or stale catalog for recognized gallery packs when automatic checks are enabled. Downloads use GitHub Releases. The gallery sends no prompts, account credentials or usage history. |
 | Codex quota | The CLI bundled with the registered Codex Desktop installation, or a standalone Codex CLI on PATH. It reads rate limits using your existing ChatGPT sign-in. |
 | Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app reads the access token for Anthropic's quota request and leaves the credentials file unchanged. Only Claude Code renews it. If that fails, AI Monitor reads the visible Code usage label through Windows accessibility. |
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
@@ -221,9 +260,9 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 ### Updating the native version
 
-AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
+AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.5.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.7.3 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## Build and test
 
@@ -237,6 +276,10 @@ Start-Process .\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 ```
 
 The first test writes sample screenshots and checks event parsing, quota calculations and companion behavior. The second briefly opens a muted preview in an interactive Windows session. Both `selftest.txt` and `smoke.log` should end with `PASS`.
+
+Run `AIMonitor-win-x64.exe --community-check` for the offline gallery tests and sample screenshots. Check `community-check.log` for `PASS`. See the [community feed format](docs/gallery/README.md) for the separate publication path.
+
+To test public gallery downloads separately, run `AIMonitor-win-x64.exe --gallery-check` from a writable folder. It downloads Luna to a temporary library, briefly displays a silent trial companion and writes `gallery-check.log` and preview images. The log ends with `PASS` on success.
 
 The C++20 source is in [native](native). The build embeds the icon, PNG artwork and PCM audio, statically links the C++ runtime and uses Win32, Direct2D, DirectWrite, WIC and WinMM.
 

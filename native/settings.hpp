@@ -8,7 +8,7 @@ constexpr UINT clearFeedback = 18;
 constexpr int option(ui::Action id) {
     return Option + int(id);
 }
-static_assert(option(ui::ImportPins) < Card);
+static_assert(option(ui::ImportPins) < GalleryPlay);
 int tab(Section s) {
     return TabGeneral + int(s);
 }
@@ -75,7 +75,11 @@ void navigate(Section next) {
         if (next == Section::Create && !creator::active())
             creator::open(window);
     }
+    if (next != Section::Modules)
+        gallery::browser.leave();
     current = next;
+    if (current == Section::Modules)
+        gallery::browser.checkInstalled();
     reading.move();
     down = hover = focus = 0;
     buttons.clear();
@@ -180,7 +184,10 @@ void navigation(float w) {
     }
     auto tool = toolSlot(w);
     if (current == Section::Modules) {
-        button(Import, tool.left, tool.top, 120, 36, tr(L"＋ Import pack", L"＋ 匯入模組"), false, true, true);
+        bool local = submit::localSelection();
+        button(local ? SubmitLocal : SubmitFile, w - 250, 14, 78, 36, tr(L"Submit", L"投稿"), false,
+               !gallery::browser.reviewing && !gallery::browser.download.active());
+        button(Import, w - 164, 14, 89, 36, tr(L"＋ Import", L"＋ 匯入"), false, true, true);
     } else if (current == Section::Create) {
         bool guide = creator::guiding();
         auto bulb = guideSlot(w);

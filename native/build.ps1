@@ -23,7 +23,7 @@ if (!(Test-Path bin\zstd.obj) -or (Get-Item vendor\zstddeclib.c).LastWriteTime -
 }
 cl.exe /nologo /c /MT /O2 /w /Fobin\ /DMINIZ_NO_ZLIB_APIS /DMINIZ_NO_STDIO vendor\miniz.c vendor\miniz_tdef.c vendor\miniz_tinfl.c vendor\miniz_zip.c
 if($LASTEXITCODE){exit $LASTEXITCODE}
-cl.exe /nologo /utf-8 /std:c++20 /O2 /MT /EHsc /permissive- /W3 /Fobin\ /Febin\AIMonitor-win-x64.exe main.cpp bin\miniz.obj bin\miniz_tdef.obj bin\miniz_tinfl.obj bin\miniz_zip.obj bin\zstd.obj bin\app.res /link /MANIFEST:EMBED /MANIFESTINPUT:app.manifest /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT user32.lib gdi32.lib kernel32.lib ole32.lib oleaut32.lib advapi32.lib shell32.lib shlwapi.lib comctl32.lib comdlg32.lib winhttp.lib winmm.lib bcrypt.lib d2d1.lib dwrite.lib windowscodecs.lib shcore.lib uiautomationcore.lib dwmapi.lib oleacc.lib
+cl.exe /nologo /utf-8 /bigobj /std:c++20 /O2 /MT /EHsc /permissive- /W3 /Fobin\ /Febin\AIMonitor-win-x64.exe main.cpp bin\miniz.obj bin\miniz_tdef.obj bin\miniz_tinfl.obj bin\miniz_zip.obj bin\zstd.obj bin\app.res /link /MANIFEST:EMBED /MANIFESTINPUT:app.manifest /SUBSYSTEM:WINDOWS /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT user32.lib gdi32.lib kernel32.lib ole32.lib oleaut32.lib advapi32.lib shell32.lib shlwapi.lib comctl32.lib comdlg32.lib winhttp.lib winmm.lib bcrypt.lib d2d1.lib dwrite.lib windowscodecs.lib shcore.lib uiautomationcore.lib dwmapi.lib oleacc.lib
 if($LASTEXITCODE){exit $LASTEXITCODE}
 & dumpbin.exe /nologo /dependents bin\AIMonitor-win-x64.exe
 Get-Item bin\AIMonitor-win-x64.exe | Format-List Length,FullName

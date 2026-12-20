@@ -39,7 +39,13 @@ with tempfile.TemporaryDirectory(dir=here/'bin') as tmp:
     assert 'PNG pixel budget' in json.loads((base/'pack-report.json').read_text('utf8'))['error']
     for cue, ok in [('pickup1', True), ('builtin.pickup1', True), ('pickup6', False)]:
         fixture('cue-' + cue, ok, actions={'idle': {**minimal['actions']['idle'], 'markers': [{'atMs': 0, 'sound': cue}]}})
-    fixture('future',minAppVersion='0.5.1')
+    # Exercise the version boundary declared by the Windows build.
+    declared = next(line for line in (here/'app.rc').read_text('utf8').splitlines()
+                    if line.strip().startswith('PRODUCTVERSION '))
+    major, minor, patch, _ = map(int, declared.split(maxsplit=1)[1].split(','))
+    fixture('previous', True, minAppVersion='0.5.1')
+    fixture('current', True, minAppVersion=f'{major}.{minor}.{patch}')
+    fixture('future', minAppVersion=f'{major}.{minor}.{patch + 1}')
     fixture('reserved',id='builtin.poka')
     fixture('invalid-schema',schemaVersion=2)
     def emitters(items):
