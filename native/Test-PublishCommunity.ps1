@@ -133,6 +133,9 @@ try {
     $plan = Get-ReviewPlan $root
     $output = Publish-ReviewPlan $plan $false
     Assert-Result ($mock.calls -eq 0 -and $output.status -eq 'Offline preview') 'Offline plan performs no network operations'
+    Assert-Rejected { Publish-ReviewPlan $plan $true ('1'*40) ('c'*64) } 'Preview history mismatch blocked'
+    Assert-Rejected { Publish-ReviewPlan $plan $true ('2'*40) ('b'*64) } 'Preview Git head mismatch blocked'
+    Assert-Result (!$mock.release -and !$mock.commits) 'Preview mismatch creates no draft or commit'
     $mock.report.publishable=$false
     Assert-Rejected { Get-ReviewPlan $root } 'Superseded approval blocked offline'
     $mock.report.publishable=$true

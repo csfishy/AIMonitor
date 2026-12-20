@@ -1,4 +1,22 @@
-# AI Monitor v0.7.3 · Companion Gallery and community review
+# AI Monitor v0.8.1 · Publishing community companions
+
+## Try cloud review offline
+
+Run **Try-Cloud.cmd** after extracting the ZIP. Submit a sample or choose your own original pack. Validate the files, check distribution rights and confirm the simulated submission. Open **Review inbox**, inspect the artwork, frames, sounds and licensing and approve or reject. Check the outcome in **My submissions**. The practice inbox stays in memory. It never connects to the Worker.
+
+In the regular app open **Settings → Companions → cloud icon**. The preview uses the system browser to sign in. Disabled providers require administrator setup. See **Cloud-Sign-In.md** in the ZIP and **CLOUD.zh-TW.md** for the preview callback URLs. You can still save a local ZIP and use all existing local tools. Only an explicit final confirmation sends a verified ZIP.
+
+In offline practice, open **Approved → Preview…** and try cancelling, publishing and delisting. No public changes are made.
+
+## Publishing as the designated GitHub reviewer
+
+Use the 0.8.1 Worker and the standalone AIMonitor executable. For desktop publication and delisting, install GitHub CLI in `Program Files\GitHub CLI` and check that `gh auth status` identifies a maintainer with write access to csfishy/AIMonitor-Gallery. Only the optional manual publication workflow below needs PowerShell and the bundled script.
+
+The desktop applies the verified catalog after publication or delisting. Reopening the community gallery displays the cached list while checking for changes in the background. Delisting preserves installed copies.
+
+Approval is private. Within seven days open **Approved → Preview…** and check attribution, artwork, license and version. Older approvals require another inspection. **Confirm publication makes the companion public.** The desktop stages the decision, invokes the local publisher, checks the anonymous download and records the result. Keep your private CommunityReview folder. If interrupted, check permissions and reopen the same preview after five minutes. Retry verification when the catalog cache catches up. Delisting removes the listing only. Existing release downloads and installations remain available.
+
+The manual ZIP and review workflow below remains available.
 
 ## Try the review center first
 
@@ -46,7 +64,7 @@ Extract the ZIP and run **Try-Submission.cmd**, or start `AIMonitor-win-x64.exe 
 1. Open **Settings → Companions**. Select your original local companion and choose **Submit**. If the current selection is built in or downloaded, **Submit** opens a file picker. You can also use **Create & share → Advanced → Submit a companion** to select an original `.aimon-pet` or `manifest.json` without installing it.
 2. Confirm the community ID suffix, author credit, license and minimum app version. Enter at least one description. If one language is blank, the listing uses the other for both. Keep your ID and increase your pack version for updates.
 3. Select **Validate pack**. Review all public content, including any LICENSE file and the artwork and sounds. Confirm your distribution rights only if you have permission.
-4. Choose **Save review ZIP**. Pick a private folder. Existing submissions with the same ID and version are never replaced. Share the ZIP privately with the maintainer or use a private folder they have shared with you. The app has no hosted submission endpoint. It cannot confirm cloud delivery or approval.
+4. Choose **Save review ZIP**. Pick a private folder. Existing submissions with the same ID and version are never replaced. Share the ZIP privately with the maintainer or use a private folder they have shared with you. For online delivery and status tracking, use the cloud icon and sign in before creating a submission.
 
 The ZIP contains `submission.json`, `companion.aimon-pet` and `preview.png`. The original pack is unchanged. The submission copy omits the separate reference image, identity file, README and unused assets. This is an ordinary ZIP without encryption. Keep it out of public issues, repositories and public links.
 

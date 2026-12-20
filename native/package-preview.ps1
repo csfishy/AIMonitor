@@ -27,6 +27,7 @@ if ($PreviewDir) {
     $files += 'settings-glass.png','settings-bar-glass.png','modules-glass.png','creator-glass.png'
     $files += 'settings-light.png','settings-document.png','settings-editor.png'
     if ($Gallery) { $files = @('gallery-en.png', 'motion-en.png', 'update-en.png', 'confirm-en.png', 'community-en.png', 'community-install-en.png', 'submission-en.png', 'submission-review-en.png', 'review-en.png', 'review-confirm-en.png', 'review-closed-en.png', 'review-sheets-en.png', 'review-frames-en.png', 'review-audio-en.png', 'submission-files-en.png') }
+    if ($Gallery) { $files += @('cloud-practice-zh.png','cloud-queue-zh.png','cloud-review-zh.png','cloud-confirm-zh.png','cloud-approved-zh.png','cloud-publish-zh.png','cloud-delist-zh.png','cloud-publish-en.png','cloud-delist-en.png') }
     $images = Get-ChildItem -LiteralPath $PreviewDir -File | Where-Object {
         $_.Name -in $files -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     }
@@ -49,6 +50,8 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, "$stage.exe", $name)
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $docs.FullName, $docs.Name)
         if ($Gallery) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot 'CLOUD.zh-TW.md'), 'CLOUD.zh-TW.md')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, (Join-Path $PSScriptRoot '../cloud/AUTH.md'), 'Cloud-Sign-In.md')
             $writer = [IO.StreamWriter]::new($archive.CreateEntry('Try-Gallery.cmd').Open(), [Text.Encoding]::ASCII)
             try {
                 $writer.WriteLine('@echo off')
@@ -65,6 +68,7 @@ try {
                 $writer.WriteLine('start "" "%~dp0AIMonitor-win-x64.exe" --demo-submission')
             } finally { $writer.Dispose() }
             foreach ($launcher in @(
+                @{ Name = 'Try-Cloud.cmd'; Mode = '--demo-cloud' }
                 @{ Name = 'Try-Review.cmd'; Mode = '--demo-review' }
                 @{ Name = 'Review-Community.cmd'; Mode = '--review-center' }
             )) {

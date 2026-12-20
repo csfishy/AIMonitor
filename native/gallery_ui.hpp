@@ -12,7 +12,7 @@ void packTabs(float split) {
     button(Explore, 34 + w * 2, 148, w, 34, title, explore, true, count && !explore);
 }
 W gallerySize(const gallery::Item &item) {
-    return format(L"{:.1f} MiB", double(item.size) / MiB);
+    return packs::displaySize(item.size);
 }
 void portrait(const gallery::Item &item, float cx, float cy, float size) {
     if (item.builtin) {

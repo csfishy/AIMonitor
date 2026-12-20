@@ -11,13 +11,23 @@ private records and ZIPs are never added to GitHub.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position=0)] [string] $Revision,
-    [switch] $Publish
+    [switch] $Publish,
+    [ValidatePattern('^[0-9a-f]{40}$')][string] $ExpectedHead,
+    [ValidatePattern('^[0-9a-f]{64}$')][string] $ExpectedHistory
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# Native JSON is UTF-8 even when CREATE_NO_WINDOW selects a legacy code page.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
 $repository = 'csfishy/AIMonitor-Gallery'
 $catalogPath = 'community/catalog-v1.json'
+$ghPath = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'GitHub CLI/gh.exe'
+if ($ExpectedHead) {
+    $env:GH_PROMPT_DISABLED='1'
+    $env:GH_NO_UPDATE_NOTIFIER='1'
+}
 
 function Get-ReviewReport([string]$Directory, [string]$Live) {
     $app = Join-Path $PSScriptRoot 'AIMonitor-win-x64.exe'
@@ -103,9 +113,9 @@ function Invoke-GalleryApi([string]$Endpoint, [hashtable]$Data, [string]$Method=
     $arguments = @('api','--hostname','github.com',$Endpoint)
     if ($Data) {
         $json = $Data | ConvertTo-Json -Depth 15 -Compress
-        $response = $json | & gh.exe @arguments --method $Method --input -
+        $response = $json | & $ghPath @arguments --method $Method --input -
     } else {
-        $response = & gh.exe @arguments --method GET
+        $response = & $ghPath @arguments --method GET
     }
     if ($LASTEXITCODE -ne 0) { throw "GitHub request failed for $Endpoint." }
     $result = ($response | Out-String) | ConvertFrom-Json -AsHashtable
@@ -116,13 +126,13 @@ function Invoke-GalleryApi([string]$Endpoint, [hashtable]$Data, [string]$Method=
 function Send-GalleryAsset($Asset, [string]$File, [long]$ReleaseId) {
     # Bind the upload to this exact draft, never to a second lookup by tag.
     $url = "https://uploads.github.com/repos/$repository/releases/$ReleaseId/assets?name=$($Asset.file)"
-    & gh.exe api --hostname github.com $url --method POST -H 'Content-Type: application/octet-stream' --input $File | Out-Null
+    & $ghPath api --hostname github.com $url --method POST -H 'Content-Type: application/octet-stream' --input $File | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Upload failed. Verify the release and retry this revision.' }
 }
 
 function Receive-GalleryAsset([long]$Id, [string]$File) {
     # PowerShell 7.4 preserves bytes redirected from native commands.
-    & gh.exe api --hostname github.com "repos/$repository/releases/assets/$Id" -H 'Accept: application/octet-stream' > $File
+    & $ghPath api --hostname github.com "repos/$repository/releases/assets/$Id" -H 'Accept: application/octet-stream' > $File
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the release asset.' }
 }
 
@@ -334,7 +344,8 @@ function Confirm-GalleryAsset($Plan, $State) {
     }
 }
 
-function Publish-ReviewPlan($Plan, [bool]$Apply) {
+function Publish-ReviewPlan($Plan, [bool]$Apply, [string]$PinnedHead="", [string]$PinnedHistory="") {
+    if ($PinnedHistory -and $PinnedHistory -cne $Plan.history) { throw "Review changed after preview." }
     $summary = [ordered]@{
         repository=$repository; action=$Plan.action; id=$Plan.id; catalogVersion=$Plan.catalogVersion
         paths=@($Plan.additions.path) + @('community-owners-v1.json'); release=if ($Plan.asset) { $Plan.asset.tag } else { $null }
@@ -342,6 +353,7 @@ function Publish-ReviewPlan($Plan, [bool]$Apply) {
     }
     if (!$Apply) { return [pscustomobject]$summary }
     $state = Get-GalleryState $Plan
+    if ($PinnedHead -and $PinnedHead -cne $state.head) { throw "Gallery changed after preview." }
     if ($state.cancelled) {
         $summary.status = 'Cancelled locally. No public listing to remove.'
         return [pscustomobject]$summary
@@ -412,4 +424,4 @@ if ($Publish) {
     }
     $Revision = $selection.FullName
 }
-Publish-ReviewPlan (Get-ReviewPlan $Revision) $Publish.IsPresent
+Publish-ReviewPlan (Get-ReviewPlan $Revision) $Publish.IsPresent $ExpectedHead $ExpectedHistory

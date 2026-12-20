@@ -2,6 +2,8 @@
 #include "gallery.hpp"
 #include "submission_queue.hpp"
 #include "moderation_inbox.hpp"
+#include "moderation_publish.hpp"
+#include "gallery_publish.hpp"
 namespace creator {
 HWND page{};
 void open(HWND);
@@ -93,6 +95,15 @@ enum Command {
     SubmitFile, SubmitLocal, PickSource, SubmitBack, Slug, Minimum, Author, License, EnglishNote, ChineseNote,
     VerifySubmission, Consent, SaveSubmission, OpenFolder
 };
+namespace portal {
+enum Command { Open = 120000, Send, Return, Back, Github, Google, Logout, Refresh, Mine, Queue, Approved,
+               Submit, ConfirmSend, Practice, Prev, Next, Lang, LocalFile, ReleaseNow, Row, PublishRow=120100 };
+bool active();
+bool practicing();
+void render(float,float);
+void decide();
+void returnToDesk();
+}
 namespace review {
 bool active();
 void render(float,float);
@@ -381,7 +392,7 @@ void render(int width, int height, float dpi) {
     float w = width / zoom, h = height / zoom;
     auto bounds = pageBounds(w, h);
     float split = clamp(w * .355f, 326.f, 460.f), r = split + 18, rw = bounds.right - r;
-    if (!review::active() && !submit::active() && current == Section::Modules && !gallery::browser.visible) {
+    if (!portal::active() && !review::active() && !submit::active() && current == Section::Modules && !gallery::browser.visible) {
         rows = max(1, int((h - 237) / 83));
         refreshList();
         for (int i = scroll; i < min(int(listing.size()), scroll + rows); i++)
@@ -394,8 +405,10 @@ void render(int width, int height, float dpi) {
     screen.begin(width, height, zoom);
     reading.panes.clear();
     glassui::sheet(w, h, window && IsZoomed(window) ? 0.f : 17.f);
-    if (review::active() || submit::active()) {
-        if (review::active())
+    if (portal::active() || review::active() || submit::active()) {
+        if (portal::active())
+            portal::render(w,h);
+        else if (review::active())
             review::render(w,h);
         else
             submit::render(w,h);
@@ -480,7 +493,7 @@ void render(int width, int height, float dpi) {
         label(clean(wide(selected->name)), x, 158, len - 242, 29, p.ink, 18, true);
         label(clean(wide(selected->author)) + L"   ·   " + wide(v.ver) + L"   ·   " +
                   clean(wide(selected->license)) +
-                  (v.bytes ? L"   ·   " + to_wstring((v.bytes + 1023) / 1024) + L" KiB" : L""),
+                  (v.bytes ? L"   ·   " + packs::displaySize(v.bytes) : L""),
               x, 186, len - (entry.broken() ? 232 : 104), 22, p.muted, 12);
         if (!entry.broken())
             button(DesktopTry, r + rw - 258, 165, 130, 32, trialCaption(), gallery::trial::active());
@@ -607,6 +620,7 @@ template <class F> auto background(W progress, F fn, bool cancellable = true) {
 } // namespace manager
 #include "submission_ui.hpp"
 #include "moderation_ui.hpp"
+#include "cloud_ui.hpp"
 namespace manager {
 // Both file imports and Gallery installs use the same decoder and commit path.
 // Keep verified bytes in memory to avoid a second read of an untrusted file.
@@ -977,12 +991,18 @@ bool galleryTick() {
 }
 void close();
 void change(int code) {
+    if (portal::active() || code==portal::Open || code==portal::Send || code==portal::Return ||
+        (review::active() && review::state->remote && code==review::Confirm)) {
+        portal::handle(code);
+        return;
+    }
     if (review::active()) {
         review::handle(code);
         return;
     }
     if (submit::active() || code == SubmitFile || code == SubmitLocal) {
         submit::action(code);
+        if (!submit::active() && code==SubmitBack) portal::returnToDesk();
         return;
     }
     if (code >= TabGeneral && code <= TabCreate) {
@@ -1244,6 +1264,7 @@ void change(int code) {
 void close() {
     if (!window)
         return;
+    portal::reset();
     submit::leave(false);
     gallery::browser.leave();
     auto w = window;
@@ -1386,6 +1407,14 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 refreshBarSettings();
                 return 0;
             }
+            if (portal::active()) {
+                if (!busy && !processing && !portal::practicing() && !portal::desk.page.items.empty() && !cloud::signedIn()) {
+                    portal::clearPage();
+                    portal::invalidate();
+                }
+                if (processing && portal::changed()) InvalidateRect(w,nullptr,FALSE);
+                return 0;
+            }
             if (submit::active() || a != animate || current != Section::Modules)
                 return 0;
             {
@@ -1481,7 +1510,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         }
         case WM_DROPFILES: {
             auto drop = (HDROP)a;
-            if (busy || processing || review::active() || submit::active() || creator::active()) {
+            if (busy || processing || portal::active() || review::active() || submit::active() || creator::active()) {
                 DragFinish(drop);
                 return 0;
             }
@@ -1501,6 +1530,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             break;
         }
         case WM_MOUSEWHEEL:
+            if (portal::active()) {
+                if (!busy && !processing) portal::wheel(GET_WHEEL_DELTA_WPARAM(a)<0?1:-1);
+                return 0;
+            }
             if (review::active()) {
                 if (!processing && !busy && !down)
                     review::wheel(GET_WHEEL_DELTA_WPARAM(a)<0?1:-1);
@@ -1543,9 +1576,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (down && gallery::browser.visible && a != VK_ESCAPE)
                 return 0;
             if (a == VK_ESCAPE) {
-                if (review::active()) {
+                if (portal::active()) {
+                    change(portal::Back);
+                } else if (review::active()) {
                     if (review::state->confirm || review::state->details)
                         review::handle(review::Back);
+                    else if (review::state->remote)
+                        change(portal::Return);
                     else
                         SendMessageW(w,WM_CLOSE,0,0);
                 } else if (submit::active()) {
@@ -1566,6 +1603,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             bool backwards = GetKeyState(VK_SHIFT) < 0;
             bool arrow = a == VK_LEFT || a == VK_RIGHT || a == VK_UP || a == VK_DOWN;
             int d = a == VK_LEFT || a == VK_UP ? -1 : 1;
+            if (portal::active() && (arrow || (a==VK_TAB && GetKeyState(VK_CONTROL)<0))) {
+                if (arrow) portal::wheel(d);
+                return 0;
+            }
             if (review::active() && (arrow || (a==VK_TAB && GetKeyState(VK_CONTROL)<0))) {
                 if (arrow && !review::state->confirm && !down) {
                     if (review::state->details)
@@ -1722,7 +1763,7 @@ void open(Section requested) {
         if (IsIconic(window))
             ShowWindow(window, SW_RESTORE);
         SetForegroundWindow(window);
-        if (!viewerOnly && !busy && !processing && !submit::active() && requested != current) {
+        if (!viewerOnly && !busy && !processing && !portal::active() && !review::active() && !submit::active() && requested != current) {
             navigate(requested);
             UpdateWindow(window);
         }

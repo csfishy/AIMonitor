@@ -501,7 +501,7 @@ void render(float w, float h) {
     button(CloseSettings,w-60,14,38,36,L"✕");
     reading.paint(22,65,r-36,bottom-65,18);
     reading.paint(r,65,w-r-22,bottom-65,18);
-    auto badge = d.example ? tr(L"Practice · Nothing sent",L"示範模式 · 不送出") :
+    auto badge = (d.example || portal::practicing()) ? tr(L"Practice · Nothing sent",L"示範模式 · 不送出") :
                 d.step == Edit ? tr(L"Original pack",L"原始模組") : tr(L"Private · Pending review",L"私密 · 待審核");
     label(badge,30,82,r-52,28,p.accent,13,true,1);
     float stage = min(246.f,(h-397)*.75f), cy = 122 + (h-391)*.41f;
@@ -619,9 +619,16 @@ void render(float w, float h) {
     button(SubmitBack,x,h-80,150,43,d.step==Review ? tr(L"Back to edit",L"返回編輯") : tr(L"Back",L"返回"),false,!processing);
     if (d.step==Edit)
         button(VerifySubmission,x+len-204,h-80,204,43,tr(L"Validate pack",L"驗證模組"),false,!processing,true);
-    else if (d.step==Review)
-        button(SaveSubmission,x+len-204,h-80,204,43,
+    else if (d.step==Review) {
+        bool allowCloud=(!d.example && !demo && !viewerOnly) || portal::practicing();
+        if (allowCloud) {
+            float part=(len-174)/2;
+            button(SaveSubmission,x+162,h-80,part,43,d.example ? tr(L"Simulate save",L"模擬儲存") : tr(L"Save ZIP…",L"儲存 ZIP…"),
+                   false,!processing && d.rights);
+            button(portal::Send,x+len-part,h-80,part,43,portal::practicing()?tr(L"Practice submission",L"演練雲端投稿"):tr(L"Submit online",L"雲端投稿"),false,!processing && d.rights,true);
+        } else button(SaveSubmission,x+len-204,h-80,204,43,
                d.example ? tr(L"Simulate save",L"模擬儲存") : tr(L"Save review ZIP…",L"儲存待審 ZIP…"),false,!processing && d.rights,true);
+    }
     else if (!d.saved.empty())
         button(OpenFolder,x+len-204,h-80,204,43,tr(L"Open folder",L"開啟資料夾"),false,true,true);
 }

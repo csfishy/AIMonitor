@@ -24,6 +24,8 @@ struct Preview {
     LL since = 0, time = 0;
 };
 struct Session {
+    bool remote = false, recheck = false;
+    S remoteId, remoteZip, creator;
     bool example = false, initialized = false;
     atomic_size_t scanned{0}, total{0};
     size_t displayed = 0;
@@ -104,7 +106,7 @@ W title() {
 }
 void update() {
     if (window) {
-        SetWindowTextW(window,title().c_str());
+        if (!state || !state->remote) SetWindowTextW(window,title().c_str());
         InvalidateRect(window,nullptr,FALSE);
     }
 }
@@ -118,8 +120,9 @@ void select(Tab tab,int index) {
     s.first=clamp(s.first,max(0,s.index-s.visible+1),s.index);
     if (tab!=Pending || !s.count() || !s.rows[s.index].error.empty()) return;
     try {
-        auto result=background(tr(L"Checking the original ZIP…",L"正在複查投稿原檔…"),[row=s.rows[s.index]] {
-            auto c=m::reload(row);
+        auto result=background(tr(L"Checking the original ZIP…",L"正在複查投稿原檔…"),[row=s.rows[s.index],&s] {
+            auto c=s.remote?m::read(s.remoteZip):m::reload(row);
+            require(c.rawHash==row.hash,"Review bytes changed");
             auto files=collect({},&c.archive);
             auto view=make_unique<Preview>();
             view->art=decode(files,-1);
@@ -251,7 +254,7 @@ bool canApprove() {
 void commitDecision() {
     auto &s=*state;
     int op=s.confirm;
-    if (!op || !s.count() || (op==Approve && !canApprove()) || (op!=Approve && s.reason<0)) return;
+    if (s.remote || !op || !s.count() || (op==Approve && !canApprove()) || (op!=Approve && s.reason<0)) return;
     S reason=op==Approve ? S{} : utf(reasonText(s.reason));
     auto row=s.tab==Pending ? s.rows.at(s.index) : m::Row{};
     auto key=str(s.entry(s.index),"id");
@@ -320,7 +323,7 @@ void handle(int code) {
     auto &s=*state;
     try {
         if (code==ReturnInbox) code=InboxTab;
-        if (code==Language && !s.confirm && !s.details) {
+        if (code==Language && (!s.remote || s.example) && !s.confirm && !s.details) {
             pref.lang=zh()?1:2;
             ui::theme();
             if (s.sample && s.conflict)
@@ -338,7 +341,7 @@ void handle(int code) {
                 s.textIndex=clamp(s.textIndex+(code==ScrollUp?-1:1)*s.textPage,0,max(0,int(s.lines.size())-s.textPage));
         } else if (s.confirm) {
             if (code==Back) s.confirm=0;
-            if (code>=Reason && code<Reason+4) s.reason=code-Reason;
+            if (code>=Reason && code<Reason+4) { s.reason=code-Reason; if (s.remote) s.notice(); }
             if (code==Confirm) commitDecision();
         } else if (code==ChooseInbox && !s.example) {
             scanFolder(submit::privateFolder(tr(L"Choose the private folder containing submission ZIPs",L"選擇存放待審 ZIP 的私人收件夾"),
@@ -352,7 +355,7 @@ void handle(int code) {
         } else if (code>=Slot && code<Slot+s.visible && s.first+code-Slot<s.count()) {
             select(s.tab,s.first+code-Slot);
         } else if (s.count()) {
-            if ((code==Approve && canApprove()) || (code==Reject && s.tab==Pending && !s.rows[s.index].hash.empty()) ||
+            if ((code==Approve && canApprove()) || (code==Reject && !s.recheck && s.tab==Pending && !s.rows[s.index].hash.empty()) ||
                 (code==Withdraw && s.tab==Listed)) {
                 s.confirm=code;
                 s.reason=-1;
@@ -476,7 +479,7 @@ void render(float w,float h) {
     rect(28,25,20,5,2.5f,p.accent);
     rect(28,34,14,5,2.5f,pref.light?0xcd601d:0xffac70);
     label(mode,65,11,133,42,p.ink,18,true);
-    button(Language,201,14,48,36,tr(L"ZH",L"EN"),false,!s.confirm&&!s.details);
+    if (!s.remote || s.example) button(Language,201,14,48,36,tr(L"ZH",L"EN"),false,!s.confirm&&!s.details);
     button(CloseSettings,w-60,14,38,36,L"✕");
     if (!s.initialized) {
         reading.paint(22,65,w-44,h-78,18);
@@ -493,6 +496,11 @@ void render(float w,float h) {
         return;
     }
     bool browse=!s.confirm && !s.details;
+    if (s.remote) {
+        label((s.example?tr(L"Practice  ·  ",L"演練  ·  "):tr(L"Private  ·  ",L"私人  ·  "))+
+              wide(s.remoteId.substr(0,12))+L"    /    "+wide(s.creator),269,14,w-509,36,p.accent,13,true);
+        button(portal::Return,w-225,14,150,36,tr(L"Back to inbox",L"返回待審清單"),false,browse);
+    } else {
     for (int i=0;i<3;++i) {
         auto name=i==0?tr(L"Inbox",L"待審"):i==1?tr(L"Catalog",L"目錄"):tr(L"History",L"審核紀錄");
         auto n=i==0?s.rows.size():i==1?s.db.catalog.at("companions").size():s.db.history.size();
@@ -503,12 +511,13 @@ void render(float w,float h) {
     else
         label(tr(L"Offline demo",L"離線示範"),w-262,14,127,36,p.accent,13,true,2);
     button(RefreshInbox,w-117,14,43,36,L"↻",false,browse&&!s.inbox.empty());
+    }
     reading.paint(22,65,r-36,h-77,18);
     reading.paint(r,65,w-r-22,h-77,18);
     W listName=s.tab==Pending?tr(L"Incoming ZIPs",L"待審投稿"):
                s.tab==Listed?tr(L"Local catalog",L"本機目錄"):tr(L"Review history",L"審核紀錄");
     label(listName,42,82,r-156,29,p.ink,16,true);
-    label(L"v"+to_wstring(val(s.db.catalog,"catalogVersion")),r-117,82,82,29,p.accent,13,true,2);
+    if (!s.remote) label(L"v"+to_wstring(val(s.db.catalog,"catalogVersion")),r-117,82,82,29,p.accent,13,true,2);
     s.visible=max(1,int((h-219)/81));
     s.first=clamp(s.first,0,max(0,s.count()-s.visible));
     for (int i=0;i<s.visible && s.first+i<s.count();++i) {
@@ -572,18 +581,19 @@ void render(float w,float h) {
         label(format(L"{} / {}",s.textIndex+1,s.lines.size()),x+82,h-80,len-164,34,p.muted,13,false,1);
         return;
     }
-    if (item.is_null()) {
+    if (item.is_null() && !s.confirm) {
         label(tr(L"Submission blocked",L"無法進入審核"),x,112,len,47,p.warn,22,true);
         label(clean(s.rows[s.index].path.filename().wstring()),x,178,len,40,p.ink,15,true);
         label(tr(L"The ZIP is invalid or unavailable. Ask for a new review ZIP, then refresh. Other submissions remain available.",
                  L"檔案已損壞、無法讀取或格式不符。請向作者索取新的待審 ZIP 後重新整理。其他作品仍可審核。"),
               x,235,len,100,p.muted,15,false,0,true);
+        if (s.remote) button(Reject,x,h-83,len,44,tr(L"Reject invalid ZIP",L"退回無效 ZIP"));
         return;
     }
-    auto key=wide(str(item,"id"));
-    auto ver=wide(str(item,"version"));
-    auto author=wide(str(item,"author"));
-    auto name=wide(str(item,"name"));
+    auto key=item.is_null()?wide(s.remoteId):wide(str(item,"id"));
+    auto ver=item.is_null()?W{}:wide(str(item,"version"));
+    auto author=item.is_null()?W{}:wide(str(item,"author"));
+    auto name=item.is_null()?tr(L"Invalid ZIP",L"無效 ZIP"):wide(str(item,"name"));
     float right=x+half+12;
     auto pairButtons=[&](int a,int b,W aText,W bText,bool leftOn,bool rightOn,bool primaryRight) {
         button(a,x,h-83,half,44,aText,false,leftOn,!primaryRight);
@@ -594,10 +604,12 @@ void render(float w,float h) {
         auto ask=approve?tr(L"Approve this version?",L"核准這個版本？"):
                  reject?tr(L"Reject this submission?",L"退回這件投稿？"):tr(L"Delist this companion?",L"下架這隻精靈？");
         label(ask,x,101,len,46,approve?p.accent:p.warn,23,true);
-        label(name+L"   ·   v"+ver+L"   ·   "+author,x,160,len,31,p.ink,16,true);
+        label(item.is_null()?name:name+L"   ·   v"+ver+L"   ·   "+author,x,160,len,31,p.ink,16,true);
         label(key,x,196,len,27,p.muted,14);
         if (approve) {
-            label(tr(L"The original ZIP will be checked again. Approval prepares the pack, preview and catalog for a separate publication step.",
+            label(s.remote?tr(L"Recheck the ZIP and record approval. Open Approved within 7 days to preview and publish.",
+                     L"再次核對原始 ZIP 並記錄核准結果。請於 7 天內前往「已核准」預覽並發布。"):
+                  tr(L"The original ZIP will be checked again. Approval prepares the pack, preview and catalog for a separate publication step.",
                      L"將再次核對原始 ZIP。核准後會備妥模組、預覽圖與新版社群目錄，等待管理者另行發布。"),
                   x,250,len,103,p.ink,16,false,0,true);
             label(L"ZIP SHA-256   "+wide(s.rows[s.index].hash),x,376,len,61,p.muted,13,false,0,true);
@@ -609,7 +621,10 @@ void render(float w,float h) {
                   reject?tr(L"The reason stays private. No message will be sent.",L"原因只會保留在私人紀錄，不會自動通知投稿者。"):
                   tr(L"Pending approval is canceled. Publish a delisting separately for live listings. Existing downloads remain.",
                      L"未發布的核准將取消。已上架的作品需另行發布下架決定，既有下載檔案仍會保留。");
-        label(info,x,h-165,len,54,p.muted,14,false,0,true);
+        if (s.remote) info=s.error?s.note:s.example ? tr(L"Offline practice. Nothing will be uploaded.",L"離線演練，不會上傳。"):
+            approve ? tr(L"Approval does not publish the companion.",L"核准後不會自動公開作品。"):
+                      tr(L"The creator will see this reason.",L"投稿者會看到退件原因。");
+        label(info,x,h-165,len,54,s.remote&&s.error?p.warn:p.muted,14,false,0,true);
         auto yes=approve?tr(L"Confirm approval",L"確認核准"):reject?tr(L"Confirm rejection",L"確認退件"):tr(L"Confirm delisting",L"確認下架");
         auto no=tr(L"Cancel",L"取消");
         if (reject) pairButtons(Back,Confirm,no,yes,true,s.reason>=0,true);
@@ -685,6 +700,6 @@ void render(float w,float h) {
     label(hint,x,h-244,len,42,s.error?p.warn:p.muted,13,false,0,true);
     check(CreditCheck,h-196,s.credits,tr(L"I verified the creator’s identity and distribution rights.",L"我已核對作者身分及散布授權。"));
     check(ContentCheck,h-147,s.content,tr(L"I reviewed the listing, images, animation and audio.",L"我已檢查刊登資料、圖像、動作及音效。"));
-    pairButtons(Reject,Approve,tr(L"Reject…",L"退件…"),tr(L"Approve…",L"核准上架…"),!s.rows[s.index].hash.empty(),canApprove(),true);
+    pairButtons(Reject,Approve,tr(L"Reject…",L"退件…"),tr(L"Approve…",L"核准…"),!s.recheck&&!s.rows[s.index].hash.empty(),canApprove(),true);
 }
 } // namespace manager::review

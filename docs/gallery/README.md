@@ -2,13 +2,15 @@
 
 This directory contains a [starter catalog](community/catalog-v1.json) and [JSON Schema](community-v1.schema.json) for a separate collection in the [gallery repository](https://github.com/csfishy/AIMonitor-Gallery). They are local development files. The desktop app reads the gallery repository's main branch.
 
-## Private submissions in v0.7.3
+## Private submissions in v0.8.1
+
+For online submission, see the [cloud workflow](../../native/GALLERY.md). The following steps describe the manual ZIP workflow.
 
 **View public files** lists the catalog, public credit registry, preview, release and files inside the sanitized pack. Review every sprite sheet, filename, sound and license for personal content before sending. Nested fields have type and length limits. Optional LICENSE files must contain readable UTF-8 text. Both submission and review enforce these rules.
 
 Use **Companions → Submit** to package original work. **Create & share → Advanced → Submit a companion** also accepts a local file. Offline imports retain their existing requirements. A submission needs a public author name, license, minimum app version and a description in English or Traditional Chinese. Confirm rights for all artwork and sounds. The original pack and installed library stay unchanged.
 
-Save to a private local folder or an agreed private shared folder. The submission must reach the maintainer through a private channel. There is no central upload service, delivery receipt or automatic publication. The ZIP itself is unencrypted. Folder access and any cloud synchronization are controlled by the folder owner.
+Save to a private local folder or an agreed private shared folder. The submission must reach the maintainer through a private channel. Saving a ZIP locally does not send it to the cloud service. The ZIP itself is unencrypted. Folder access and any cloud synchronization are controlled by the folder owner.
 
 ### Receiving a package
 
@@ -32,7 +34,7 @@ Keep the original review ZIP intact. The application writes three stored entries
 
 Run `--submission-check` from a writable test directory for the isolated regression suite. Use `--demo-submission` to practice in memory.
 
-## Review and publication in v0.7.3
+## Review and publication in v0.8.1
 
 ### Set up the review center
 
@@ -60,7 +62,7 @@ $revision = Join-Path $env:LOCALAPPDATA 'AiMonitorNative/CommunityReview/.aimoni
 .\Publish-Community.ps1 -Revision $revision
 ```
 
-Both commands run offline. Use the matching v0.7.3 executable and publisher. A historical record can have `valid: true` and `publishable: false`. Obsolete approvals cannot be published. They validate the decision chain, previous and next catalogs, permitted changes, release bytes and preview hashes. Never upload a decision directory. It contains private records.
+Both commands run offline. Use the matching v0.8.1 executable and publisher. A historical record can have `valid: true` and `publishable: false`. Obsolete approvals cannot be published. They validate the decision chain, previous and next catalogs, permitted changes, release bytes and preview hashes. Never upload a decision directory. It contains private records.
 
 Only when ready to publish, an authorized maintainer may explicitly add `-Publish` to the last command. It uses the maintainer's GitHub CLI session on github.com. The target is fixed to `csfishy/AIMonitor-Gallery`. Publish current decisions in order. Skip rejected and superseded decisions. If a creator cancels before publication, delist the approved item locally. A later approval is rebuilt from the checked live catalog without uploading cancelled items. Public catalog versions may skip numbers. A delisting of an unpublished item requires no public write.
 

@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aimonitor-cloud",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "PUBLIC_ORIGIN": "http://127.0.0.1:8787",
+    "ADMIN_GITHUB_ID": ""
+  },
+  "d1_databases": [
+    {"binding":"DB","database_name":"aimonitor-cloud","database_id":"00000000-0000-0000-0000-000000000000"}
+  ],
+  "r2_buckets": [
+    {"binding":"BUCKET","bucket_name":"aimonitor-private"}
+  ],
+  "ratelimits": [
+    {"name":"REQUEST_LIMITER","namespace_id":"8001","simple":{"limit":120,"period":60}},
+    {"name":"AUTH_START_LIMITER","namespace_id":"8002","simple":{"limit":10,"period":60}}
+  ],
+  "triggers": {"crons":["*/10 * * * *"]}
+}

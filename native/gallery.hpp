@@ -294,8 +294,32 @@ struct Browser {
         selectFeed(root, communityFeed);
         lastCommunity = communityFeed;
         source = Source::Loading;
-        if (!loadSaved() || manual)
+        // Show the local copy immediately, but revalidate a community visit even within the six-hour TTL.
+        if (!loadSaved() || manual || (community && !testing && !demo))
             refresh();
+    }
+    void acceptPublished(const fs::path &root,const S &raw) {
+        auto doc=parseCatalogDocument(raw,true);
+        auto &feed=community?latest:inactive;
+        const auto file=root/L"CommunityGallery"/L"catalog.json";
+        if(!root.empty()){
+            try {
+                auto saved=parseCatalogDocument(cached(file,packs::MiB),true);
+                if(saved.version>feed.version) feed=move(saved);
+            } catch (...) {} // Missing or corrupt cache is repaired from verified bytes.
+        }
+        if(community) catalog.cancel();
+        pendingCommunity=false;
+        if(doc.version>=feed.version){
+            feed=move(doc);
+            if(!root.empty())putCache(file,raw);
+        }
+        remember(feed.items,true);
+        if(community && visible){
+
+            showLatest();
+            source=Source::Fresh;
+        }
     }
     void loadPicture() {
         if (picture.active() || items.empty())
@@ -334,6 +358,7 @@ struct Browser {
                     source = Source::Older;
                 } else {
                     latest = move(doc);
+
                     showLatest();
                     source = Source::Fresh;
                     if (!dir.empty()) {

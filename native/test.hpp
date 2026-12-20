@@ -161,6 +161,17 @@ int selfTest() {
         if (!valid)
             throw runtime_error(test);
     };
+    cloud::testClient(check);
+    check(packs::displaySize(0) == L"0 B" && packs::displaySize(1023) == L"1023 B", "Byte-sized files");
+    check(packs::displaySize(1024) == L"1.0 KiB" && packs::displaySize(packs::MiB - 1).ends_with(L" KiB"),
+          "KiB display boundaries");
+    check(packs::displaySize(packs::MiB) == L"1.0 MiB" && packs::displaySize(3 * packs::MiB / 2) == L"1.5 MiB",
+          "MiB display boundaries");
+    {
+        gallery::Item samplePack{};
+        samplePack.size = 11430;
+        check(manager::gallerySize(samplePack) == L"11.2 KiB", "Small gallery download size");
+    }
     ui::layout({-1920, -150, 0, 890}, 1.25f);
     check(ui::panelOrigin().x == -700 && ui::panelOrigin().y == 501, "Compact panel at 125% on second display");
     ui::details = ui::Tasks;

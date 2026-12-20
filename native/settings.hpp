@@ -155,7 +155,7 @@ void navigation(float w) {
 
     const int first = viewerOnly ? TabModules : TabGeneral;
     float start = viewerOnly ? 234.f : zh() ? 146.f : 164.f;
-    float step = min(zh() ? 137.f : 148.f, (w - start - 262) / (TabCreate - first + 1));
+    float step = min(zh() ? 137.f : 148.f, (w - start - (current==Section::Modules && !viewerOnly ? 306 : 262)) / (TabCreate - first + 1));
     glassui::well(start - 3, 10, step * (TabCreate - first + 1) + 6, 44, 22);
     for (int code = first; code <= TabCreate; ++code) {
         float x = start + (code - first) * step;
@@ -185,6 +185,16 @@ void navigation(float w) {
     auto tool = toolSlot(w);
     if (current == Section::Modules) {
         bool local = submit::localSelection();
+        if (!viewerOnly) {
+            bool enabled=!gallery::browser.reviewing && !gallery::browser.download.active();
+            button(portal::Open,w-295,14,37,36,L"",false,enabled);
+            auto c=enabled ? p.accent : p.muted;
+            float x=w-276.5f;
+            rect(x-11,30,22,9,4.5f,c);
+            rect(x-7,25,12,12,6,c);
+            rect(x+1,28,8,8,4,c);
+            if (cloud::signedIn()) rect(x+5,37,7,7,3.5f,p.ink,1,p.field,1);
+        }
         button(local ? SubmitLocal : SubmitFile, w - 250, 14, 78, 36, tr(L"Submit", L"投稿"), false,
                !gallery::browser.reviewing && !gallery::browser.download.active());
         button(Import, w - 164, 14, 89, 36, tr(L"＋ Import", L"＋ 匯入"), false, true, true);

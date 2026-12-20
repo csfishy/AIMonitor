@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from zipfile import ZipFile
 
@@ -113,6 +114,20 @@ if (($registry | ConvertFrom-Json -AsHashtable).owners['community.sample'].autho
                            cwd=cwd,env=env,capture_output=True,timeout=25)
         assert r.returncode == 0, (r.stdout,r.stderr)
         print('Packaged PowerShell, native projection and UTF-8 ownership registry agree PASS')
+        hidden = cwd / 'hidden.ps1'
+        hidden.write_text(r"""
+param($decision, $python)
+$ErrorActionPreference='Stop'
+$null = . "$PSScriptRoot/Publish-Community.ps1" -Revision $decision
+$path = Join-Path $decision 'private/base.json'
+$decoded = & $python -c 'import sys;sys.stdout.buffer.write(open(sys.argv[1],"rb").read())' $path
+if ((Get-CatalogHash $decoded) -cne (Get-CatalogHash ([IO.File]::ReadAllText($path)))) { throw 'Encoding mismatch' }
+if ((Get-ReviewReport $decision $decoded).projection.state -ne 'apply') { throw 'Withdrawal projection failed' }
+""", encoding='utf8')
+        r = subprocess.run([shell,'-NoProfile','-NonInteractive','-File',hidden,index/'00000002',sys.executable],
+                           cwd=cwd,env=env,creationflags=subprocess.CREATE_NO_WINDOW,capture_output=True,timeout=25)
+        assert r.returncode == 0, (r.stdout,r.stderr)
+        print('Hidden UTF-8 withdrawal preview PASS')
         r = subprocess.run([shell,'-NoProfile','-File',script,'-Revision',withdrawn],
                            cwd=cwd,env=env,capture_output=True,timeout=25)
         assert r.returncode and b'Offline preview' not in r.stdout

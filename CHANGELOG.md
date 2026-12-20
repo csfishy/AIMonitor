@@ -1,5 +1,12 @@
 # AI Monitor
 
+## v0.8.1 · Cloud submissions and gallery publishing
+
+- Sign in with Google or GitHub to submit a companion for private review and track its status in **My submissions**. Cloud access is optional and in preview.
+- Practice submission, review, publication and delisting offline with **Try-Cloud.cmd** in the portable ZIP.
+- Maintainers can preview and confirm publication or delisting from the desktop with GitHub CLI. The desktop no longer needs PowerShell. The optional manual script now reads UTF-8 correctly in hidden windows.
+- Refresh the community catalog in the background when opened and apply verified changes after publication. Delisted packs remain accessible in **My packs**.
+
 ## v0.7.3 · Companion Gallery and community review
 
 This release brings the v0.6 and v0.7 previews together. Explore official and community companions, try them on your desktop for a minute and submit your own work for private review.

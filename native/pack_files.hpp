@@ -6,6 +6,13 @@
 namespace packs {
 using Files = map<S, S>;
 constexpr size_t MiB = 1024 * 1024;
+W displaySize(size_t bytes) {
+    if (bytes < 1024)
+        return format(L"{} B", bytes);
+    if (bytes < MiB)
+        return format(L"{:.1f} KiB", double(bytes) / 1024);
+    return format(L"{:.1f} MiB", double(bytes) / MiB);
+}
 // 96 MiB of RGBA pixels per pack, including previews and character references.
 constexpr size_t MaxPackPixels = 24 * MiB;
 void require(bool ok, const S &why) {

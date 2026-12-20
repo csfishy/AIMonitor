@@ -15,6 +15,8 @@
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <dpapi.h>
+#include <wincrypt.h>
+#pragma comment(lib,"crypt32.lib")
 #include <mmsystem.h>
 #include <shellscalingapi.h>
 #include <appmodel.h>

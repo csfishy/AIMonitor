@@ -10,6 +10,8 @@
 #include "navigation.hpp"
 #include "sprites.hpp"
 #include "updates.hpp"
+#include "cloud_client.hpp"
+#include "cloud_client_test.hpp"
 #include "pins.hpp"
 #include "glass_ui.hpp"
 #include "panel.hpp"
@@ -24,6 +26,7 @@
 #include "community_check.hpp"
 #include "submission_check.hpp"
 #include "moderation_check.hpp"
+#include "cloud_check.hpp"
 NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
 bool installed = false;
@@ -1103,6 +1106,7 @@ int usageHelp(int code) {
                                    "  --list-actions             List supported actions\r\n"
                                    "  --review-center           Open the private reviewer workspace\r\n"
                                    "  --demo-review             Practice with a temporary inbox\r\n"
+                                   "  --demo-cloud              Practice private submission and review offline\r\n"
                                    "  --moderation-check        Exercise review decisions offline\r\n"
                                    "  --validate-revision DIR   Verify a local revision and print JSON\r\n"
                                    "  --demo-submission         Practice submitting with a temporary pack\r\n"
@@ -1164,7 +1168,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     bool smoke = op == L"--smoke-test";
     bool submissionDemo = op == L"--demo-submission";
     bool reviewMode = op == L"--review-center" || op == L"--demo-review";
-    bool galleryDemo = reviewMode || submissionDemo || op == L"--demo-gallery" || op == L"--demo-gallery-update" || op == L"--demo-community";
+    bool cloudDemo = op == L"--demo-cloud";
+    bool galleryDemo = cloudDemo || reviewMode || submissionDemo || op == L"--demo-gallery" || op == L"--demo-gallery-update" || op == L"--demo-community";
     if (galleryDemo && argc != 2)
         return usageHelp(2);
     bool centerDemo = op == L"--demo-center" || viewer || creatorOnly || galleryDemo;
@@ -1187,10 +1192,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if ((op == L"--demo" || op == L"--demo-center" || smoke) && argc != 2 && !preview)
         return 2;
     bool liveGallery = op == L"--gallery-check";
+    bool checkCloud = op == L"--cloud-check" || op == L"--cloud-loopback-check";
     bool reviewCheck = op == L"--moderation-check";
     bool submissionCheck = op == L"--submission-check";
     bool communityCheck = op == L"--community-check";
-    bool scan = op == L"--scan-check", self = op == L"--self-test" || liveGallery || communityCheck || submissionCheck || reviewCheck;
+    bool scan = op == L"--scan-check", self = op == L"--self-test" || liveGallery || communityCheck || submissionCheck || reviewCheck || checkCloud;
     if ((creatorOnly || scan || self) && argc != 2)
         return usageHelp(2);
     if (argc != 1 && !validate && !centerDemo && !smoke && op != L"--demo" && !scan && !self && !restart)
@@ -1200,7 +1206,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Review modes use the offline renderer, but never share activation.
     // Redirect a second launch only to the same kind of review desk.
     const wchar_t *hostName = op == L"--review-center" ? L"ReviewCenter" :
-                              op == L"--demo-review" ? L"ReviewPractice" : demo ? L"Demo" : L"Native";
+                              cloudDemo ? L"CloudPractice" : op == L"--demo-review" ? L"ReviewPractice" : demo ? L"Demo" : L"Native";
     const W mutexName = W(L"Local\\AiMonitorNative") + (demo ? hostName : L"");
     try {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1243,6 +1249,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             packs::restore({});
         if (op == L"--validate-revision")
             return validateRevisionCli(selectedPack,output);
+        if (checkCloud)
+            return testCloud(op==L"--cloud-loopback-check");
         if (reviewCheck)
             return testModeration();
         if (op == L"--validate-submission")
@@ -1301,6 +1309,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 manager::viewerOnly = viewer || creatorOnly || galleryDemo;
                 if (reviewMode)
                     manager::review::start(op == L"--demo-review");
+                else if (cloudDemo)
+                    manager::portal::startDemo();
                 else if (galleryDemo && !submissionDemo) {
                     gallery::browser.demoUpdate = op == L"--demo-gallery-update";
                     gallery::browser.demoCommunity = true;
@@ -1314,6 +1324,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 }
                 if (reviewMode)
                     manager::review::update();
+                if (cloudDemo && manager::window)
+                    SetWindowTextW(manager::window,tr(L"AI Monitor · Offline practice",L"AI Monitor · 離線演練").c_str());
                 if (submissionDemo)
                     manager::submit::example();
                 if (viewer && manager::window) {
