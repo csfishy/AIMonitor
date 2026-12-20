@@ -9,14 +9,18 @@ const wchar_t klass[] = L"AiNative.TokenBar";
 HWND window{};
 constexpr float rail = 77, card = 104, detailW = 346, detailH = 482;
 constexpr float railCap = 34, quotaHeight = 116;
+constexpr float tabWidth = 10, tabHeight = 200;
 constexpr float weeklyRadius = 20.5f, shortRadius = 13.25f;
 constexpr float quotaCenter(int who) {
     return railCap + 26 + who * 55.f;
 }
 constexpr int Leave = 2, Notice = 3, OpenClick = 4;
+constexpr UINT hideDelay = 480;
 enum Action {
     None,
     MoveBar,
+    ResizeTop,
+    ResizeBottom,
     Pick,
     Scroll,
     Add,
@@ -31,6 +35,9 @@ enum Action {
     More,
     Resize
 };
+bool heightGrip(Action action) {
+    return action == ResizeTop || action == ResizeBottom;
+}
 struct Button {
     BoxF rect;
     Action action;
@@ -54,18 +61,21 @@ struct View {
     float dpi = 1, zoom = 1, railX = 0, railY = 0, detailY = 0;
     int capacity = 1, offset = 0;
     RailQuotas displayed{};
-    float railScale = 1;
+    float railScale = 1, rowHeight = card;
     float listTop() const { return railCap + (pref.barQuota ? quotaHeight : 0); }
-    float railHeight() const { return listTop() + capacity * card + railCap; }
+    float minHeight() const { return listTop() + card + railCap; }
+    float railHeight() const { return listTop() + capacity * rowHeight + railCap; }
     float railLocalY(float y) const { return (y - railY) / railScale; }
     int wheelDelta = 0;
     bool wheelOnRail = false, holdHover = false;
     POINT wheelPoint{};
     S wheelItem;
     float thumbGrab = 0;
-    RECT work{};
+    RECT work{}, tab{};
     POINT origin{};
     bool expanded = false, reading = false, neutralRail = false;
+    bool revealed = false; // A temporary reveal never changes the saved detail lock.
+    bool hidden() const { return pref.barAutoHide && !revealed; }
     S selected, chosen, opening, preview, hoverKey;
     weak_ptr<PromptRef> waitingPrompt;
     Action hot = None;
@@ -73,7 +83,7 @@ struct View {
     S firstPick, pressedDetail;
     bool doublePick = false, openPending = false;
     POINT press{};
-    int startScale = 100;
+    int startScale = 100, startTop = 0, startHeight = 0;
     bool dragged = false, popup = false;
     W notice;
 };
@@ -89,9 +99,9 @@ int indexOf(const S &key) {
 }
 bool rowCenter(const S &key, POINT &center) {
     int row = indexOf(key) - view.offset;
-    if (key.empty() || row < 0 || row >= view.capacity)
+    if (view.hidden() || key.empty() || row < 0 || row >= view.capacity)
         return false;
-    float y = view.railY + (view.listTop() + (row + .5f) * card) * view.railScale;
+    float y = view.railY + (view.listTop() + (row + .5f) * view.rowHeight) * view.railScale;
     center = {view.origin.x + lround((view.railX + rail / 2) * view.dpi),
               view.origin.y + lround(y * view.dpi)};
     return true;
@@ -269,7 +279,7 @@ void chart(const Series &s, float x, float y, float w, float h, Color color, boo
     }
 }
 struct Scrollbar {
-    float top = view.listTop() + 2, height = view.capacity * card - 4;
+    float top = view.listTop() + 2, height = view.capacity * view.rowHeight - 4;
     int limit = max(0, int(store.items.size()) - view.capacity);
     float thumb = max(24.f, height *view.capacity / (view.capacity + limit));
     float position = top + (limit ? (height - thumb) * view.offset / limit : 0);
@@ -333,7 +343,8 @@ void railView() {
     for (int k = 0; k < view.capacity && k + view.offset < n; k++) {
         int i = k + view.offset;
         auto &item = store.items[i];
-        float y = view.listTop() + k * card;
+        float row = view.listTop() + k * view.rowHeight;
+        float y = row + (view.rowHeight - card) / 2;
         auto color = accent(item.who);
         Series s(item);
         bool active = view.expanded && item.key == view.selected;
@@ -344,7 +355,7 @@ void railView() {
         } else if (view.hoverKey == item.key)
             lens(5, y + 2, 65, card - 4, 15, night, .35f);
         else if (k)
-            line(14, y, 61, y, white, .8f, .29f);
+            line(14, row, 61, row, white, .8f, .29f);
 
         W title = item.title;
         if (title == pins::fallback(item.key))
@@ -368,19 +379,25 @@ void railView() {
         else if (s.rows.empty() && !logs::revision[item.who] && scanning)
             source = tr(L"Loading…", L"讀取中…");
         label(source, 4, y + 76, 67, 18, working ? color : mist, 10.5f, working, 1);
-        region(Pick, 0, y, rail, card, i, item.key);
+        region(Pick, 0, row, rail, view.rowHeight, i, item.key);
     }
     Scrollbar scroll;
     if (scroll.limit) {
         rect(72, scroll.top, 3, scroll.height, 1.5f, night, .28f);
         rect(72, scroll.position, 3, scroll.thumb, 1.5f, white, hot(Scroll) ? 1.f : .68f);
-        region(Scroll, 68, view.listTop(), 9, view.capacity * card);
+        region(Scroll, 68, view.listTop(), 9, view.capacity * view.rowHeight);
     }
     if (hot(Add))
         lens(18, h - 32, 40, 26, 13, white, .18f);
     line(32, h - 19, 44, h - 19, white, 1.8f);
     line(38, h - 25, 38, h - 13, white, 1.8f);
     region(Add, 0, h - railCap, rail, railCap);
+    // The thin edges take precedence over the move grip and the add button.
+    if (hot(ResizeTop))
+        rect(24, 2, 28, 2, 1, white, .92f);
+    rect(26, h - 6, 24, 2, 1, white, hot(ResizeBottom) ? .98f : .46f);
+    region(ResizeTop, 0, 0, rail, 6);
+    region(ResizeBottom, 0, h - 8, rail, 8);
 }
 void toolbar(const Item &item) {
     rect(156, 7, 34, 2.5f, 1.25f, white, hot(MoveBar) ? .86f : .40f);
@@ -646,6 +663,22 @@ void details(const Item &item) {
         line(10, 457 + k * 5.f, 20 - k * 5.f, 467, white, 1.4f, .64f);
     region(Resize, 0, 449, 23, 33);
 }
+void composeTab() {
+    auto &v = view;
+    v.expanded = v.reading = v.neutralRail = v.holdHover = false;
+    v.hot = None;
+    v.hoverKey.clear();
+    v.preview.clear();
+    v.wheelDelta = 0;
+    v.railX = v.railY = v.detailY = 0;
+    areas.clear();
+    const auto &r = v.tab;
+    v.origin = {r.left, r.top};
+    railSurface.begin(r.right - r.left, r.bottom - r.top, v.dpi);
+    // Clip the right corners beyond the desktop so the last pixel also receives hover.
+    glass(tabWidth + 9, railSurface.h / v.dpi, 8, false, store.contrast);
+    railSurface.finish();
+}
 void compose(RECT area, float dpi, bool pointerOnly = false) {
     auto &v = view;
     // Only a continuous sequence of hover events may reuse a neutral rail.
@@ -657,14 +690,21 @@ void compose(RECT area, float dpi, bool pointerOnly = false) {
     v.dpi = dpi;
     const float available = (area.bottom - area.top) / dpi;
     const int previous = v.capacity;
-    v.capacity = clamp(n, 1, max(1, int((available - v.listTop() - railCap) / card)));
+    // Count empty slots too for a user-sized rail. This keeps the height and
+    // detail placement stable as pins arrive, disappear or move off screen.
+    float heightLimit = store.height ? max(v.minHeight(), min(float(store.height), available)) : available;
+    float listHeight = heightLimit - v.listTop() - railCap;
+    v.capacity = max(1, int(listHeight / card));
+    if (!store.height)
+        v.capacity = min(v.capacity, max(1, n));
+    v.rowHeight = store.height ? listHeight / v.capacity : card;
     // On unusually short work areas, preserve one whole row and the add button.
     v.railScale = min(1.f, available / v.railHeight());
     // An alias discovered in the background must not move locked details
     // to the first visible conversation or discard a selected history point.
     if (v.selected.starts_with("claude-cli:"))
         v.selected = store.canonical(v.selected);
-    if (v.expanded && v.capacity < previous) {
+    if ((v.expanded || store.locked) && v.capacity < previous) {
         int selected = indexOf(v.selected);
         if (selected >= v.offset + v.capacity && selected < v.offset + previous)
             v.offset = selected - v.capacity + 1;
@@ -672,14 +712,28 @@ void compose(RECT area, float dpi, bool pointerOnly = false) {
     v.offset = clamp(v.offset, 0, max(0, n - v.capacity));
     if (indexOf(v.selected) < 0)
         select(n ? store.items[v.offset].key : S{});
-    if (!n)
-        v.expanded = false;
-    else if (store.locked)
-        v.expanded = true; // The initial snapshot may have arrived after an empty rail.
+    v.waitingPrompt.reset();
     int railW = lround(rail * dpi), railH = lround(v.railHeight() * v.railScale * dpi);
     int top = store.top < 0 ? (area.bottom - area.top - railH) / 2 : lround(store.top * dpi);
     top = clamp(top, 0, max(0, int(area.bottom - area.top) - railH));
     int left = area.right - railW, y = area.top + top;
+    if (!pref.barAutoHide) {
+        v.revealed = false;
+    } else {
+        // Use the actual rail center even when a taller detail pane shifts the window origin.
+        LONG w = min(area.right - area.left, lround(tabWidth * dpi));
+        LONG h = min(area.bottom - area.top, lround(tabHeight * dpi));
+        LONG tabY = clamp(y + (railH - h) / 2, area.top, area.bottom - h);
+        v.tab = {area.right - w, tabY, area.right, tabY + h};
+        if (v.hidden()) {
+            composeTab();
+            return;
+        }
+    }
+    if (!n)
+        v.expanded = false;
+    else if (store.locked)
+        v.expanded = true; // The initial snapshot may have arrived after an empty rail.
     v.zoom = min({store.detailScale * .01f, (area.right - area.left - railW - 10 * dpi) / (detailW * dpi),
                   (area.bottom - area.top) / (detailH * dpi)});
     int detailWidth = lround((detailW * v.zoom + 10) * dpi);
@@ -694,7 +748,6 @@ void compose(RECT area, float dpi, bool pointerOnly = false) {
     v.railX = width / dpi;
     v.railY = (y - v.origin.y) / dpi;
     v.detailY = (detailTop - v.origin.y) / dpi;
-    v.waitingPrompt.reset();
     if (!v.expanded && v.neutralRail && v.hot == None) {
         // The standalone rail still contains the original unhighlighted
         // pixels. Rail buttons use local coordinates even on the wide sheet.
@@ -706,7 +759,7 @@ void compose(RECT area, float dpi, bool pointerOnly = false) {
     // Prepare just one full-size sheet on layout changes, before the first
     // hover. Its height is independent of which row is selected.
     int fullWidth = railW + detailWidth, fullHeight = max(railH, detailHeight);
-    if (!n || (v.dragged && v.down.action == Resize)) {
+    if (!n || (v.dragged && (v.down.action == Resize || heightGrip(v.down.action)))) {
         detailGlass.bitmap.Reset();
         sheetBuffer.reset();
     } else {
@@ -773,6 +826,8 @@ namespace tokenbar {
 // data/layout refresh needs to reconcile pins and locate the monitor again.
 void presentBar(RECT work, float dpi, bool pointerOnly = false) {
     compose(work, dpi, pointerOnly);
+    if (view.hidden())
+        quotaTip::hide();
     barFrame().present(window, view.origin.x, view.origin.y);
 }
 // A rapid sweep may leave several transcript reads in flight. Repaint only
@@ -800,7 +855,7 @@ void historyChanged() {
     if (!window || !pref.tokenBar)
         return;
     if (last[0] != logs::revision[0] || last[1] != logs::revision[1] ||
-        (pref.barQuota && view.displayed != railQuotas())) {
+        (pref.barQuota && !view.hidden() && view.displayed != railQuotas())) {
         copy_n(logs::revision, 2, last);
         refresh();
     } else
@@ -883,7 +938,7 @@ int popup(HMENU h) {
     PostMessageW(owner, WM_NULL, 0, 0);
     view.popup = false;
     if (window)
-        SetTimer(window, Leave, 480, nullptr);
+        SetTimer(window, Leave, hideDelay, nullptr);
     return id;
 }
 void pin(const S &key) {
@@ -898,8 +953,9 @@ void pin(const S &key) {
     store.update();
     select(store.canonical(key));
     view.offset = max(0, indexOf(view.selected) - view.capacity + 1);
+    view.revealed = pref.barAutoHide;
     view.expanded = true;
-    if (!store.locked && window)
+    if ((!store.locked || pref.barAutoHide) && window)
         SetTimer(window, Leave, 2200, nullptr);
     manager::refreshBarSettings();
     refresh();
@@ -1224,7 +1280,7 @@ void beginScroll(float y) {
 // Keep fractional detents, but never spend a rail delta on another task.
 void wheel(POINT pt, int delta) {
     auto &v = view;
-    if (v.popup || v.down.action != None || store.items.empty() || !delta)
+    if (v.hidden() || v.popup || v.down.action != None || store.items.empty() || !delta)
         return;
     float x = (pt.x - v.origin.x) / v.dpi, y = (pt.y - v.origin.y) / v.dpi;
     bool onRail = hit(box(v.railX, v.railY, rail, v.railHeight() * v.railScale), x, y);
@@ -1245,7 +1301,7 @@ void wheel(POINT pt, int delta) {
     S preview = v.preview;
     hoverChanged({}, !onRail);
     if (onRail) {
-        int row = clamp(int((localY - v.listTop()) / card), 0, v.capacity - 1);
+        int row = clamp(int((localY - v.listTop()) / v.rowHeight), 0, min(v.capacity, int(store.items.size())) - 1);
         if (int(store.items.size()) > v.capacity) {
             scrollTo(v.offset + steps, row);
         } else if (!store.locked) {
@@ -1274,6 +1330,41 @@ void wheel(POINT pt, int delta) {
     }
     refresh();
 }
+void resizeRail(int dy) {
+    auto &v = view;
+    int available = lround((v.work.bottom - v.work.top) / v.dpi);
+    int minimum = min(available, int(v.minHeight()));
+    int top = clamp(v.startTop, 0, available - minimum);
+    int bottom = clamp(v.startTop + v.startHeight, top + minimum, available);
+    int delta = lround(dy / v.dpi);
+    if (v.down.action == ResizeTop)
+        top = clamp(top + delta, 0, bottom - minimum);
+    else
+        bottom = clamp(bottom + delta, top + minimum, available);
+    store.top = top;
+    store.height = bottom - top;
+}
+void revealBar(HWND w) {
+    view.revealed = true;
+    presentBar(view.work, view.dpi);
+    // A one-row rail can be shorter than its tab.
+    SetTimer(w, Leave, hideDelay, nullptr);
+}
+void leaveTimer(HWND w, POINT pt) {
+    auto &v = view;
+    if (v.hidden() || v.popup || GetCapture() == w || WindowFromPoint(pt) == w)
+        return;
+    if (v.revealed) {
+        if (PtInRect(&v.tab, pt)) {
+            SetTimer(w, Leave, hideDelay, nullptr);
+            return;
+        }
+        v.revealed = false;
+    } else if (store.locked)
+        return;
+    v.expanded = false;
+    presentBar(v.work, v.dpi);
+}
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     auto &v = view;
     switch (m) {
@@ -1299,9 +1390,13 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         v.wheelDelta = 0;
         v.holdHover = false;
         bool changed = hoverChanged({});
-        if (v.expanded && !store.locked && !v.popup && GetCapture() != w) {
-            v.expanded = false;
-            changed = true;
+        if (!v.popup && GetCapture() != w) {
+            if (v.revealed)
+                SetTimer(w, Leave, hideDelay, nullptr);
+            else if (v.expanded && !store.locked) {
+                v.expanded = false;
+                changed = true;
+            }
         }
         if (changed)
             presentBar(v.work, v.dpi, true);
@@ -1318,13 +1413,12 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             }
             return 0;
         }
-        if (a == Leave && !v.popup && !store.locked && GetCapture() != w && WindowFromPoint(cursor()) != w)
-            v.expanded = false;
-        else if (a == Notice)
+        if (a == Leave)
+            leaveTimer(w, cursor());
+        else if (a == Notice) {
             v.notice.clear();
-        else
-            return 0;
-        presentBar(v.work, v.dpi);
+            presentBar(v.work, v.dpi);
+        }
         return 0;
     case WM_MOUSEWHEEL:
     case WM_POINTERWHEEL:
@@ -1346,13 +1440,20 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, w};
         TrackMouseEvent(&track);
         KillTimer(w, Leave);
+        if (v.hidden()) {
+            if (!v.popup)
+                revealBar(w);
+            return 0; // The tab's client coordinates do not belong to the rail.
+        }
         auto btn = at(b);
-        SetCursor(LoadCursorW(nullptr, btn.action == None      ? IDC_ARROW
-                                       : btn.action == Scroll  ? IDC_SIZENS
-                                       : btn.action == Resize  ? IDC_SIZENESW
-                                       : btn.action == MoveBar ? IDC_SIZEALL
-                                                               : IDC_HAND));
-        if (GetCapture() == w) {
+        bool captured = GetCapture() == w;
+        Action action = captured ? v.down.action : btn.action;
+        SetCursor(LoadCursorW(nullptr, action == None                           ? IDC_ARROW
+                                       : action == Scroll || heightGrip(action) ? IDC_SIZENS
+                                       : action == Resize                       ? IDC_SIZENESW
+                                       : action == MoveBar                      ? IDC_SIZEALL
+                                                                                : IDC_HAND));
+        if (captured) {
             if (v.down.action == Scroll) {
                 if (v.thumbGrab < 0)
                     return 0;
@@ -1364,9 +1465,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 }
                 return 0;
             }
-            auto pt = cursor();
+            POINT pt{v.origin.x + GET_X_LPARAM(b), v.origin.y + GET_Y_LPARAM(b)};
             int dx = pt.x - v.press.x, dy = pt.y - v.press.y;
-            if (!v.dragged && abs(dx) + abs(dy) < 5)
+            if (!v.dragged && (heightGrip(v.down.action) ? abs(dy) : abs(dx) + abs(dy)) < 5)
                 return 0;
             v.dragged = true;
             if (v.down.action == MoveBar) {
@@ -1374,6 +1475,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                 store.top = max(0L, lround((pt.y - mon.rcWork.top) / dpiAt(pt) - railCap * .5f * v.railScale));
                 store.monitor = mon.szDevice;
                 refresh();
+            } else if (heightGrip(v.down.action)) {
+                resizeRail(dy);
+                presentBar(v.work, v.dpi);
             } else if (v.down.action == Resize) {
                 store.detailScale =
                     clamp(v.startScale + int(100 * (dy - dx) / (v.dpi * (detailW + detailH))), 85, 150);
@@ -1385,6 +1489,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
+        if (v.hidden()) {
+            revealBar(w);
+            return 0;
+        }
         quotaTip::hide();
         v.holdHover = false;
         v.wheelDelta = 0;
@@ -1400,8 +1508,21 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         v.doublePick = m == WM_LBUTTONDBLCLK && v.down.action == Pick && v.down.key == v.firstPick;
         v.pressedDetail = v.down.railSide ? S{} : v.selected;
         cancelClick();
+        if (heightGrip(v.down.action)) {
+            if (m == WM_LBUTTONDBLCLK) {
+                store.height = 0;
+                store.saveLocal();
+                manager::refreshBarSettings();
+                v.down = {};
+                hoverChanged({});
+                refresh();
+                return 0;
+            }
+            v.startTop = lround((v.origin.y - v.work.top) / v.dpi + v.railY);
+            v.startHeight = lround(v.railHeight() * v.railScale);
+        }
         hoverChanged(v.down, inDetail(b));
-        v.press = cursor();
+        v.press = {v.origin.x + GET_X_LPARAM(b), v.origin.y + GET_Y_LPARAM(b)};
         v.startScale = store.detailScale;
         v.dragged = false;
         SetCapture(w);
@@ -1414,27 +1535,31 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         auto btn = at(b), down = v.down;
         bool dragged = v.dragged, doublePick = v.doublePick;
         bool sameCard = down.railSide || v.pressedDetail == v.selected;
-        ReleaseCapture();
         v.down = {};
         v.dragged = false;
+        ReleaseCapture();
         if (dragged) {
             if (down.action == Pick && btn.action == Pick)
                 store.reorder(down.key, btn.key);
-            if (down.action == Resize || down.action == MoveBar) {
+            if (heightGrip(down.action) || down.action == Resize || down.action == MoveBar) {
                 store.saveLocal();
                 manager::refreshBarSettings();
             }
         } else if (sameCard && down.action == btn.action && down.key == btn.key && down.index == btn.index)
             act(btn, doublePick);
         refresh();
-        if (window && !store.locked && WindowFromPoint(cursor()) != window)
-            SetTimer(w, Leave, 480, nullptr);
+        if (window && (v.revealed || !store.locked) && WindowFromPoint(cursor()) != window)
+            SetTimer(w, Leave, hideDelay, nullptr);
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (v.dragged && heightGrip(v.down.action))
+            store.saveLocal();
         v.pressedDetail.clear();
         v.down = {};
         v.dragged = false;
+        if (v.revealed && !v.popup)
+            SetTimer(w, Leave, hideDelay, nullptr);
         return 0;
     default:
         return DefWindowProcW(w, m, a, b);

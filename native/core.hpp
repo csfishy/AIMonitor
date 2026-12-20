@@ -205,7 +205,8 @@ S iso(LL t) {
 }
 struct Prefs {
     bool light = true, pets = true, sound = true, navigate = true, autoCheck = true;
-    bool tokenBar = false, barQuota = false, syncCodexPins = true, syncClaudeCodePins = false;
+    bool tokenBar = false, barAutoHide = false, barQuota = false;
+    bool syncCodexPins = true, syncClaudeCodePins = false;
     int alpha = 75, lang = 0, limit = 10;
     S notified;
 };
@@ -225,6 +226,7 @@ bool savePrefs() {
                                                           {"CompanionSounds", pref.sound},
                                                           {"OpenConversation", pref.navigate},
                                                           {"TokenBar", pref.tokenBar},
+                                                          {"BarAutoHide", pref.barAutoHide},
                                                           {"BarQuota", pref.barQuota},
                                                           {"SyncCodexPins", pref.syncCodexPins},
                                                           {"SyncClaudeCodePins", pref.syncClaudeCodePins},
@@ -297,6 +299,7 @@ void initData() {
     pref.pets = flag(j, "DesktopCompanions", true);
     pref.navigate = flag(j, "OpenConversation", true);
     pref.tokenBar = flag(j, "TokenBar");
+    pref.barAutoHide = flag(j, "BarAutoHide");
     pref.barQuota = flag(j, "BarQuota");
     pref.syncCodexPins = flag(j, "SyncCodexPins", true);
     pref.syncClaudeCodePins = flag(j, "SyncClaudeCodePins");

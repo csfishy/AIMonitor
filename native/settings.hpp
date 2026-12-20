@@ -261,15 +261,16 @@ void dragRange(int code, float x) {
             return;
         }
 }
-void switchRow(ui::Action action, float x, float y, float w, float h, const W &title, const W &hint, bool on) {
+void switchRow(ui::Action action, float x, float y, float w, float h, const W &title, const W &hint, bool on,
+               bool compact = false) {
     auto &p = ui::colors;
     int code = option(action);
     buttons.push_back({code, box(x - 10, y + 3, w + 20, h - 6)});
     if (focus == code || hover == code || down == code)
         rect(x - 10, y + 3, w + 20, h - 6, 12, p.selected, .42f, p.accent, focus == code ? 1.5f : 0.f);
     float cy = y + h / 2;
-    label(title, x, cy - 27, w - 60, 23, p.ink, 15, true);
-    label(hint, x, cy - 3, w - 60, 40, p.muted, 12, false, 0, true);
+    label(title, x, cy - (compact ? 22 : 27), w - 60, 23, p.ink, 15, true);
+    label(hint, x, cy + (compact ? 2 : -3), w - 60, compact ? 20.f : 40.f, p.muted, 12, false, 0, !compact);
     if (on)
         rect(x + w - 42, cy - 11, 42, 22, 11, p.accent);
     else
@@ -395,28 +396,29 @@ void renderSettings(float width, float height) {
                     L"任務開始或結束時，超過上限就先收起最早完成的精靈。"));
     } else {
         auto &s = pins::store;
-        // Four switches share the same height as the three rows in the pins column.
-        float row = step * .75f;
+        // Five switches share the same height as the three rows in the pins column.
+        float row = step * 3 / 5;
         auto displaySwitch = [&](ui::Action action, int i, const W &title, const W &hint, bool on) {
             float y = start + i * row;
             if (i)
                 line(left, y, left + w, y, p.muted, 1, .32f);
-            switchRow(action, left, y, w, row, title, hint, on);
+            switchRow(action, left, y, w, row, title, hint, on, true);
         };
         displaySwitch(ui::BarEnable, 0, tr(L"Show token bar", L"顯示用量浮窗"),
-                      tr(L"Hover over a conversation to see details.", L"浮窗固定在螢幕右側，移入對話即可展開明細。"),
+                      tr(L"Drag the top or bottom edge to resize the bar.", L"拖曳浮窗上緣或下緣即可調整高度。"),
                       pref.tokenBar);
-        displaySwitch(ui::BarQuota, 1, tr(L"Show remaining quota", L"顯示剩餘額度"),
-                      tr(L"Codex above Claude. Outer rings show weekly quota, inner rings show 5 hours.",
-                         L"上方為 Codex，下方為 Claude。外圈顯示每週額度，內圈顯示 5 小時額度。"),
+        displaySwitch(ui::BarAutoHide, 1, tr(L"Auto-hide token bar", L"自動隱藏浮窗"),
+                      tr(L"Hover over the tab on the right edge to show the bar.", L"滑鼠移到螢幕右側的玻璃短條即可展開。"),
+                      pref.barAutoHide);
+        displaySwitch(ui::BarQuota, 2, tr(L"Show remaining quota", L"顯示剩餘額度"),
+                      tr(L"Codex above Claude. Weekly outside, 5 hours inside.",
+                         L"上方 Codex，下方 Claude。外圈每週，內圈 5 小時。"),
                       pref.barQuota);
-        displaySwitch(ui::Tint, 2, tr(L"Deepen glass tint", L"加深浮窗底色"),
-                      tr(L"Keep both panes dark even when the pointer moves away.",
-                         L"直欄與明細持續加深，移開滑鼠後仍保留較高對比。"),
+        displaySwitch(ui::Tint, 3, tr(L"Deepen glass tint", L"加深浮窗底色"),
+                      tr(L"Keep both panes dark when the pointer moves away.", L"滑鼠移開後，直欄與明細仍保留較深底色。"),
                       s.contrast);
-        displaySwitch(ui::BarLock, 3, tr(L"Keep details open", L"固定展開明細"),
-                      tr(L"Click a pinned conversation to change the displayed trend.",
-                         L"滑鼠移開時保留明細。點選其他對話即可切換趨勢圖。"),
+        displaySwitch(ui::BarLock, 4, tr(L"Keep details open", L"固定展開明細"),
+                      tr(L"Click another pinned conversation to switch details.", L"保留目前明細，點選其他對話即可切換。"),
                       s.locked);
         div(left, 3);
         rangeRow(ui::BarScale, left, start + step * 3 + 20, w, tr(L"Detail scale", L"明細縮放比例"),

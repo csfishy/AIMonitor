@@ -121,8 +121,12 @@ void act(Action id) {
     case BarSettings:
         manager::open(manager::Section::Bar);
         break;
+    case BarAutoHide:
     case BarQuota:
-        pref.barQuota = !pref.barQuota;
+        if (id == BarAutoHide)
+            pref.barAutoHide = !pref.barAutoHide;
+        else
+            pref.barQuota = !pref.barQuota;
         save();
         tokenbar::refresh();
         manager::refreshBarSettings();

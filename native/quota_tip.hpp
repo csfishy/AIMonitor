@@ -8,7 +8,7 @@ struct Hit {
     bool operator==(const Hit &) const = default;
 };
 Hit locate(POINT pt) {
-    if (!pref.barQuota || view.popup || view.down.action != None)
+    if (!pref.barQuota || view.hidden() || view.popup || view.down.action != None)
         return {};
     float x = ((pt.x - view.origin.x) / view.dpi - view.railX - rail * .5f) / view.railScale;
     float y = view.railLocalY((pt.y - view.origin.y) / view.dpi);

@@ -1,5 +1,11 @@
 # AI Monitor
 
+## [v0.5.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.1) · 2026-12-20
+
+- Drag the top or bottom edge of the token bar to set a persistent height. Double-click either edge to restore automatic sizing.
+- Turn on **Auto-hide token bar** to collapse the bar to a glass tab. Hover to restore the bar and locked details.
+- [Download Luna](https://github.com/csfishy/AIMonitor/releases/download/v0.5.1/Luna.aimon-pet) as an optional companion for Codex and Claude Code. The pack includes 38 actions and 22 original sounds. [Installation guide](README.md#install-luna)
+
 ## [v0.5.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.0) · 2026-12-20
 
 - Pin local conversations in a right-edge token bar. Follow Codex pins or optionally import starred Claude Code conversations. Arrange Claude pins locally.

@@ -48,6 +48,7 @@ enum Action {
     Retry,
     BarSettings,
     BarEnable,
+    BarAutoHide,
     BarQuota,
     Tint,
     BarLock,

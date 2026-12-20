@@ -12,11 +12,28 @@ https://github.com/user-attachments/assets/b12304df-b23e-4c86-9f45-664102f8f745
 
 [Download the 36-second film in 1080p](https://github.com/csfishy/AIMonitor/releases/download/v0.5.0/AIMonitor-v0.5.0-Luna.mp4) · [Create your own companion](#create-a-companion)
 
-Moku and Poka come with AI Monitor. Luna was designed for this film to show what a custom companion could look like.
+### Bring Luna to your desktop
+
+<img src="docs/screenshots/luna.png" width="240" align="right" alt="Luna riding a crescent moon with her star wand">
+
+Luna, the little moon fox from the film, can now keep you company in Codex and Claude Code. Watch her brew a potion, write in her spellbook or tend her moon garden. When you call her back to an idle conversation, she falls asleep hugging a star.
+
+**[Download Luna.aimon-pet](https://github.com/csfishy/AIMonitor/releases/download/v0.5.1/Luna.aimon-pet)** · 19.1 MiB · [Preview with sound](https://github.com/csfishy/AIMonitor/releases/download/v0.5.1/Luna-preview.mp4) · [View all 38 actions](https://github.com/csfishy/AIMonitor/releases/download/v0.5.1/Luna-actions.png)
+
+Luna is an optional pack for AI Monitor v0.5.0 or later. It includes seven work animations and 22 original sounds. Moku and Poka remain built in.
+
+#### Install Luna
+
+1. Save **Luna.aimon-pet** without extracting it.
+2. Open the AI Monitor tray icon and go to **Settings → Companions → Import pack**. Select the file and confirm the import.
+3. Select **Luna** and choose **Apply to Codex** or **Apply to Claude**. Repeat for the other provider if you want both.
+4. Dismiss any existing companion and start a new task. Under **Settings → General**, enable **Show companions** and **Companion sounds** to see and hear her.
+
+<br clear="both">
 
 ## Get started
 
-The [v0.5.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.0) executable is about 17.3 MiB. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.5.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.5.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -44,12 +61,18 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 **Double-click a row** with desktop companions enabled to call back a missing companion. An idle one sleeps until the next task in that conversation. Dismiss it and the sparkles fly to its visible row, or back to the tray if the row is out of view.
 
+### Resize or hide the token bar
+
+Drag the top grip to move the bar between monitors. Drag the **top or bottom edge** to adjust its height. Release to save, or double-click either edge to fit the list again. The bar stays 77 logical pixels wide.
+
+Enable **Settings → Token bar → Auto-hide token bar** to leave a slim glass tab at the right edge when the pointer moves away. Hover over the tab to bring back the bar and any locked details. The tab follows the bar's vertical midpoint and stays within the work area. Auto-hide is off by default.
+
 <details>
-<summary>Position, contrast and pin settings</summary>
+<summary>Token bar settings and appearance</summary>
 
-Drag the top grip to change monitors. The collapsed bar is 77 logical pixels wide. Lock a detail pane to keep it open and drag its lower-left corner to resize it. Use **Deepen glass tint** over busy backgrounds. [Detailed guide in Traditional Chinese](native/TOKENBAR.zh-TW.md)
+Drag the lower-left corner of the detail pane to resize it independently. Use **Deepen glass tint** over busy backgrounds.
 
-![Token bar settings showing quota, contrast and pin source controls](docs/screenshots/v050-settings-bar-glass.png)
+![Token bar settings showing quota, contrast and pin source controls](docs/screenshots/v051-token-bar.png)
 
 </details>
 
@@ -200,7 +223,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place.
 
-The v0.5.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.5.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## Build and test
 

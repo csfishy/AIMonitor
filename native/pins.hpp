@@ -78,7 +78,7 @@ struct Store {
     CodexTrends trends;
     map<S, Live> live;
     bool dirty = false, error = false;
-    int top = -1, detailScale = 100;
+    int top = -1, height = 0, detailScale = 100; // Logical pixels. Zero height fits the pin list.
     W monitor;
     bool locked = false, cumulative = false, contrast = false;
     void index() {
@@ -149,17 +149,19 @@ struct Store {
             !saveFile(storage / file, value.dump(-1, ' ', false, J::error_handler_t::replace)))
             error = true;
     }
-    void saveLocal() {
-        write(L"pins.json", J{{"version", 1},
-                              {"local", manual},
-                              {"hidden", hidden},
-                              {"top", top},
-                              {"scale", detailScale},
-                              {"monitor", utf(monitor)},
-                              {"locked", locked},
-                              {"contrast", contrast},
-                              {"cumulative", cumulative}});
+    J localJson() const {
+        return J{{"version", 1},
+                 {"local", manual},
+                 {"hidden", hidden},
+                 {"top", top},
+                 {"height", height},
+                 {"scale", detailScale},
+                 {"monitor", utf(monitor)},
+                 {"locked", locked},
+                 {"contrast", contrast},
+                 {"cumulative", cumulative}};
     }
+    void saveLocal() { write(L"pins.json", localJson()); }
     void saveLinks() {
         J json = J::object();
         for (auto &[id, l] : links)
@@ -198,6 +200,7 @@ struct Store {
                 if (v.is_string() && validKey(v.get<S>()))
                     hidden.insert(v.get<S>());
             top = int(clamp(val(prefs, "top", -1), -1LL, 100000LL));
+            height = int(clamp(val(prefs, "height"), 0LL, 100000LL));
             detailScale = int(clamp(val(prefs, "scale", 100), 85LL, 150LL));
             monitor = clean(wide(str(prefs, "monitor")), 64);
             locked = flag(prefs, "locked");

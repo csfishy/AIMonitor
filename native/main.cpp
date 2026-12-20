@@ -329,7 +329,9 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 for (int i = 0; i < 4; i++)
                     SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, -30), wheelPoint);
                 test(v.offset == 1 && !v.expanded, "High-resolution wheel scrolls the collapsed token bar");
-                SendMessageW(bar, WM_POINTERWHEEL, MAKEWPARAM(0, WHEEL_DELTA), wheelPoint);
+                // This synthetic wheel has no live pointer ID. Windows can discard it
+                // before delivery, so exercise the bar's registered procedure directly.
+                tokenbar::proc(bar, WM_POINTERWHEEL, MAKEWPARAM(0, WHEEL_DELTA), wheelPoint);
                 test(v.offset == 0, "Pointer wheel scrolls back to first pin");
                 float topBefore = tokenbar::Scrollbar{}.top;
                 press(manager::option(ui::BarQuota));
@@ -598,6 +600,50 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 press(manager::option(ui::Tint));
                 press(manager::option(ui::BarLock));
                 test(!pins::store.locked && !tokenbar::view.expanded, "Unlock in settings");
+                {
+                    RECT initial{}, taller{}, resized{}, tab{}, restored{};
+                    GetWindowRect(bar, &initial);
+                    SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, barPoint(38, 168));
+                    SendMessageW(bar, WM_MOUSEMOVE, MK_LBUTTON, barPoint(38, 208));
+                    SendMessageW(bar, WM_LBUTTONUP, 0, barPoint(38, 208));
+                    test(GetWindowRect(bar, &taller) && abs(taller.top - initial.top) <= 1 &&
+                             taller.bottom > initial.bottom && pins::store.height == 212,
+                         "Bottom edge extends a single-pin rail without moving its top");
+                    SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, barPoint(38, 3));
+                    SendMessageW(bar, WM_MOUSEMOVE, MK_LBUTTON, barPoint(38, -21));
+                    SendMessageW(bar, WM_LBUTTONUP, 0, barPoint(38, 3));
+                    test(GetWindowRect(bar, &resized) && resized.bottom == taller.bottom && resized.top < taller.top &&
+                             pins::store.height == 236 && pins::store.detailScale == 100,
+                         "Top edge resizes upward independently of detail scale");
+                    press(manager::option(ui::BarLock));
+                    press(manager::option(ui::BarAutoHide));
+                    test(pref.barAutoHide && v.hidden() && GetWindowRect(bar, &tab) && tab.right == work.right &&
+                             tab.right - tab.left == lround(10 * v.dpi) && tab.bottom - tab.top == lround(200 * v.dpi) &&
+                             abs((tab.top - resized.top) - (resized.bottom - tab.bottom)) <= 1 &&
+                             !tokenbar::cardCenter(mock, hiddenCard),
+                         "Auto-hide centers the glass tab on the resized rail independently of locked details");
+                    SendMessageW(bar, WM_MOUSEMOVE, 0, barPoint(5, 100));
+                    test(!v.hidden() && v.expanded && v.selected == mock && v.railHeight() == 236 &&
+                             tokenbar::cardCenter(mock, hiddenCard),
+                         "Tab hover restores the custom rail and locked detail");
+                    auto grip = barPoint(lround(v.railX + 38), lround(v.railY + 3));
+                    SendMessageW(bar, WM_LBUTTONDOWN, MK_LBUTTON, grip);
+                    tokenbar::leaveTimer(bar, {work.left, work.top});
+                    test(GetCapture() == bar && v.down.action == tokenbar::ResizeTop && !v.hidden(),
+                         "Auto-hide waits for the resize grip to be released");
+                    SendMessageW(bar, WM_LBUTTONUP, 0, grip);
+                    SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
+                    test(!v.hidden(), "Moving off the rail allows a brief return");
+                    tokenbar::leaveTimer(bar, {work.left, work.top});
+                    test(v.hidden() && !v.expanded && pins::store.locked, "Auto-hide preserves the detail lock");
+                    press(manager::option(ui::BarLock));
+                    press(manager::option(ui::BarAutoHide));
+                    test(!pref.barAutoHide && GetWindowRect(bar, &restored) && EqualRect(&restored, &resized),
+                         "Disabling auto-hide restores the resized window");
+                    SendMessageW(bar, WM_LBUTTONDBLCLK, MK_LBUTTON, barPoint(38, 232));
+                    SendMessageW(bar, WM_LBUTTONUP, 0, barPoint(38, 232));
+                    test(!pins::store.height && v.railHeight() == 172, "Double-clicking an edge restores automatic height");
+                }
                 press(manager::option(ui::BarEnable));
                 test(!pref.tokenBar && !IsWindow(bar) && !IsWindow(tip) && !tokenbar::quotaTip::handle,
                      "Token bar teardown also destroys its owned tip");

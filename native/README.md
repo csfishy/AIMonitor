@@ -12,6 +12,12 @@ Run `AIMonitor-win-x64.exe` from a writable folder. Open the notification area a
 
 ![Quota panel with both providers](../docs/screenshots/v050-usage-compact.png)
 
+## Customize your desktop
+
+Drag either horizontal edge of the token bar to resize it. Double-click that edge to reset the height. Enable **Settings → Token bar → Auto-hide token bar** to tuck it away. Hover over the glass tab to restore it.
+
+[Install Luna](../README.md#install-luna) to add the moon fox and her sounds to either coding assistant.
+
 ## Troubleshooting
 
 | Symptom | What to try |

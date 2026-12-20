@@ -228,8 +228,9 @@ void testTokenBar() {
                       J{{id, J{{"cli", J::array({b, d, "invalid"})}, {"current", b}}}},
                       J{{"codex", J::array({J{{"key", two}, {"title", "B"}}})}});
         restored.update();
-        require(restored.manual.size() == 2 && restored.items.size() == 2 && restored.detailScale == 150 &&
-                    restored.locked && !restored.visible(two) && restored.items[1].sessions.size() == 2,
+        require(restored.manual.size() == 2 && restored.items.size() == 2 && !restored.height &&
+                    restored.detailScale == 150 && restored.locked && !restored.visible(two) &&
+                    restored.items[1].sessions.size() == 2,
                 "Restore valid local pins, hidden pins and aliases");
         restored.link("local_" + a, b);
         restored.index();
@@ -649,6 +650,86 @@ void testTokenBar() {
                 !inDetail(point(view.railX + 38, view.railY + 80)),
             "Focus detection respects vertical offsets and excludes the rail");
     saveFile(L"bar-scroll.png", barFrame().png());
+    {
+        RECT work{-1920, -100, 0, 930};
+        view = {};
+        store.top = 64;
+        store.height = 414;
+        auto folder = fs::current_path() / format(L"bar-restart-{}-{}", GetCurrentProcessId(), ms());
+        require(fs::create_directory(folder), "Create an isolated settings directory");
+        auto originalStorage = storage;
+        storage = folder;
+        pref.barAutoHide = true;
+        bool written = savePrefs() && saveFile(folder / L"pins.json", store.localJson().dump());
+        storage = originalStorage;
+        pref.barAutoHide = false;
+        pins::Store restored;
+        restored.load(loadJson(folder / L"pins.json"), {}, {});
+        require(written && flag(loadJson(folder / L"panel-appearance.json"), "BarAutoHide") &&
+                    restored.top == 64 && restored.height == 414, "Auto-hide and rail geometry survive a reload");
+        compose(work, 1.25f);
+        require(barFrame().h == 518 && view.origin.y == -20 && view.capacity == 3 &&
+                    at(point(38, 3)).action == ResizeTop && at(point(38, 8)).action == MoveBar &&
+                    at(point(38, 395)).action == Add && at(point(38, 410)).action == ResizeBottom,
+                "Custom height preserves both resize edges, the move grip and add button at 125 percent");
+        int railCenter = view.origin.y + barFrame().h / 2;
+        select(store.items[2].key);
+        store.locked = true;
+        compose(work, 1.25f);
+        pref.barAutoHide = true;
+        compose(work, 1.25f);
+        POINT center{};
+        require(barFrame().w == 13 && barFrame().h == 250 && view.origin.x == -13 &&
+                    view.origin.y + barFrame().h / 2 == railCenter &&
+                    !view.expanded && areas.empty() && !rowCenter(view.selected, center) &&
+                    alphaAt(12, 125) && alphaAt(12, 125) < 255 && !alphaAt(0, 0),
+                "The translucent tab follows the rail center at 125 percent and covers the rightmost pixel");
+        glassTest::example(barFrame(), L"bar-tab.png");
+        wheel(screen(5, 100), -WHEEL_DELTA);
+        require(!view.offset, "A hidden list cannot be scrolled");
+        pref.barQuota = true;
+        compose(work, 1.25f);
+        require(view.hidden() && view.offset == 1 && quotaTip::locate(screen(38, quotaCenter(0))).who == -1,
+                "Hidden quota changes preserve the locked row without creating tooltip targets");
+        view.revealed = true;
+        compose(work, 1.25f);
+        require(view.expanded && view.capacity == 2 && rowCenter(view.selected, center) &&
+                    at(MAKELPARAM(center.x - view.origin.x, center.y - view.origin.y)).key == store.items[2].key,
+                "Revealing a custom height restores the locked card and its updated hit regions");
+        pref.barAutoHide = false;
+        store.locked = view.expanded = false;
+        compose({0, 0, 1280, 500}, 2);
+        require(barFrame().h == 500 && view.capacity == 1 && store.height == 414 && !view.revealed,
+                "A shorter monitor fits one full row without overwriting the preferred height");
+        compose(work, 1.25f);
+        require(barFrame().h == 518, "Returning to a larger work area restores the preferred height");
+        view.startTop = store.top;
+        view.startHeight = store.height;
+        view.down.action = ResizeBottom;
+        resizeRail(-2000);
+        require(store.top == 64 && store.height == view.minHeight(), "A resize preserves one row below both dials");
+        view.down.action = ResizeTop;
+        resizeRail(-2000);
+        require(!store.top && store.height == 478, "The upper edge stops at the work area boundary");
+        view.down = {};
+        pref.barAutoHide = true;
+        pref.barQuota = false;
+        store.height = 172;
+        store.top = 300;
+        compose(work, 1);
+        require(view.origin.y + barFrame().h / 2 == work.top + 300 + 86,
+                "Moving a short rail repositions the taller tab around its midpoint");
+        store.top = 0;
+        compose(work, 1);
+        require(view.origin.y == work.top, "A short rail at the top keeps the whole tab on screen");
+        store.top = 900;
+        compose(work, 1);
+        require(view.origin.y + barFrame().h == work.bottom, "The tab remains visible at the bottom edge");
+        store.height = 0;
+        store.top = -1;
+        pref.barAutoHide = false;
+        view = {};
+    }
     {
         // Exercise both DPI transforms and negative monitor coordinates without a desktop or network query.
         auto originalQuotas = array{quotas[0], quotas[1]};
