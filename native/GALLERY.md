@@ -1,4 +1,14 @@
-# AI Monitor v0.8.1 · Publishing community companions
+# AI Monitor v0.8.2 · Publishing community companions
+
+## Track your submission
+
+Sign in through **Settings → Companions → Cloud**. Sign-in lasts up to four hours by default and ends locally when you exit. On a private PC you may choose 30 days. Windows protects the saved session and local receipt data, including listing fields for corrections. Sign out to remove the saved session. Local history is separate for each account. GitHub and Google are different accounts.
+
+While signed in, AI Monitor checks for changes on opening settings and roughly every 30 minutes for pending work or a reviewer. Windows notification settings apply. Published packs celebrate with an installed companion when enabled. No automatic download occurs. **Copy link** shares the GitHub release.
+
+Rejected? Choose **Review & revise**, select the corrected original pack and validate again. The rejected version can be reused unless already approved. An approval reserves the ID and credit even if its ZIP expires. Use a higher version after approval. Each new reservation, including abandoned uploads, counts against three per rolling day. At most three may be open. The preview holds 128 MiB or 128 archives. Check ZIP size and capacity before confirming.
+
+Private comments are limited to 300 plain-text characters. Pending files expire after 30 days and decided files after seven. Receipts generally last 90 more days, with active publication records retained. Audit events last 180 days. Creator ownership persists. Delisting does not recall downloads.
 
 ## Try cloud review offline
 
@@ -10,7 +20,7 @@ In offline practice, open **Approved → Preview…** and try cancelling, publis
 
 ## Publishing as the designated GitHub reviewer
 
-Use the 0.8.1 Worker and the standalone AIMonitor executable. For desktop publication and delisting, install GitHub CLI in `Program Files\GitHub CLI` and check that `gh auth status` identifies a maintainer with write access to csfishy/AIMonitor-Gallery. Only the optional manual publication workflow below needs PowerShell and the bundled script.
+Use the 0.8.2 Worker and the standalone AIMonitor executable. For desktop publication and delisting, install GitHub CLI in `Program Files\GitHub CLI` and check that `gh auth status` identifies a maintainer with write access to csfishy/AIMonitor-Gallery. Only the optional manual publication workflow below needs PowerShell and the bundled script.
 
 The desktop applies the verified catalog after publication or delisting. Reopening the community gallery displays the cached list while checking for changes in the background. Delisting preserves installed copies.
 

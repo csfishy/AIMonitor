@@ -26,10 +26,18 @@ int testCloud(bool local) {
                 if (!local) glassTest::example(screen,(name+(lang==1?L"-en.png":L"-zh.png")).c_str());
             }
         };
+        auto securePath=fs::current_path()/L"practice-session.dat";
+        check(cloud::client::protectFile(securePath,J{{"demo","synthetic-value"}}) &&
+              readFile(securePath).find("synthetic-value")==S::npos &&
+              str(cloud::client::protectedData(securePath),"demo")=="synthetic-value","DPAPI protected local state");
+        DeleteFileW(securePath.c_str());
         capture(L"cloud-entry");
         change(pc::Open);
         capture(L"cloud-login");
         check(pc::active() && !pc::signedIn(),"Optional sign-in stays offline on entry");
+        change(pc::Remember);
+        check(pc::desk.remember,"Remember this PC is opt-in");
+        change(pc::Remember);
         change(pc::Back);
         if (!local) {
             pc::startDemo();
@@ -76,8 +84,15 @@ int testCloud(bool local) {
         change(rv::Confirm);
         check(rv::state && rv::state->reason<0,"Rejection requires reason");
         change(rv::Reason);
+        // Rendering normally runs without a parent HWND in the offline harness.
+        auto previousWindow=manager::window;
+        if(!previousWindow)manager::window=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1016,742,nullptr,nullptr,inst,nullptr);
         capture(L"cloud-reject");
+        check(rv::feedbackEdit!=nullptr,"Private feedback editor available");
+        SetWindowTextW(rv::feedbackEdit,L"請補充授權");
+        check(rv::feedback()==L"請補充授權","Private feedback supports Chinese");
         change(rv::Confirm);
+        if(!previousWindow){DestroyWindow(manager::window);manager::window=nullptr;}
         check(!rv::state && pc::desk.page.items.size()==1,"Reject advances queue");
         change(pc::Row);
         check(rv::state && rv::state->sample,"Second ZIP decodes");
@@ -118,6 +133,11 @@ int testCloud(bool local) {
             change(pc::PublishRow);
             change(pc::ReleaseNow);
             check(pc::desk.page.items[0].phase=="published","Publish approved practice pack");
+            auto shown=pets::findId("gallery-publication-"+pc::desk.page.items[0].key);
+            check(shown && shown->finished && shown->art->id==pc::desk.page.items[0].pack &&
+                  pc::publicationChime()->starts_with("RIFF"),"Publication uses reviewed art and dedicated chime");
+            check(pc::changedStatus("ready","published")&&!pc::changedStatus("published","published")&&
+                  !pc::changedStatus("","published"),"No repeat or historical publication notifications");
             change(pc::PublishRow);
             capture(L"cloud-delist");
             change(pc::ReleaseNow);
@@ -131,7 +151,13 @@ int testCloud(bool local) {
             check(!cloud::signedIn() && pc::desk.page.items.empty(),"Logout clears private data");
         } else {
             change(pc::Mine);
-            check(pc::desk.page.items.at(0).reason=="rights","Creator sees rejection reason");
+            check(pc::desk.page.items.at(0).reason=="rights" && pc::desk.page.items.at(0).feedback=="請補充授權","Creator sees rejection reason");
+            change(pc::Details);
+            capture(L"cloud-feedback");
+            change(pc::Revise);
+            check(submit::active()&&!submit::draft->rights,"Resubmission requires fresh validation and consent");
+            change(SubmitBack);
+            check(!pc::desk.detail && pc::reasonName(3)==tr(L"Other reason",L"其他原因"),"Review feedback and independent rejection reason");
             auto expired=pc::desk.samples.front();
             expired.key=S(32,'a');
             expired.hash=moderation::store::hashOf("invalid");

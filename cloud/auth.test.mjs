@@ -105,6 +105,17 @@ function setup(t, route = handleAuth) {
     return {db,env,profile,call,send,form,start,open,authorize};
 }
 
+test('Persistence requires explicit opt-in and expires after thirty days',async t=>{
+    const {authorize,send,db}=setup(t);
+    const a=await authorize();
+    await a.confirm('approve');
+    assert.equal((await send('poll',{id:a.id,secret,remember:"false"})).status,400);
+    const data=await (await send('poll',{id:a.id,secret,remember:true})).json();
+    assert.equal(data.expiresIn,30*86400);
+    assert.match(data.accountKey,/^[0-9a-f]{64}$/);
+    assert.ok(db.prepare("SELECT expires FROM auth_sessions").get().expires> Date.now()/1000+29*86400);
+});
+
 test('GitHub device confirmation, single-use polling, admin revocation and logout',async t=>{
     const {authorize,call,env,db,send}=setup(t);
     const a=await authorize();

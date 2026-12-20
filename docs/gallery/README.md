@@ -2,7 +2,7 @@
 
 This directory contains a [starter catalog](community/catalog-v1.json) and [JSON Schema](community-v1.schema.json) for a separate collection in the [gallery repository](https://github.com/csfishy/AIMonitor-Gallery). They are local development files. The desktop app reads the gallery repository's main branch.
 
-## Private submissions in v0.8.1
+## Private submissions in v0.8.2
 
 For online submission, see the [cloud workflow](../../native/GALLERY.md). The following steps describe the manual ZIP workflow.
 
@@ -34,7 +34,7 @@ Keep the original review ZIP intact. The application writes three stored entries
 
 Run `--submission-check` from a writable test directory for the isolated regression suite. Use `--demo-submission` to practice in memory.
 
-## Review and publication in v0.8.1
+## Review and publication in v0.8.2
 
 ### Set up the review center
 
@@ -62,7 +62,7 @@ $revision = Join-Path $env:LOCALAPPDATA 'AiMonitorNative/CommunityReview/.aimoni
 .\Publish-Community.ps1 -Revision $revision
 ```
 
-Both commands run offline. Use the matching v0.8.1 executable and publisher. A historical record can have `valid: true` and `publishable: false`. Obsolete approvals cannot be published. They validate the decision chain, previous and next catalogs, permitted changes, release bytes and preview hashes. Never upload a decision directory. It contains private records.
+Both commands run offline. Use the matching v0.8.2 executable and publisher. A historical record can have `valid: true` and `publishable: false`. Obsolete approvals cannot be published. They validate the decision chain, previous and next catalogs, permitted changes, release bytes and preview hashes. Never upload a decision directory. It contains private records.
 
 Only when ready to publish, an authorized maintainer may explicitly add `-Publish` to the last command. It uses the maintainer's GitHub CLI session on github.com. The target is fixed to `csfishy/AIMonitor-Gallery`. Publish current decisions in order. Skip rejected and superseded decisions. If a creator cancels before publication, delist the approved item locally. A later approval is rebuilt from the checked live catalog without uploading cancelled items. Public catalog versions may skip numbers. A delisting of an unpublished item requires no public write.
 

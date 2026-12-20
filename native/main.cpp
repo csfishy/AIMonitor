@@ -1051,6 +1051,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             }
             return 0;
         }
+        if(a==11){manager::portal::checkUpdates();return 0;}
         if (a == 9) {
             pins::tick();
             tokenbar::tick();
@@ -1346,6 +1347,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             thread(logs::monitor).detach();
             thread(chat::monitor).detach();
             pollData();
+            manager::portal::startup();
+            SetTimer(host, 11, 60000, nullptr);
             SetTimer(host, 1, 300000, nullptr);
             SetTimer(host, 3, 15000, nullptr);
             SetTimer(host, 7, 18000, nullptr);

@@ -10,11 +10,15 @@ struct Ticket {
     size_t size{};
     S phase, digest, author;
     LL due{};
+    S feedback;
 };
 struct Page { vector<Ticket> items; S next; };
 struct Desk {
     bool visible=false, practice=false, composing=false, failed=false, fromDesk=false;
-    bool github=false, google=false;
+    bool github=false, google=false, remember=false;
+    S last;
+    optional<Ticket> detail;
+    size_t bytes=0;
     W note;
     int tab=Mine, top=0, visibleRows=4;
     Page page;
@@ -43,6 +47,7 @@ void availability() {
     desk.github=desk.google=false;
     if (practicing() || testing || !cloud::configured()) return;
     auto options=background(tr(L"Checking sign-in options…",L"正在確認可用的登入方式…"),[]{return cloud::providers();});
+    desk.last=readFile(storage/L"cloud-provider.txt");
     desk.github=options.first;
     desk.google=options.second;
     if (!desk.github && !desk.google)
@@ -57,7 +62,7 @@ void reset() {
 }
 void clearPage() {
     publishing::reset();
-    desk.page={}; desk.cursors.clear(); desk.top=0; desk.tab=Mine;
+    desk.detail.reset();desk.page={}; desk.cursors.clear(); desk.top=0; desk.tab=Mine;
 }
 bool changed() {
     static W last;
@@ -81,6 +86,14 @@ W errorText(const S &code) {
     if (code=="cloud-denied") return tr(L"This account cannot perform this action.",L"這個帳號沒有操作權限。");
     if (code=="cloud-unavailable" || code=="cloud-config") return tr(L"Service or sign-in is unavailable. You can still save a local ZIP.",L"雲端服務或登入尚未開放，仍可在本機儲存 ZIP。");
     if (code=="cloud-browser") return tr(L"Cannot open your browser.",L"無法開啟瀏覽器。");
+    if(code=="cloud-save")return tr(L"Could not protect sign-in. Retry without remembering this PC.",L"無法保護登入資訊，請取消記住這台電腦後再試。");
+    if(code=="too_large")return tr(L"ZIP exceeds 35 MiB. Reduce the pack size.",L"ZIP 超過 35 MiB，請縮小模組。");
+    if(code=="daily_limit")return tr(L"Three submissions in 24 hours. Check the next slot above.",L"過去 24 小時已投稿 3 次，請查看上方恢復時間。");
+    if(code=="pending_limit")return tr(L"Three open submissions. Wait for a review or an upload to expire.",L"已有 3 件處理中，請等候審核或未完成的上傳到期。");
+    if(code=="capacity")return tr(L"Preview storage is full. Keep your ZIP until space is released.",L"預覽站剩餘空間不足，請保留 ZIP，等候清出空間。");
+    if(code=="rate_limited")return tr(L"Too many requests. Try again in a minute.",L"請求過於頻繁，建議一分鐘後再試。");
+    if(code=="owner_conflict")return tr(L"Check the original account, credit and version.",L"請確認原投稿帳號、作者署名及版本。");
+    if(code=="upload_in_progress")return tr(L"Upload in progress. Refresh My submissions first.",L"檔案正在傳送，請先重新整理「我的投稿」。");
     if (code=="cloud-limit") return tr(L"Limit reached. Keep your ZIP and try later.",L"已達使用上限。請先保留 ZIP，稍後再試。");
     if (code=="cloud-timeout" || code=="cloud-network") return tr(L"Connection interrupted. Refresh before retrying.",L"連線中斷，請先重新整理再試。");
     if (code=="cloud-conflict") return tr(L"Already reviewed or conflicting version or ownership. Refresh and check.",L"可能已審核，或版本及作者不符。請重新整理後確認。");
@@ -118,6 +131,8 @@ Page parsePage(const J &response,int tab) {
                 "cloud-invalid");
         t.phase=str(row,"phase"); t.digest=str(row,"digest"); t.author=str(row,"author"); t.due=val(row,"due");
         require(t.digest.empty() || hex(t.digest,64),"cloud-invalid");
+        t.feedback=str(row,"feedback");
+        require(t.feedback.size()<=1200,"cloud-invalid");
         phase(t.status);
         out.items.push_back(move(t));
     }
@@ -137,14 +152,24 @@ Page load(int tab,const S &cursor) {
     if (!cursor.empty()) url+="&cursor="+cursor;
     return parsePage(cloud::api("GET",url),tab);
 }
+namespace publishing {W friendly(const Ticket &);}
+#include "cloud_activity.hpp"
 void reload(int tab,int direction=0) {
+    ++revision;
+    desk.detail.reset();
     auto cursors=direction?desk.cursors:vector<S>{};
     if (direction>0 && !desk.page.next.empty()) cursors.push_back(desk.page.next);
     if (direction<0 && !cursors.empty()) cursors.pop_back();
     auto page=background(tr(L"Checking submissions…",L"正在取得投稿紀錄…"),[&] {
-        return load(tab,cursors.empty()?S{}:cursors.back());
+        J counters;
+        if(!practicing()&&!direction)counters=stats();
+        return pair{load(tab,cursors.empty()?S{}:cursors.back()),move(counters)};
     });
-    desk.tab=tab; desk.page=move(page); desk.cursors=move(cursors); desk.top=0;
+    if(!direction&&!practicing()){
+        usage=move(page.second);
+        if(tab==Mine)receive(cloud::client::identity(),page.first,true);
+    }
+    desk.tab=tab; desk.page=move(page.first); desk.cursors=move(cursors); desk.top=0;
 }
 Ticket sample(const S &bytes,S owner) {
     auto c=m::read(bytes);
@@ -189,9 +214,16 @@ void send() {
         if (!practicing()) return pair{transfer(bytes),S{}};
         return pair{m::store::hashOf(bytes).substr(0,32),move(bytes)};
     },false);
+    if(practicing())for(auto &t:desk.samples)if(t.key==receipt.first && t.status=="rejected"){
+        t=sample(receipt.second,"practice");break;
+    }
     if (practicing() && !desk.fixtures.contains(receipt.first)) {
         desk.samples.insert(desk.samples.begin(),sample(receipt.second,"practice"));
         desk.fixtures.emplace(receipt.first,move(receipt.second));
+    }
+    if(!practicing()){
+        rememberDraft(receipt.first,d);
+        alert(L"AI Monitor",tr(L"Submission received",L"已收到你的投稿"));
     }
     submit::leave(false);
     desk.composing=desk.fromDesk=false;
@@ -252,11 +284,15 @@ void decide() {
     require(admin() && s.remote && s.example==practicing() && s.count()==1 &&
             (accept?review::canApprove():s.confirm==review::Reject && s.reason>=0 && s.reason<4),"cloud-denied");
     auto reason=accept?S{}:reasons.at(s.reason);
+    auto feedback=accept?S{}:utf(review::feedback());
+    if(!accept && review::feedbackEdit)EnableWindow(review::feedbackEdit,FALSE);
+    struct EnableFeedback{~EnableFeedback(){if(review::feedbackEdit)EnableWindow(review::feedbackEdit,TRUE);}} resetFeedback;
     S status=accept?"approved":"rejected";
     background(tr(L"Recording decision…",L"正在記錄審核結果…"),[&] {
         auto &row=s.rows.front();
         require(hex(s.remoteId,32) && m::store::hashOf(s.remoteZip)==row.hash,"cloud-invalid");
         J payload={{"sha256",row.hash},{"action",accept?"approve":"reject"},{"reason",reason}};
+        if(!feedback.empty())payload["feedback"]=feedback;
         if (!row.listing.is_null()) {
             auto c=m::read(s.remoteZip);
             require(c.doc.at("listing")==row.listing && (!accept || m::problem(s.db,c).empty()),"cloud-conflict");
@@ -274,7 +310,7 @@ void decide() {
         }
         return true;
     },false);
-    if (practicing()) for (auto &t:desk.samples) if (t.key==s.remoteId) {t.status=status;t.reason=reason;t.phase=accept?"ready":"";}
+    if (practicing()) for (auto &t:desk.samples) if (t.key==s.remoteId) {t.status=status;t.reason=reason;t.feedback=feedback;t.phase=accept?"ready":"";}
     review::stop();
     desk.visible=true; clearPage(); desk.tab=Queue;
     notice(accept?tr(L"Approved privately. Publication is separate.",L"已核准，尚未公開發布。"):tr(L"Rejection recorded.",L"已記錄退件原因。"));
@@ -299,6 +335,25 @@ void handle(int code) {
             } else if (code==review::Confirm) decide();
             return;
         }
+        if(code==Refresh&&desk.composing&&signedIn()&&!practicing()){usage=background(tr(L"Checking limits…",L"正在確認額度…"),[]{return stats();});return;}
+        if(code==Remember&&!signedIn()){desk.remember=!desk.remember;return;}
+        if(desk.detail && code!=Logout && code!=Lang){
+            if(code==Back || code==ReturnList){desk.detail.reset();return;}
+            if(code==Revise && signedIn()){
+                auto t=*desk.detail;
+                auto data=history(cloud::client::identity());
+                if(practicing())submit::example();else submit::action(SubmitFile);
+                if(submit::active()){
+                    const auto &old=field(data,t.key.c_str());
+                    auto &d=*submit::draft;
+                    if(!practicing() && old.is_object() && str(old,"source")==d.sourceId &&
+                       (!d.sourceId.starts_with("community.") || d.fields.slug==str(old,"slug")))
+                        d.fields={str(old,"slug"),str(old,"author"),str(old,"license"),str(old,"minimum"),str(old,"en"),str(old,"zh")};
+                    d.rights=false;desk.fromDesk=true;desk.visible=false;desk.detail.reset();
+                }
+            }
+            return;
+        }
         if (publishing::current && code==Back) {publishing::reset();return;}
         if (publishing::current && code==ReleaseNow) {publishing::publish();return;}
         if (publishing::current && code!=Logout && code!=Lang) return;
@@ -308,7 +363,9 @@ void handle(int code) {
             gallery::trial::stop();
             desk.visible=true; desk.composing=code==Send;
             clearPage();
+            if(desk.composing)desk.bytes=submission::envelope(*submit::draft->checked,true).size();
             if (!signedIn()) availability();
+            else if(desk.composing&&!practicing())usage=background(tr(L"Checking limits…",L"正在確認額度…"),[]{return stats();});
             else if (!desk.composing) reload(Mine);
         } else if (code==Back) {
             if (practicing() && !desk.composing) {
@@ -330,15 +387,18 @@ void handle(int code) {
             if (signedIn() || !(code==Github?desk.github:desk.google)) return;
             clearPage();
             background(tr(L"Sign in using your browser",L"請在瀏覽器完成登入"),[&] {
-                cloud::login(code==Github?"github":"google",[]{return cancelRequested.load();});
+                cloud::login(code==Github?"github":"google",[]{return cancelRequested.load();},desk.remember);
                 return true;
             });
+            desk.remember=false;
             if (!desk.composing) reload(Mine);
+            else usage=background(tr(L"Checking limits…",L"正在確認額度…"),[]{return stats();});
         } else if (!signedIn()) {
             clearPage();
             availability();
         } else if (code==Logout && !practicing()) {
             clearPage();
+            ++revision;usage={};unread=false;desk.remember=false;
             background(tr(L"Signing out…",L"正在登出…"),[]{ cloud::logout();return true; },false);
             availability();
         } else if (desk.composing) {
@@ -354,6 +414,15 @@ void handle(int code) {
         else if (code==Prev && !desk.cursors.empty()) reload(desk.tab,-1);
         else if (code==Next && desk.top+desk.visibleRows<int(desk.page.items.size())) scroll(desk.visibleRows);
         else if (code==Next && !desk.page.next.empty()) reload(desk.tab,1);
+        else if(code>=Details && code<Details+desk.visibleRows && desk.tab==Mine)
+            desk.detail=desk.page.items.at(desk.top+code-Details);
+        else if(code>=Share && code<Share+desk.visibleRows && desk.tab==Mine){
+            auto &t=desk.page.items.at(desk.top+code-Share);
+            if(t.phase=="published" && t.pack.starts_with("community.") && submission::pack::validSlug(t.pack.substr(10),t.version)){
+                copyText(wide("https://github.com/csfishy/AIMonitor-Gallery/releases/tag/community-"+t.pack.substr(10)+"-v"+t.version));
+                notice(tr(L"Release link copied",L"已複製上架連結"));
+            }
+        }
         else if (code>=PublishRow && code<PublishRow+desk.visibleRows) {
             auto t=desk.page.items.at(desk.top+code-PublishRow);
             if(desk.tab==Mine && t.phase=="published" && !practicing()) {
@@ -384,6 +453,19 @@ void handle(int code) {
     }
     invalidate();
 }
+W durationText(LL seconds){
+    if(seconds<3600)return to_wstring(max(0LL,seconds/60))+tr(L" min",L" 分鐘");
+    return to_wstring(seconds/3600)+tr(L" h",L" 小時");
+}
+W quotaText(){
+    if(!usage.is_object())return {};
+    auto used=val(usage,"used");
+    W result=tr(L"24h slots left ",L"24 小時剩餘 ")+to_wstring(max(0LL,3-used))+L"/3    ·    "+
+        tr(L"Open ",L"處理中 ")+to_wstring(val(usage,"pending"))+L"/3";
+    if(used>=3)result+=tr(L"    ·    Next ",L"    ·    下次可投稿 ")+date(val(usage,"retryAt"));
+    return result;
+}
+W reasonName(int i){return i==3?tr(L"Other reason",L"其他原因"):review::reasonText(i);}
 void render(float w,float h) {
     auto &p=ui::colors;
     float mid=w/2;
@@ -413,32 +495,63 @@ void render(float w,float h) {
         return;
     }
     if (logged && publishing::current) publishing::renderPlan(w,h);
+    else if(logged && desk.detail){
+        auto &t=*desk.detail;
+        auto reason=find(reasons.begin(),reasons.end(),t.reason);
+        label(t.pack.empty()?wide(t.key):wide(t.pack+"   v"+t.version),65,99,w-130,42,p.ink,21,true);
+        label(publishing::friendly(t)+L"   ·   "+date(t.created)+L"   ·   "+(reason==reasons.end()?W{}:reasonName(int(reason-reasons.begin()))),
+              65,148,w-130,36,p.warn,15,true);
+        glassui::well(63,203,w-126,188,14);
+        label(t.feedback.empty()?tr(L"No additional comments. Check the files and listing before retrying.",L"未附其他意見，請檢查素材與刊登資料後再送審。"):wide(t.feedback),
+              83,210,w-166,174,p.ink,15,false,0,true);
+        label(t.status=="approved"?tr(L"The ZIP expired. Keep the original account and credit, and increase the version.",L"原稿已到期，請沿用原帳號與署名並提高版本號。"):
+            tr(L"Choose the corrected pack. Keep the ID and rejected version unless already approved. Resubmission uses one slot.",
+               L"請重新選取修正後的模組。退件可沿用 ID 與未核准過的版本。重送會使用一次投稿額度。"),
+              65,397,w-130,76,p.muted,15,false,0,true);
+        button(ReturnList,mid-235,h-139,226,46,tr(L"Back to list",L"返回清單"));
+        button(Revise,mid+9,h-139,226,46,tr(L"Revise and resubmit",L"修改後重新投稿"),false,true,true);
+    }
     else if (!logged || desk.composing) {
-        float y=h*.35f;
+        float y=h*.31f;
         glassui::well(mid-39,y-107,78,78,26,true);
         rect(mid-25,y-72,50,21,10,p.accent);
         rect(mid-16,y-84,27,27,13,p.accent);
         rect(mid+1,y-78,19,18,9,p.accent);
         label(!logged?tr(L"Your creator account",L"登入創作者帳號"):tr(L"Send for private review?",L"確定送交私人審核？"),
               65,y-19,w-130,53,p.ink,26,true,1);
-        if (desk.composing && submit::active()) {
+        if (logged && desk.composing && submit::active()) {
             auto &item=submit::draft->checked->item;
-            label(wide(item.id+"  ·  v"+item.version)+L"  ·  "+gallerySize(item),60,y+36,w-120,33,p.accent,16,true,1);
+            label(wide(item.id+"  ·  v"+item.version)+L"  ·  "+packs::displaySize(desk.bytes),60,y+36,w-120,33,p.accent,16,true,1);
         }
-        label(!logged?tr(L"Sign in to submit a companion and track its status. Browsing and local features stay available without an account.",
-                         L"登入後可投稿並追蹤進度。瀏覽圖庫及本機功能無須登入。"):
-              offline?tr(L"Practice uses sample artwork in memory. Nothing leaves this computer.",
-                         L"演練只在記憶體處理範例作品，資料不會離開這台電腦。"):
+        label(!logged?tr(L"Use Cloud for gallery review. Save a ZIP for manual review or export a pack for friends. GitHub and Google keep separate submissions.",
+                         L"推薦雲端投稿上架。手動審核可儲存 ZIP，分享給朋友可直接匯出模組。GitHub 與 Google 投稿紀錄分開保存。"):
+              offline?tr(L"Offline only. Live submissions require sign-in, a free slot and a reviewer. Publication requires separate confirmation.",
+                         L"演練全程離線。正式投稿需登入、確認額度並等候人工審核，上架前還需另行確認。"):
               tr(L"Only the verified ZIP with your pack, preview and public listing is sent to the reviewer. No chat logs or usage data.",
                  L"只傳送已驗證的模組、預覽圖與刊登資訊 ZIP 給審核者，不會附上對話或用量紀錄。"),
               mid-309,y+73,618,68,p.muted,16,false,1,true);
         if (!logged) {
-            button(Github,mid-227,y+154,220,48,L"GitHub",false,desk.github,true);
-            button(Google,mid+7,y+154,220,48,L"Google",false,desk.google,!desk.github);
-            button(Practice,mid-227,y+216,295,39,tr(L"Try offline with samples",L"用範例離線演練"),false,true,!desk.github&&!desk.google);
-            button(Refresh,mid+82,y+216,145,39,tr(L"Refresh",L"重新整理"));
-        } else button(ConfirmSend,mid-134,y+162,268,48,offline?tr(L"Simulate submission",L"模擬送出"):
-                      tr(L"Send privately",L"送交私人審核"),false,true,true);
+            auto suffix=[&](S id,bool on){return !on?tr(L" · Unavailable",L" · 未開放"):desk.last==id?tr(L" · Last used",L" · 上次使用"):W{};};
+            button(Github,mid-227,y+140,220,43,L"GitHub"+suffix("github",desk.github),false,desk.github,true);
+            button(Google,mid+7,y+140,220,43,L"Google"+suffix("google",desk.google),false,desk.google,!desk.github);
+            button(Remember,mid-227,y+190,454,36,(desk.remember?W(L"✓  "):W(L"○  "))+tr(L"Remember this PC for 30 days · Private PCs only",L"記住這台電腦 30 天 · 共用電腦請勿勾選"),desk.remember);
+            button(Practice,mid-227,y+235,295,39,tr(L"Try offline with samples",L"用範例離線演練"),false,true,!desk.github&&!desk.google);
+            button(Refresh,mid+82,y+235,145,39,tr(L"Refresh",L"重新整理"));
+        } else {
+            W warning;
+            if(!offline){
+                if(val(usage,"used")>=3)warning=errorText("daily_limit");
+                else if(val(usage,"pending")>=3)warning=errorText("pending_limit");
+                else if(usage.contains("free") && val(usage,"free")<LL(desk.bytes))warning=errorText("capacity");
+                label(quotaText(),50,y+135,w-100,27,p.accent,14,true,1);
+                label(warning.empty()?tr(L"Try a small pack first. Pending files last 30 days, reviewed files 7. Credits stay fixed. Delisting keeps downloads and installed copies.",
+                    L"建議先用小型作品測試。待審原稿保留 30 天，審核後 7 天。署名固定保留，下架不移除既有下載與安裝。"):warning,
+                      71,y+164,w-142,54,warning.empty()?p.muted:p.warn,14,false,1,true);
+            }
+            if(!offline)button(Refresh,mid+150,y+225,104,44,tr(L"Refresh",L"重新整理"));
+            button(ConfirmSend,mid-134,y+225,268,44,offline?tr(L"Simulate submission",L"模擬送出"):
+                      tr(L"Send privately",L"送交私人審核"),false,warning.empty(),true);
+        }
         if (!offline) label(wide(cloud::origin()),45,h-100,w-90,24,p.muted,12,false,1);
     } else {
         button(Mine,48,88,154,42,tr(L"My submissions",L"我的投稿"),desk.tab==Mine);
@@ -456,7 +569,18 @@ void render(float w,float h) {
                                     L"選取投稿，檢查圖像、音效、授權與作者資料後再決定。"):
                   offline?tr(L"Preview and practice publishing without contacting GitHub.",L"預覽與演練發布，不會連線至 GitHub。"):
                   tr(L"Preview first. Only confirmation changes the public gallery.",L"先預覽，確認發布後才會更新公開圖庫。");
-        label(hint,51,143,w-102,34,p.muted,14);
+        bool warn=false;
+        if(!offline && desk.tab==Mine && usage.is_object())hint=quotaText()+tr(L"    ·    Reviewed manually in queue order",L"    ·    依收件順序人工審核");
+        if(!offline && desk.tab!=Mine && val(usage,"maxBytes")>0){
+            auto pct=max(100*val(usage,"bytes")/val(usage,"maxBytes"),100*val(usage,"objects")/max(1LL,val(usage,"maxCount")));
+            warn=pct>=80;
+            hint=(pct>=95?tr(L"Almost full · ",L"接近額滿 · "):warn?tr(L"Low space · ",L"空間不足 · "):W{})+
+                packs::displaySize(val(usage,"bytes"))+L" / "+packs::displaySize(val(usage,"maxBytes"))+L" ("+to_wstring(pct)+L"%)    "+
+                tr(L"Inbox ",L"待審 ")+to_wstring(val(usage,"waiting"))+tr(L"    Ready ",L"    待發布 ")+to_wstring(val(usage,"ready"))+
+                tr(L"    Live ",L"    已上架 ")+to_wstring(val(usage,"live"));
+            if(val(usage,"oldest"))hint+=tr(L"    Oldest ",L"    最久已等 ")+durationText(epoch()-val(usage,"oldest"));
+        }
+        label(hint,51,143,w-102,34,warn?p.warn:p.muted,14);
         auto &list=desk.page.items;
         desk.visibleRows=max(1,int((h-310)/76));
         desk.top=clamp(desk.top,0,max(0,int(list.size())-desk.visibleRows));
@@ -465,6 +589,8 @@ void render(float w,float h) {
         if (list.empty()) {
             label(desk.tab==Mine?tr(L"No submissions yet",L"還沒有投稿"):desk.tab==Queue?tr(L"Inbox clear",L"沒有待審投稿"):tr(L"No approved files",L"沒有可取回的作品"),
                   47,h*.43f,w-94,52,p.ink,23,true,1);
+            if(desk.tab==Mine&&!offline)
+                label(tr(L"Missing a submission? Sign in with the same Google or GitHub account.",L"找不到投稿？請用當初投稿的 Google 或 GitHub 帳號登入。"),50,h*.43f+59,w-100,42,p.muted,15,false,1);
             if (desk.tab==Mine && offline)
                 button(Submit,mid-131,h*.43f+75,262,49,tr(L"Start with a sample",L"從範例開始演練"),false,true,true);
         }
@@ -474,18 +600,29 @@ void render(float w,float h) {
             glassui::well(47,y,w-94,67,14);
             W subtitle=date(t.created)+L"    ·    "+packs::displaySize(t.size)+L"    ·    "+wide(t.hash.substr(0,12));
             if (desk.tab==Approved && t.due) subtitle=tr(L"ZIP until ",L"原稿保留至 ")+date(t.due)+L"   ·   "+packs::displaySize(t.size);
-            else if (!t.creator.empty()) subtitle+=L"    ·    "+wide(t.creator);
+            if(desk.tab==Approved && t.due>epoch())subtitle+=tr(L"  ·  Left ",L"  ·  剩餘 ")+durationText(t.due-epoch());
+            if(t.status=="pending")subtitle=tr(L"Sent ",L"送出於 ")+date(t.created)+tr(L"   ·   Waiting ",L"   ·   已等待 ")+durationText(epoch()-t.created);
+            if(desk.tab==Mine && t.status=="approved" && t.phase=="ready")subtitle+=tr(L"   ·   Release by ",L"   ·   發布期限 ")+date(t.due);
+            if(desk.tab==Mine && (t.status=="approved" || t.status=="pending") && t.phase!="withdrawn" && t.phase!="superseded"){
+                int done=t.phase=="published"?4:t.status=="approved"?3:t.status=="pending"?2:1;
+                for(int k=0;k<4;++k)rect(65+k*39.f,y+60,34,3,1,k<done?p.accent:p.edge);
+            }
             label(t.pack.empty()?wide(t.key):clean(wide(t.pack+"   v"+t.version)),65,y+6,w-(t.reason.empty()?287:540),29,p.ink,15,true);
-            label(subtitle,65,y+34,w-400,24,p.muted,12);
+            label(subtitle,65,y+34,w-400,24,desk.tab==Approved&&t.due>epoch()&&t.due<epoch()+86400?p.warn:p.muted,12);
             if(desk.tab==Approved) {
                 bool live=t.phase=="published" || t.phase=="withdrawing";
                 auto title=t.digest.empty()?tr(L"Review again",L"重新檢查"):live?tr(L"Delist…",L"下架…"):
                     t.phase=="publishing"?tr(L"Resume…",L"繼續發布"):tr(L"Preview…",L"發布預覽");
                 if(t.due>time(nullptr)) button(Row+i,w-310,y+13,104,41,tr(L"Save ZIP",L"儲存 ZIP"));
                 button(PublishRow+i,w-196,y+13,134,41,title,false,t.phase!="withdrawn",!live);
-            } else if (desk.tab==Mine && t.phase=="published" && !offline)
+            } else if (desk.tab==Mine && t.phase=="published" && !offline){
+                button(Share+i,w-325,y+13,110,41,tr(L"Copy link",L"複製連結"));
                 button(PublishRow+i,w-207,y+13,145,41,tr(L"View in gallery",L"已發布 · 前往探索"));
-            else if (desk.tab==Queue)
+            } else if(desk.tab==Mine && (t.status=="rejected" || (t.status=="approved" && t.phase=="ready" && t.due<=epoch()))){
+                auto found=find(reasons.begin(),reasons.end(),t.reason);
+                label(found!=reasons.end()?reasonName(int(found-reasons.begin())):publishing::friendly(t),w-482,y+13,249,41,p.warn,14,true,2);
+                button(Details+i,w-221,y+13,158,41,tr(L"Review & revise",L"查看意見與重送"));
+            } else if (desk.tab==Queue)
                 button(Row+i,w-204,y+13,141,41,desk.tab==Queue?tr(L"Review",L"開始審核"):tr(L"Save ZIP…",L"儲存 ZIP…"));
             else {
                 auto found=find(reasons.begin(),reasons.end(),t.reason);

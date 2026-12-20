@@ -203,10 +203,11 @@ test("Schema validation, rolling quota and reservation expiry", async t=>{
   await call(creator,upload(id),a,410);
   await call(creator,mine,ticket(a),201);
   await call(creator,mine,ticket(zip("two")),201);
-  await call(creator,mine,ticket(zip("three")),429);
+  assert.equal((await call(creator,mine,ticket(zip("three")),429)).error,"daily_limit");
+  assert.ok((await call(creator,"/v1/usage")).retryAt>clock());
   db.prepare("UPDATE submissions SET created=1").run();
   await call(creator,mine,ticket(zip("three")),201);
-  await call(creator,mine,ticket(zip("four")),429);
+  assert.equal((await call(creator,mine,ticket(zip("four")),429)).error,"pending_limit");
 });
 
 test("D1 preview byte and object limits, rejected non-ZIP prefix",async t=>{
@@ -232,10 +233,21 @@ test("Cursor order and fixed rejection reasons respect visibility",async t=>{
     assert.equal(second.next,"");
     await call(key,path+"?cursor=invalid",undefined,400);
   }
-  const rejection={sha256:sha(a),action:"reject",reason:"metadata"};
+  const rejection={sha256:sha(a),action:"reject",reason:"metadata",feedback:"請補充授權"};
+  const stats=await call(creator,"/v1/usage");
+  assert.equal(stats.used,2);
+  assert.equal(stats.pending,2);
+  assert.equal(stats.bytes,undefined);
+  assert.equal((await call(admin,"/v1/usage")).waiting,2);
+  for(const feedback of ["a".repeat(301),"x\n","\u202e",{}])
+    await call(admin,decision(id),{...rejection,feedback},400);
+  await call(admin,decision(id),{...edition(a),feedback:"invalid"},400);
   await call(admin,decision(id),{...rejection,reason:"freeform"},400);
   assert.equal((await call(admin,decision(id),rejection)).status,"rejected");
   assert.equal((await call(creator,mine)).items.find(x=>x.id===id).reason,"metadata");
+  assert.equal((await call(creator,mine)).items.find(x=>x.id===id).feedback,rejection.feedback);
+  assert.equal((await call(another,mine)).items.length,0);
+  await call(admin,decision(id),{...rejection,feedback:"changed"},409);
   await call(admin,download(id),undefined,404);
   await call(admin,decision(id),edition(a),409);
 });

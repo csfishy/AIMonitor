@@ -1,5 +1,13 @@
 # AI Monitor
 
+## v0.8.2 · Creator feedback and publication notifications
+
+- Track submission progress and wait times, read private reviewer feedback and resubmit a corrected pack with fresh validation and consent.
+- Receive Windows notifications and an unread indicator. Celebrate publication with a desktop companion and a new chime, then copy the public release link.
+- Choose **Remember this PC for 30 days** on a private Windows account. The default session still lasts up to four hours.
+- Check upload size, available slots and the next daily slot. Separate messages explain storage capacity, pending submissions and request limits.
+- Reviewers can check queue totals, capacity warnings and time remaining before approved archives expire. Self-hosters upgrading from v0.8.1 should apply [the database migration](cloud/migrate-082.sql) once before updating the Worker.
+
 ## v0.8.1 · Cloud submissions and gallery publishing
 
 - Sign in with Google or GitHub to submit a companion for private review and track its status in **My submissions**. Cloud access is optional and in preview.

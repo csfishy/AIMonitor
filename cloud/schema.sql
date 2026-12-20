@@ -1,4 +1,4 @@
--- D1. Never store a path, bearer token or arbitrary review note here.
+-- D1. Never store a path, bearer token or executable content here.
 CREATE TABLE IF NOT EXISTS submissions (
     id          TEXT PRIMARY KEY,
     creator     TEXT NOT NULL,
@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     reviewer    TEXT,
     decision_at INTEGER,
     reason      TEXT NOT NULL DEFAULT '' CHECK(reason IN ('','rights','metadata','content','other')),
+    feedback TEXT NOT NULL DEFAULT '' CHECK(length(feedback)<=300),
     pack_id     TEXT,
     version     TEXT,
     version_key TEXT,

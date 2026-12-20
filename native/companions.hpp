@@ -189,6 +189,8 @@ void result(Pet &p) {
     title += L" · " + (e.phase == Abort  ? tr(L"Stopped", L"已停止")
                        : e.phase == Fail ? tr(L"Failed", L"失敗")
                                          : tr(L"Done", L"完成"));
+    bool published=e.id.starts_with("gallery-publication-");
+    if(published)title=demo?tr(L"Gallery · Practice",L"探索中心 · 演練"):tr(L"Gallery · Published",L"探索中心 · 已上架");
     label(title, 31, 10, 174, 22, 0x364454, 13, true);
     line(215, 17, 223, 25, 0x6e757d, 1.6f);
     line(223, 17, 215, 25, 0x6e757d, 1.6f);
@@ -197,7 +199,7 @@ void result(Pet &p) {
                                                      : title)
                                : e.summary;
     label(text, 17, 32, 210, 41, 0x384455, 12, false, 0, true);
-    W info = elapsed(e.duration);
+    W info = published?tr(L"Click to dismiss",L"點一下收起"):elapsed(e.duration);
     if (e.tokens >= 0 || p.child > 0) {
         bool partial = e.tokens < 0 || any_of(p.helperCosts.begin(), p.helperCosts.end(),
                                               [](const auto &entry) { return entry.second.tokens < 0; });
@@ -564,7 +566,7 @@ void activate(Pet &p) {
         p.leave();
         return;
     }
-    if (!pref.navigate || (p.e.id.starts_with("sample-") && p.e.target.kind == nav::Kind::None)) {
+    if (p.e.id.starts_with("gallery-publication-") || !pref.navigate || (p.e.id.starts_with("sample-") && p.e.target.kind == nav::Kind::None)) {
         if (p.finished)
             p.leave();
         else

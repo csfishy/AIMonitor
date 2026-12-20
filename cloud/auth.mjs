@@ -77,6 +77,8 @@ async function start(req, env) {
 async function poll(req, env) {
     const body = await fields(req);
     if (!valid(body?.id) || !valid(body.secret)) return inputError();
+    if (body.remember !== undefined && typeof body.remember !== 'boolean') return inputError();
+    const lifetime = body.remember === true ? 30*86400 : SESSION_TTL;
     const proof = await hash(body.secret);
     const row = await sql(env, `SELECT provider,subject,name,phase FROM auth_pairs
                                 WHERE id=? AND challenge=? AND expires>?`, body.id, proof, clock()).first();
@@ -91,11 +93,11 @@ async function poll(req, env) {
                   SELECT ?,u.id,? FROM auth_pairs p
                   JOIN auth_users u ON u.provider=p.provider AND u.subject=p.subject
                   WHERE p.id=? AND p.challenge=? AND p.phase='approved' AND p.expires>?`,
-            await hash(token), clock() + SESSION_TTL, body.id, proof, clock()),
+            await hash(token), clock() + lifetime, body.id, proof, clock()),
         sql(env, "DELETE FROM auth_pairs WHERE id=? AND challenge=? AND phase='approved'", body.id, proof)
     ]);
     if (result[0].meta.changes !== 1) return fail(410, 'expired');
-    return json({token, name:row.name, admin:isAdmin(env, row), expiresIn:SESSION_TTL});
+    return json({token, accountKey:await hash(row.provider+":"+row.subject), name:row.name, admin:isAdmin(env, row), expiresIn:lifetime});
 }
 
 async function tokenHash(req) {

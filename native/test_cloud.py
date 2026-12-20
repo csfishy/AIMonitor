@@ -60,7 +60,7 @@ def test_practice():
             assert title().endswith('2/3')
             click(width-191, height-133)
             click(width-144, height-58)
-            click(width/2, height*.35+186)
+            click(width/2, height*.31+247)
             wait_for(lambda: title() == home)
             click(278,109)
             click(width-139,220)

@@ -6,7 +6,7 @@ Keep coding while Codex and Claude Code work. Pin a conversation to see how many
 
 **[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[New in v0.8.1](#cloud-submissions)** · Submit a companion for private review and follow its progress from your desktop.
+**[New in v0.8.2](#cloud-submissions)** · Get private review feedback, revise your pack and celebrate when it goes live.
 
 ## Meet Luna
 
@@ -55,15 +55,21 @@ Open **View update** to compare versions. Choose **Update**, then **Confirm upda
 
 Have a companion you want to share? The optional cloud preview lets you send a pack directly to the reviewer. You can monitor tasks, use companions and browse the gallery without a creator account.
 
-1. Open **Settings → Companions** and select the cloud icon next to **Submit**. Sign in with GitHub or Google in your browser and enter the pairing code shown in the app.
+1. Open **Settings → Companions → Cloud**. Sign in with GitHub or Google in your browser and enter the pairing code shown in the app.
 2. Choose **New submission**. Validate your pack, inspect the files and confirm that you can distribute the artwork and sounds. Check the destination before sending the pack for private review.
-3. Open **My submissions** with the same sign-in provider to see the decision. Approval is private until the maintainer confirms publication.
+3. Return to **My submissions** with the same account to check the wait time and decision. Google and GitHub keep separate histories. Approval is private until the maintainer confirms publication.
 
-| Creator confirmation | Reviewer preview |
+**If a pack needs changes**, choose **Review & revise** to read the private feedback. Select the corrected original, validate it again and confirm distribution rights. You can reuse a rejected version unless it was already approved. After approval, retain the original account and credit and increase the version. A new submission uses one of three slots per rolling 24 hours, including uploads abandoned after reservation.
+
+**When a pack goes live**, an installed companion celebrates with a short chime if companions and sound are enabled. AI Monitor uses your existing companion if the submitted pack is unavailable locally. Choose **Copy link** to share the public release.
+
+| Creator confirmation | Reviewer view with time remaining |
 | --- | --- |
-| ![Offline practice showing the pack ID, version and upload size](docs/screenshots/v081-cloud-confirm.png) | ![Offline release preview for Sora with attribution and license](docs/screenshots/v081-cloud-publish.png) |
+| ![Offline practice showing the pack ID, version and upload size](docs/screenshots/v082-cloud-confirm.png) | ![Approved Sora pack with a ZIP retention deadline and publishing preview button](docs/screenshots/v082-cloud-approved.png) |
 
-These screens use offline samples. Run **Try-Cloud.cmd** from the extracted ZIP to practice without signing in or uploading files.
+These screenshots use offline samples. Extract the ZIP, read [START-HERE.md](native/START-HERE.md) and run **Try-Cloud.cmd** to practice without signing in or uploading anything.
+
+**Sign-in and notifications.** By default, the session lasts up to four hours and ends locally when you exit. On a private PC, select **Remember this PC for 30 days** to store the session with Windows user protection. Sign out to remove it. Local receipt and draft fields are protected separately. While signed in, AI Monitor checks for changes when you open settings and about every 30 minutes for outstanding submissions or reviewers. Windows notification settings apply.
 
 **What gets shared?** The submission includes your pack, preview and listing details. Check embedded images, sounds, filenames and credit before sending. The app does not attach your task transcripts or quota history. Published credits and version records remain after delisting. [Read the cloud guide](native/GALLERY.md).
 
@@ -87,7 +93,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.8.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.8.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.8.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.8.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -278,7 +284,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.8.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.8.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
 
 ## Build and test
 

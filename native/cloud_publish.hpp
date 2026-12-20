@@ -136,6 +136,10 @@ void publish() {
         auto c=m::read(downloadTicket(p.t));
         checked(p.t,c);
         for(auto &t:desk.samples) if(t.key==p.t.key) t.phase=done;
+        if(!p.removing){
+            auto files=collect({},&c.archive);
+            celebrate(p.t,{},decode(files,-1));
+        }
     } else {
         if (!p.verifyOnly) background(tr(L"Checking and updating GitHub…",L"正在驗證並更新 GitHub 圖庫…"),[&] {
             Tool tool;

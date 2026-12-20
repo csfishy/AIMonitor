@@ -83,7 +83,8 @@ async function reserve(req, { DB:db, D1_PREVIEW_STORAGE:preview }, user, now) {
   }
   const cap = await db.prepare("SELECT bytes,objects FROM submission_capacity WHERE singleton=1").first();
   check(cap && cap.bytes + size <= byteLimit && cap.objects < objectLimit,503,"capacity");
-  throw new ApiError(429,"quota_exceeded");
+  const limits=await usage(db,user,now,preview,false);
+  throw new ApiError(429, limits.used>=3 ? "daily_limit" : "pending_limit");
 }
 
 function intact(object,row) {
@@ -154,7 +155,7 @@ async function list(params,db,user,review,now) {
       AND NOT EXISTS (SELECT 1 FROM publications WHERE submission=submissions.id AND phase IN ('withdrawn','superseded'))
       AND (created,id)>(?,?)
     ORDER BY created,id LIMIT ?`).bind(user.id,status,now,+sec,key,limit+1)
-  : db.prepare(`SELECT id,sha256,size,created,reason,${proof},
+  : db.prepare(`SELECT id,sha256,size,created,reason,feedback,${proof},
       COALESCE(pack_id,'') AS packId, COALESCE(author,'') AS author, COALESCE(version,'') AS version,
       CASE WHEN status IN ('uploading','receiving','pending') AND due<=? THEN 'expired'
            WHEN status='receiving' THEN 'uploading' ELSE status END AS status
@@ -179,10 +180,12 @@ async function download({ DB:db, BUCKET:bucket },id,now) {
 }
 
 async function decide(req,db,user,id,now) {
-  const {action,sha256,reason="",packId="",version="",author="",digest,rules} = await readJson(req,
-    ["action","sha256"], ["reason","packId","version","author","digest","rules"]);
+  const {action,sha256,reason="",feedback="",packId="",version="",author="",digest,rules} = await readJson(req,
+    ["action","sha256"], ["feedback","reason","packId","version","author","digest","rules"]);
   check(typeof sha256 === "string" && SHA.test(sha256));
   const accepted = action === "approve";
+  check(typeof feedback==="string" && [...feedback].length<=300 && (!accepted || feedback==="") &&
+    !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(feedback));
   const attest = digest!==undefined || rules!==undefined;
   check(!attest || (accepted && rules===1 && typeof digest==="string" && SHA.test(digest)));
   async function record(result) {
@@ -203,14 +206,14 @@ async function decide(req,db,user,id,now) {
   // The desktop checks the digest of the real ZIP, not the uploader's title.
   // D1 applies the decision, immutable owner check and audit row atomically.
   const changed = await db.prepare(`
-    UPDATE submissions SET status=?1,reviewer=?2,decision_at=?3,reason=?4,
+    UPDATE submissions SET status=?1,reviewer=?2,decision_at=?3,reason=?4,feedback=?12,
       pack_id=?5,version=?6,version_key=?7,author=?8,due=?9
     WHERE id=?10 AND sha256=?11 AND status='pending' AND due>?3
       AND (?1='rejected' OR NOT EXISTS (
          SELECT 1 FROM submission_owners o WHERE o.pack_id=?5 AND
            (o.creator IS NULL OR o.creator<>submissions.creator OR o.author<>?8 OR o.version_key>=?7)
       )) RETURNING id,status`)
-    .bind(state,user.id,now,reason,packId,version,key,author,now+7*DAY,id,sha256).first();
+    .bind(state,user.id,now,reason,packId,version,key,author,now+7*DAY,id,sha256,feedback).first();
   if (changed) return record(changed);
   const row = await db.prepare("SELECT * FROM submissions WHERE id=?").bind(id).first();
   check(row,404,"not_found");
@@ -219,13 +222,36 @@ async function decide(req,db,user,id,now) {
     check(row.due > now,410,"expired");
     throw new ApiError(409,"owner_conflict");
   }
-  check(row.status === state && row.reviewer === user.id && row.reason === reason &&
+  check(row.status === state && row.reviewer === user.id && row.reason === reason && row.feedback === feedback &&
         row.pack_id === packId && row.author === author && row.version === version,409,"conflict");
   return record(row);
 }
 
+async function usage(db,user,now,preview,admin) {
+  const stats=await db.prepare(`SELECT COUNT(*) AS used, COALESCE(MIN(created)+86400,0) AS retryAt
+    FROM submissions WHERE creator=? AND created>?`).bind(user.id,now-DAY).first();
+  const {pending}=await db.prepare(`SELECT COUNT(*) AS pending FROM submissions
+    WHERE creator=? AND status IN ('uploading','receiving','pending') AND due>?`).bind(user.id,now).first();
+  const {bytes,objects}=await db.prepare("SELECT bytes,objects FROM submission_capacity WHERE singleton=1").first();
+  const maxBytes=preview==="1"?128*1024*1024:8000000000,maxCount=preview==="1"?128:5000;
+  const free=objects>=maxCount?0:Math.min(MAX,Math.max(0,maxBytes-bytes));
+  const data={...stats,pending,free};
+  if(admin) {
+    const summary=await db.prepare(`SELECT COUNT(*) AS waiting,COALESCE(MIN(created),0) AS oldest
+      FROM submissions WHERE status='pending' AND due>?`).bind(now).first();
+    const ready=await db.prepare(`SELECT COUNT(*) AS ready,COALESCE(MIN(s.due),0) AS deadline
+      FROM submissions s LEFT JOIN publications p ON p.submission=s.id
+      WHERE s.status='approved' AND s.due>? AND (p.phase IS NULL OR p.phase IN ('ready','publishing'))`).bind(now).first();
+    const live=await db.prepare("SELECT COUNT(*) AS live FROM publications WHERE phase='published'").first();
+    Object.assign(data,{bytes,objects,maxBytes,maxCount,...summary,...ready,...live});
+  }
+  return data;
+}
+
 export async function route(req,env,user,now,readPublicGallery) {
   const { pathname:path, searchParams:query } = new URL(req.url);
+  if (path==="/v1/usage" && req.method==="GET")
+    return Response.json(await usage(env.DB,user,now,env.D1_PREVIEW_STORAGE,user.admin===true));
   if (path === "/v1/submissions") {
     if (req.method === "POST") return reserve(req,env,user,now);
     if (req.method === "GET") return list(query,env.DB,user,false,now);

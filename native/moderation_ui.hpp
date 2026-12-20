@@ -69,7 +69,38 @@ struct Session {
 };
 unique_ptr<Session> state;
 bool active() { return bool(state); }
+HWND feedbackEdit{};
+HFONT feedbackFont{};
+void closeFeedback(){
+    if(feedbackEdit)DestroyWindow(feedbackEdit);
+    feedbackEdit=nullptr;
+    if(feedbackFont)DeleteObject(feedbackFont);
+    feedbackFont=nullptr;
+}
+W feedback(){
+    wchar_t text[301]{};
+    if(feedbackEdit)GetWindowTextW(feedbackEdit,text,301);
+    return clean(text,300);
+}
+void feedbackField(float x,float y,float width,float w){
+    if(!window)return;
+    RECT rc{};GetClientRect(window,&rc);
+    float z=rc.right/w;
+    if(!feedbackEdit){
+        feedbackEdit=CreateWindowExW(WS_EX_LAYERED,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,
+            0,0,1,1,window,HMENU(751),inst,nullptr);
+        if(!feedbackEdit)return;
+        SetLayeredWindowAttributes(feedbackEdit,0,255,LWA_ALPHA);
+        SendMessageW(feedbackEdit,EM_SETLIMITTEXT,300,0);
+        SendMessageW(feedbackEdit,EM_SETCUEBANNER,TRUE,LPARAM(tr(L"Optional private feedback · 300 characters",L"私人修改建議（選填，最多 300 字）").c_str()));
+        feedbackFont=CreateFontW(-lround(15*z),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        SendMessageW(feedbackEdit,WM_SETFONT,WPARAM(feedbackFont),FALSE);
+    }
+    SetWindowPos(feedbackEdit,HWND_TOP,lround(x*z),lround(y*z),lround(width*z),lround(31*z),SWP_SHOWWINDOW|SWP_NOACTIVATE);
+}
 void stop() {
+    closeFeedback();
     if (!state) return;
     auto temp=state->disposable;
     state.reset();
@@ -340,7 +371,7 @@ void handle(int code) {
             if (code==ScrollDown || code==ScrollUp)
                 s.textIndex=clamp(s.textIndex+(code==ScrollUp?-1:1)*s.textPage,0,max(0,int(s.lines.size())-s.textPage));
         } else if (s.confirm) {
-            if (code==Back) s.confirm=0;
+            if (code==Back) {closeFeedback();s.confirm=0;}
             if (code>=Reason && code<Reason+4) { s.reason=code-Reason; if (s.remote) s.notice(); }
             if (code==Confirm) commitDecision();
         } else if (code==ChooseInbox && !s.example) {
@@ -615,7 +646,8 @@ void render(float w,float h) {
             label(L"ZIP SHA-256   "+wide(s.rows[s.index].hash),x,376,len,61,p.muted,13,false,0,true);
         } else {
             for (int i=0;i<4;++i)
-                button(Reason+i,x,258+i*52.f,len,43,reasonText(i),s.reason==i);
+                button(Reason+i,x,234+i*45.f,len,39,reject&&i==3?tr(L"Other reason",L"其他原因"):reasonText(i),s.reason==i);
+            if(s.remote && reject)feedbackField(x,422,len,w);
         }
         auto info=approve?tr(L"Nothing is uploaded or published automatically.",L"不會自動上傳或發布。"):
                   reject?tr(L"The reason stays private. No message will be sent.",L"原因只會保留在私人紀錄，不會自動通知投稿者。"):

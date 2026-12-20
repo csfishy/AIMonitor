@@ -4,7 +4,11 @@ A Cloudflare Worker accepts creator submissions and keeps the review queue priva
 
 Only the designated GitHub reviewer can inspect the queue, decide or export an approved ZIP. Approval keeps a private record and makes the archive available to the reviewer for seven days. Publishing to AIMonitor-Gallery is still a separate, explicit step. The Worker has no gallery write credentials or public archive URL.
 
-## Desktop publication in 0.8.1
+## Upgrade to 0.8.2
+
+Apply migrate-082.sql once to an existing 0.8.1 database before deploying the Worker. Fresh databases use schema.sql directly. GET /v1/usage returns account limits and the maximum currently admissible file size. Only the reviewer receives storage and queue totals. Decision feedback stays in private receipts. Do not copy it to logs or gallery files.
+
+## Desktop publication in 0.8.2
 
 Apply the additive publications table and triggers from schema.sql before deploying this Worker. Old approvals without a rules-v1 digest must be inspected again. POST /v1/review/{id}/publication accepts preview, begin and finish for publish or withdraw. The reviewer, creator, ZIP, module digest, edition and current ownership must agree. A five-minute lease serializes publication attempts. The desktop supplies the pinned Git head and performs writes locally using GitHub CLI directly from Program Files. The desktop workflow requires no PowerShell or external script. The Worker checks the public catalog at a specific commit and checks the public release asset digest and size before marking the edition published. The Worker uses the existing GitHub OAuth app credentials for public API reads on api.github.com only. It rejects redirects. Without app credentials, shared anonymous API limits can delay verification. Raw catalog requests and desktop gallery downloads remain anonymous. The Worker has no repository write token.
 
@@ -12,7 +16,7 @@ Keep published metadata for later delisting. The normal seven-day cleanup still 
 
 ## Preview deployment
 
-The Windows preview contacts the configured HTTPS origin only when a user opens online submission features. Its public `GET /v1/auth/providers` response consists of two booleans. Each provider stays disabled until both of its secrets exist. No cloud identity is required for anonymous gallery browsing or local practice. Use the numeric GitHub identity for the reviewer. The production service excludes test sessions, Node adapters and browser automation.
+The Windows client contacts the private origin after explicit use of the submission feature or restoration of an opted-in session. An authenticated client can check receipts in the background. Its public `GET /v1/auth/providers` response consists of two booleans. Each provider stays disabled until both of its secrets exist. No cloud identity is required for anonymous gallery browsing or local practice. Use the numeric GitHub identity for the reviewer. The production service excludes test sessions, Node adapters and browser automation.
 
 This preview uses a dedicated D1 database, the D1 storage switch and an hourly cleanup trigger at minute 17. The ignored wrangler.preview.local.jsonc describes the deployed resources without OAuth secrets. Keep the default local template separate. To verify a new build run the native cloud check, the loopback test with its disposable server, and test_cloud.py against a packaged ZIP. Then confirm a creator cannot see the review queue on the live service, and use actual provider accounts to verify intake before inviting other users.
 
@@ -71,7 +75,7 @@ Use `Authorization: Bearer <session>` as described in [Desktop sign-in](AUTH.md)
 | --- | --- |
 | `POST /v1/submissions` | Send `sha256` as 64 lowercase hex characters and `size` as an integer from 1 to 36,700,160 bytes. HTTP 201 returns `id` and `status`. A duplicate active ticket for the same creator and digest returns HTTP 200. |
 | `PUT /v1/submissions/{id}/content` | Send the exact raw ZIP with `Content-Type: application/zip` and exact `Content-Length`. Only the creator can upload. HTTP 200 returns `id` and `status`. The first successful upload is immutable. |
-| `GET /v1/submissions` | Returns the creator's own receipts, newest first. Only fixed rejection codes are exposed. |
+| `GET /v1/submissions` | Returns the creator's own receipts, newest first. Rejections include a category and optional private plain-text feedback of up to 300 characters. |
 | `GET /v1/review` | Reviewer only. Pending by default. Use `?status=approved` for approved files still within retention. Oldest first. |
 | `GET /v1/review/{id}/content` | Reviewer only. Returns the private, unexpired pending or approved ZIP as an attachment. Verify its length and digest again before opening or exporting. |
 | `POST /v1/review/{id}/decision` | Reviewer only. Send `sha256`, `action`, `reason`, `packId`, `version` and `author`. Approval uses `approve`, an empty reason and validated metadata. Rejection uses `reject` and one of `rights`, `metadata`, `content` or `other`. Omit all three metadata fields for unreadable archives. Identical retries are safe. A changed decision or ownership conflict returns HTTP 409. |

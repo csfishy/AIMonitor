@@ -1,7 +1,7 @@
 #pragma once
 
 // The gallery is public. This separate client uses one fixed private origin
-// per process, explicit sign-in and an in-memory session only. All blocking
+// per process, explicit sign-in and an optional protected session. All blocking
 // operations belong on a worker thread. UI accessors never wait on WinHTTP.
 namespace cloud {
 namespace client {
@@ -52,6 +52,7 @@ struct Account {
     W display;
     bool admin = false;
     LL expires = 0;
+    S key;
 };
 inline mutex stateLock, authLock;
 inline Account account;
@@ -63,6 +64,44 @@ inline void clearLocked() {
 inline bool activeLocked() {
     if (!account.token.empty() && account.expires <= ms()) clearLocked();
     return !account.token.empty();
+}
+// Encrypted per Windows profile, bound to the fixed service and file purpose.
+inline bool protectFile(const fs::path &path,const J &data) {
+    S raw=data.dump(),purpose=S(production)+"/"+utf(path.filename().wstring());
+    DATA_BLOB in{DWORD(raw.size()),(BYTE*)raw.data()},salt{DWORD(purpose.size()),(BYTE*)purpose.data()},out{};
+    bool ok=CryptProtectData(&in,nullptr,&salt,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out)!=FALSE;
+    SecureZeroMemory(raw.data(),raw.size());
+    if(!ok)return false;
+    S cipher((char*)out.pbData,out.cbData);
+    LocalFree(out.pbData);
+    return saveFile(path,cipher);
+}
+inline J protectedData(const fs::path &path) {
+    error_code ec;
+    if(fs::file_size(path,ec)>512*1024 || ec)return {};
+    S raw=readFile(path),purpose=S(production)+"/"+utf(path.filename().wstring());
+    DATA_BLOB in{DWORD(raw.size()),(BYTE*)raw.data()},salt{DWORD(purpose.size()),(BYTE*)purpose.data()},out{};
+    if(!CryptUnprotectData(&in,nullptr,&salt,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&out))return {};
+    auto data=J::parse(out.pbData,out.pbData+out.cbData,nullptr,false);
+    SecureZeroMemory(out.pbData,out.cbData); LocalFree(out.pbData);
+    return data.is_object()?data:J{};
+}
+inline fs::path sessionFile(){return storage/L"cloud-login.dat";}
+inline void forget() {
+    if(!testing&&!demo && !DeleteFileW(sessionFile().c_str()) && GetLastError()!=ERROR_FILE_NOT_FOUND)
+        saveFile(sessionFile(),"");
+}
+inline S identity(){lock_guard lock(stateLock);return account.key;}
+inline bool restore(){
+    if(testing||demo)return false;
+    lock_guard guard(authLock);
+    lock_guard lock(stateLock);
+    if(activeLocked())return true;
+    auto j=protectedData(sessionFile());
+    auto remaining=val(j,"until")-epoch();
+    if(remaining<=0||remaining>2592000||!hex64(str(j,"session"))||!hex64(str(j,"key"))){forget();return false;}
+    account={str(j,"session"),L"",false,ms()+remaining*1000,str(j,"key")};
+    return true; // No cached reviewer privileges. /auth/me verifies every restart.
 }
 inline S currentToken() {
     lock_guard lock(stateLock);
@@ -88,9 +127,9 @@ inline LL secondsField(const J &obj, const char *key, LL lower, LL upper) {
         throw runtime_error("cloud-invalid");
     return value.get<LL>();
 }
-inline Account makeAccount(const J &data, const S &token, bool local = false) {
+inline Account makeAccount(const J &data, const S &token, bool local = false,bool remember=false) {
     if (!hex64(token)) throw runtime_error("cloud-invalid");
-    LL seconds = local ? 14400 : secondsField(data,"expiresIn",1,14400);
+    LL seconds = local ? 14400 : secondsField(data,"expiresIn",1,remember?2592000:14400);
     return {token,displayName(data),flag(data,"admin"),ms()+seconds*1000};
 }
 inline void fail(DWORD status) {
@@ -156,11 +195,21 @@ inline Reply send(const S &method, const S &path, const S &token, const S &body,
         throw runtime_error("cloud-network");
     if (response.status==401 && !token.empty()) {
         lock_guard lock(stateLock);
-        if (account.token==token) clearLocked();
+        if (account.token==token) {clearLocked();forget();}
     }
     // Never reflect untrusted server messages, headers or URLs in the UI.
     if (response.status!=200 && response.status!=201 && response.status!=202 && response.status!=204)
+    {
+        if(response.status==413)throw runtime_error("too_large");
+        if(response.status==429 || response.status==503 || response.status==409){
+            S bodyText; char buf[512]; DWORD n=0;
+            while(bodyText.size()<1024 && WinHttpReadData(request,buf,sizeof(buf),&n)&&n)bodyText.append(buf,n);
+            auto j=J::parse(bodyText,nullptr,false);
+            if(j.is_object())for(auto reason:{"daily_limit","pending_limit","capacity","rate_limited","owner_conflict","upload_in_progress"})
+                if(str(j,"error")==reason)throw runtime_error(reason);
+        }
         fail(response.status);
+    }
     ULONGLONG length{};
     len = sizeof(length);
     bool known = WinHttpQueryHeaders(request,WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER64,
@@ -224,7 +273,7 @@ inline pair<bool,bool> providers() {
     auto doc=client::asJson(client::send("GET","/v1/auth/providers",{},{},false,client::jsonLimit));
     return {flag(doc,"github"),flag(doc,"google")};
 }
-inline void login(const S &provider,const function<bool()> &cancelled) {
+inline void login(const S &provider,const function<bool()> &cancelled,bool remember=false) {
     using namespace client;
     if (!configured() || testing || demo) throw runtime_error("cloud-config");
     if (provider!="github" && provider!="google") throw runtime_error("cloud-invalid");
@@ -260,19 +309,27 @@ inline void login(const S &provider,const function<bool()> &cancelled) {
     for (;;) {
         for (LL waitUntil=ms()+interval;ms()<waitUntil;Sleep(100)) check();
         check();
-        auto payload=J{{"id",id},{"secret",pair.secret}}.dump();
+        auto payload=J{{"id",id},{"secret",pair.secret},{"remember",remember}}.dump();
         Reply reply;
         try {
             reply=send("POST","/v1/auth/poll",{},payload,false,jsonLimit,{},cancelled);
         } catch (const runtime_error &e) {
-            if (string_view(e.what())!="cloud-limit") throw;
+            if (string_view(e.what())!="cloud-limit" && string_view(e.what())!="rate_limited") throw;
             interval=min(30000LL,interval+5000);
             continue;
         }
         check();
         if (reply.status==202) continue;
         auto profile=asJson(reply);
-        auto next=makeAccount(profile,str(profile,"token"));
+        auto next=makeAccount(profile,str(profile,"token"),false,remember);
+        next.key=str(profile,"accountKey");
+        if(!hex64(next.key))next.key=updates::hash(next.token).substr(7);
+        forget();
+        if(remember && !protectFile(sessionFile(),J{{"session",next.token},{"key",next.key},{"until",epoch()+(next.expires-ms())/1000}})){
+            try{send("POST","/v1/auth/logout",next.token,"{}",false,jsonLimit);}catch(...){}
+            throw runtime_error("cloud-save");
+        }
+        saveFile(storage/L"cloud-provider.txt",provider);
         lock_guard lock(stateLock);
         account=move(next);
         return;
@@ -284,6 +341,7 @@ inline void logout() {
     S token;
     {
         lock_guard lock(stateLock);
+        forget();
         token=account.token;
         clearLocked();
     }

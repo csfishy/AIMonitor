@@ -97,9 +97,10 @@ enum Command {
 };
 namespace portal {
 enum Command { Open = 120000, Send, Return, Back, Github, Google, Logout, Refresh, Mine, Queue, Approved,
-               Submit, ConfirmSend, Practice, Prev, Next, Lang, LocalFile, ReleaseNow, Row, PublishRow=120100 };
+               Submit, ConfirmSend, Practice, Prev, Next, Lang, LocalFile, ReleaseNow, Remember, ReturnList, Revise, Row, PublishRow=120100, Details=120200, Share=120300 };
 bool active();
 bool practicing();
+inline bool unread=false;
 void render(float,float);
 void decide();
 void returnToDesk();
@@ -1759,6 +1760,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     return 0;
 }
 void open(Section requested) {
+    portal::checkUpdates(true);
     if (window) {
         if (IsIconic(window))
             ShowWindow(window, SW_RESTORE);

@@ -49,6 +49,8 @@ inline void testClient(auto &check) {
     person["admin"]="true";
     check(rejects([&] { makeAccount(person,id); }), "cloud admin role must be Boolean");
     person["admin"]=true;
+    person["expiresIn"]=2592000;
+    check(makeAccount(person,id,false,true).expires>ms()+2591000000LL && rejects([&]{makeAccount(person,id);}),"30 days requires opt-in");
     person["expiresIn"]=14401;
     check(rejects([&] { makeAccount(person,id); }) &&
           rejects([] { secondsField(J{{"seconds",1.5}},"seconds",1,5); }),
