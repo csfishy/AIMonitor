@@ -40,6 +40,7 @@ enum Action {
     Opacity,
     Companions,
     SoundSwitch,
+    IntegratedChat,
     OpenConversation,
     Idle,
     Confirm,

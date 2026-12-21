@@ -215,6 +215,8 @@ S iso(LL t) {
     return utf(date(t, L"%Y-%m-%dT%H:%M:%SZ", true));
 }
 struct Prefs {
+    bool integratedChat = true, resultPinned = true;
+    int resultWidth = 746, resultHeight = 614;
     bool light = true, pets = true, sound = true, navigate = true, autoCheck = true;
     bool tokenBar = false, barAutoHide = false, barQuota = false;
     bool syncCodexPins = true, syncClaudeCodePins = false;
@@ -235,6 +237,10 @@ bool savePrefs() {
                                                           {"Language", pref.lang},
                                                           {"DesktopCompanions", pref.pets},
                                                           {"CompanionSounds", pref.sound},
+                                                          {"IntegratedChat", pref.integratedChat},
+                                                          {"TaskResultPinned", pref.resultPinned},
+                                                          {"TaskResultWidth", pref.resultWidth},
+                                                          {"TaskResultHeight", pref.resultHeight},
                                                           {"OpenConversation", pref.navigate},
                                                           {"TokenBar", pref.tokenBar},
                                                           {"BarAutoHide", pref.barAutoHide},
@@ -309,6 +315,10 @@ void initData(bool galleryDemo) {
     pref.alpha = clamp(int(val(j, "Opacity", 75)), 20, 100);
     pref.lang = clamp(int(val(j, "Language")), 0, 2);
     pref.pets = flag(j, "DesktopCompanions", true);
+    pref.integratedChat = flag(j, "IntegratedChat", true);
+    pref.resultPinned = flag(j,"TaskResultPinned",true);
+    pref.resultWidth = clamp(int(val(j,"TaskResultWidth",746)),460,16384);
+    pref.resultHeight = clamp(int(val(j,"TaskResultHeight",614)),380,16384);
     pref.navigate = flag(j, "OpenConversation", true);
     pref.tokenBar = flag(j, "TokenBar");
     pref.barAutoHide = flag(j, "BarAutoHide");
@@ -365,6 +375,7 @@ struct TaskRow {
     uint64_t promptOffset = 0;
     shared_ptr<PromptRef> deferred;
     S creationId;
+    bool delegated = false;
     // A measured helper cost is a lower bound even when the main turn has no usage.
     LL measured() const { return known ? used.total + child.total : child.total > 0 ? child.total : -1; }
     bool lowerBound() const { return known ? partialUsage : child.total > 0; }
@@ -384,6 +395,29 @@ enum Phase {
     Detach
 };
 #include "navigation_target.hpp"
+struct ContextInfo {
+    W model;
+    LL used=-1, capacity=0;
+    void observe(const J &p) {
+        const auto &info=field(p,"info");
+        auto id=str(p,"model",str(field(p,"thread_settings"),"model"));
+        if (!id.empty()) model=wide(id);
+        LL size=val(info,"model_context_window",val(p,"model_context_window"));
+        if (size>0) capacity=size;
+        LL n=val(field(info,"last_token_usage"),"total_tokens",-1);
+        if (n>=0) used=n;
+    }
+    W display() const {
+        if (used<0 || capacity<=0) return L"Context window   —";
+        return L"Context window   "+num(used)+L" / "+num(capacity)+L"  ·  "+to_wstring(lround(clamp(100.*used/capacity,0.,100.)))+L"%";
+    }
+};
+struct Query {
+    S id;
+    W title;
+    vector<W> options;
+    bool operator==(const Query &) const = default;
+};
 struct Event {
     int who;
     Phase phase;
@@ -393,6 +427,11 @@ struct Event {
     nav::Target target;
     Tokens reported;
     W task;
+    fs::path transcript;
+    Query query;
+    ContextInfo context;
+    W update;
+    LL updateAt{};
 };
 void activity(Event e);
 void refreshPanel();

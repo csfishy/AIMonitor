@@ -10,7 +10,7 @@ namespace tokenbar {
 void configure();
 void refresh();
 void historyChanged();
-void menu(int who, const S &session, nav::Target target = {});
+void menu(int who, const S &session);
 RECT reserve(RECT r);
 bool cardCenter(const S &key, POINT &center);
 } // namespace tokenbar
@@ -48,6 +48,10 @@ struct Live {
     W task;
     S conversation; // Original case for matching subsequent events.
     bool expired = false;
+    W question;
+    Query query;
+    ContextInfo context;
+    fs::path transcript;
     bool active() const { return !id.empty() && !ended && phase <= Wait; }
 };
 S normalize(S s) {
@@ -77,6 +81,9 @@ struct Store {
     vector<Item> items;
     CodexTrends trends;
     map<S, Live> live;
+    // Keep receipts separate from provisional usage, which expires once indexed.
+    // Raw keys survive Claude CLI -> Desktop alias discovery.
+    map<S, S> pendingTurns;
     bool dirty = false, error = false;
     int top = -1, height = 0, detailScale = 100; // Logical pixels. Zero height fits the pin list.
     W monitor;
@@ -144,6 +151,26 @@ struct Store {
                find(cached[w].begin(), cached[w].end(), key) != cached[w].end();
     }
     bool visible(const S &key) const { return local(key) || (synced(key) && !hidden.contains(key)); }
+    S pendingTurn(const S &key) const {
+        if (pendingTurns.empty()) return {};
+        if (!key.starts_with("claude-code:")) {
+            auto it = pendingTurns.find(key);
+            return it == pendingTurns.end() ? S{} : it->second;
+        }
+        for (const auto &[raw, turn] : pendingTurns)
+            if (canonical(raw) == key) return turn;
+        return {};
+    }
+    bool clearPending(const S &key, const S &turn = {}) {
+        return erase_if(pendingTurns, [&](const auto &p) {
+            return (turn.empty() || p.second == turn) && canonical(p.first) == key;
+        }) != 0;
+    }
+    bool acknowledge(const S &key, const S &turn) {
+        if (turn.empty() || !clearPending(canonical(key), turn)) return false;
+        saveLocal();
+        return true;
+    }
     void write(const wchar_t *file, const J &value) {
         if (!demo && !testing &&
             !saveFile(storage / file, value.dump(-1, ' ', false, J::error_handler_t::replace)))
@@ -153,6 +180,7 @@ struct Store {
         return J{{"version", 1},
                  {"local", manual},
                  {"hidden", hidden},
+                 {"pendingTurns", pendingTurns},
                  {"top", top},
                  {"height", height},
                  {"scale", detailScale},
@@ -206,6 +234,13 @@ struct Store {
             locked = flag(prefs, "locked");
             contrast = flag(prefs, "contrast");
             cumulative = flag(prefs, "cumulative");
+            const auto &pending = field(prefs, "pendingTurns");
+            if (pending.is_object())
+                for (const auto &[key, value] : pending.items())
+                    if (validKey(key) && !key.starts_with("claude-code:") && value.is_string()) {
+                        auto turn = value.get<S>();
+                        if (!turn.empty() && turn.size() <= 256) pendingTurns[key] = move(turn);
+                    }
         }
         if (records.is_object())
             for (auto &[id, v] : records.items()) {
@@ -275,6 +310,7 @@ struct Store {
         dirty = true;
     }
     void remove(const S &key) {
+        clearPending(key);
         erase(manual, key);
         if (synced(key))
             hidden.insert(key);
@@ -326,7 +362,9 @@ struct Store {
         if (!v || !v->active())
             return false;
         event = {item.who, v->phase, v->id, {}, v->conversation.empty() ? *id : v->conversation, {},
-                 v->tokens, -1, v->target, v->reported, v->task};
+                 v->tokens, -1, v->target, v->reported, v->task, v->transcript};
+        event.context=v->context;
+        if (v->phase == Wait) { event.summary = v->question; event.query=v->query; }
         if (event.target.kind == nav::Kind::None) {
             event.target.kind = item.who ? nav::Kind::ClaudeCode : nav::Kind::Codex;
             event.target.session = event.conversation;
@@ -624,6 +662,10 @@ S conversationKey(const Event &event) {
         return {};
     return store.canonical(rawKey(event.who, event.conversation));
 }
+void confirmResult(const Event &event) {
+    if (store.acknowledge(conversationKey(event), event.id))
+        tokenbar::refresh();
+}
 void capture(const nav::Target &target, const S &turnId = {}) {
     if (!pref.tokenBar || target.kind != nav::Kind::ClaudeCode || !nav::uuid(target.session))
         return;
@@ -649,6 +691,9 @@ void event(const Event &e) {
     if (v.id == e.id && (e.phase == Begin || (v.ended && e.phase <= Wait)))
         return;
     if (e.phase == Begin || ((v.id.empty() || (v.ended && v.id != e.id)) && e.phase <= Wait)) {
+        const auto pin = store.canonical(key);
+        if (store.pendingTurn(pin) != e.id && store.clearPending(pin))
+            store.saveLocal();
         v = {e.id, Begin, e.tokens, ms(), 0, e.target};
         v.conversation = e.conversation;
         if (!pref.pets && e.who && !demo && !testing)
@@ -667,14 +712,25 @@ void event(const Event &e) {
                                      v.reported.out != e.reported.out)) ||
                    (!e.task.empty() && v.task != e.task);
     v.phase = e.phase;
+    v.query=e.query;
+    v.context=e.context;
+    v.question = e.phase == Wait ? e.summary : W{};
+    if (!e.transcript.empty()) v.transcript = e.transcript;
     if (!e.task.empty())
         v.task = e.task;
     if (e.tokens >= 0) {
         v.tokens = e.tokens;
         v.reported = e.reported;
     }
-    if (e.phase >= Done && !v.ended)
+    if (e.phase >= Done && !v.ended) {
         v.ended = ms();
+        const auto pin = store.canonical(key);
+        if (e.phase == Done && store.visible(pin) && !e.id.empty()) {
+            store.clearPending(pin);
+            store.pendingTurns[key] = e.id;
+            store.saveLocal();
+        }
+    }
     if (changed && store.visible(store.canonical(key)))
         tokenbar::refresh();
 }

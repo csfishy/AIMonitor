@@ -73,6 +73,7 @@ struct Guard {
     static inline Guard *current = nullptr;
     bool armed = false;
     explicit Guard(HWND page) {
+        if (current) return;
         for (auto &d : devices)
             d.hwndTarget = page;
         armed = RegisterRawInputDevices(devices, 2, sizeof(RAWINPUTDEVICE)) != FALSE;
@@ -95,15 +96,17 @@ struct Guard {
             return;
         RAWINPUTHEADER hdr{};
         UINT size = sizeof hdr;
-        if (GetRawInputData(h, RID_HEADER, &hdr, &size, sizeof hdr) != sizeof hdr || hdr.dwType != RIM_TYPEMOUSE) {
+        if (GetRawInputData(h, RID_HEADER, &hdr, &size, sizeof hdr) != sizeof hdr) {
             current->stopped = true;
             return;
         }
         RAWINPUT raw{};
         size = sizeof raw;
-        if (GetRawInputData(h, RID_INPUT, &raw, &size, sizeof hdr) == UINT(-1) ||
-            cancel(hdr.dwType, raw.data.mouse.usButtonFlags))
-            current->stopped = true;
+        if (GetRawInputData(h, RID_INPUT, &raw, &size, sizeof hdr) == UINT(-1)) {
+            current->stopped=true;
+            return;
+        }
+        if (cancel(hdr.dwType, hdr.dwType==RIM_TYPEMOUSE?raw.data.mouse.usButtonFlags:0)) current->stopped=true;
     }
 };
 bool newRoute(int who, const W &url) {

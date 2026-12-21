@@ -1,7 +1,7 @@
 #pragma once
 #include "pack_files.hpp"
 namespace packs {
-constexpr array<int, 3> appVersion{0, 8, 2};
+constexpr array<int, 3> appVersion{0, 9, 0};
 const vector<S> cues = {"flight", "return",  "guidance", "helper",  "original", "desktop",   "machine",
                         "sweep",  "write",   "water",    "bake",    "carry",    "completed", "hop",
                         "sway",   "shuffle", "pickup1",  "pickup2", "pickup3",  "pickup4",   "pickup5"};

@@ -95,6 +95,11 @@ bool historyEvent(string_view k) {
            k == "user_input_response" || k == "token_count" || k == "request_user_input" ||
            k == "exec_approval_request" || k == "apply_patch_approval_request" || codexTerminal(k);
 }
+bool appHandoff(const J &payload) {
+    const auto type=str(payload,"type");
+    return (type=="task_started" || type=="turn_started") &&
+           str(field(payload,"turn_attribution"),"turn_trigger")=="app_tool_send_message";
+}
 S rootTurn(const J &payload) {
     S root = str(payload, "root_turn_id");
     return root.empty() ? str(field(payload, "turn_attribution"), "root_turn_id") : root;
@@ -216,6 +221,81 @@ struct LedgerBuilder {
                     index.overlaps[turns.at(cost.sequence)].emplace_back(key->second, cost);
     }
 };
+// Never forward command lines, tool arguments or an approval payload to the UI.
+W questions(const J &input) {
+    W text;
+    for (auto &q : field(input,"questions")) {
+        auto prompt = clean(wide(str(q,"question",str(q,"title"))),1200);
+        if (prompt.empty()) continue;
+        if (!text.empty()) text += L"\n\n";
+        text += prompt;
+        for (auto &option : field(q,"options")) {
+            auto label = clean(option.is_string()?wide(option.get<S>()):wide(str(option,"label")),160);
+            if (!label.empty()) text += L"\n   •   " + label;
+            if (text.size() >= 4096) return text + L"…";
+        }
+        if (text.size() >= 4096) return text + L"…";
+    }
+    return text;
+}
+// Only public narration. Do not traverse tool arguments, thinking or outputs.
+W narration(const J &row,bool claude) {
+    auto type=str(row,"type");
+    if (flag(row,"isMeta") || flag(row,"isSidechain") || flag(row,"isApiErrorMessage")) return {};
+    auto &p=field(row,"payload");
+    auto &item=field(p,"item");
+    auto kind=str(p,"type");
+    const J *message=nullptr;
+    if (claude) {
+        if(type!="assistant") return {};
+        message=&field(row,"message");
+        auto stop=str(*message,"stop_reason");
+        if(!stop.empty() && stop!="tool_use" && stop!="pause_turn") return {};
+    } else {
+        if(str(field(p,"turn_attribution"),"turn_trigger")=="guardian_review") return {};
+        if(type=="response_item" && kind=="message" && str(p,"role")=="assistant") message=&p;
+        if(type=="event_msg" && kind=="agent_message") message=&p;
+        if(type=="event_msg" && kind=="item_completed" && str(item,"type")=="AgentMessage") message=&item;
+        if(!message || str(*message,"phase")!="commentary" || message->contains("questions")) return {};
+    }
+    auto &content=field(*message,!claude && kind=="agent_message"?"message":"content");
+    if(content.is_string()) return wide(content.get_ref<const S&>());
+    W out;
+    if(content.is_array()) for(auto &part:content) {
+        auto t=str(part,"type");
+        if(t!="text" && t!="output_text" && t!="Text") continue;
+        auto s=wide(str(part,"text"));
+        if(!s.empty()) { if(!out.empty()) out+=L"\n"; out+=s; }
+    }
+    return out;
+}
+struct Timeline {
+    struct Entry { LL at; W text; };
+    vector<Entry> rows;
+    size_t chars{};
+    bool clipped{};
+    bool add(LL at,W text) {
+        auto first=text.find_first_not_of(L" \t\r\n");
+        if(first==W::npos) return false;
+        text.erase(text.find_last_not_of(L" \t\r\n")+1);
+        text.erase(0,first);
+        if(text.size()>32768) {
+            text.resize(32768);
+            if(IS_HIGH_SURROGATE(text.back())) text.pop_back();
+            text+=L"…";
+        }
+        // The same comment can appear as an event, item and response.
+        if(!rows.empty() && rows.back().text==text) return false;
+        chars+=text.size();
+        rows.push_back({at,move(text)});
+        while(rows.size()>512 || chars>262144) {
+            chars-=rows.front().text.size();
+            rows.erase(rows.begin());
+            clipped=true;
+        }
+        return true;
+    }
+};
 struct Reader {
     Billing *bill = nullptr;
     size_t serial = 0;
@@ -237,11 +317,62 @@ struct Reader {
     map<S, Tokens> costs;
     map<S, S> ancestry;
     Tasks *tasks = nullptr;
+    fs::path transcript;
+    bool waiting = false, approval = false;
+    W promptQuestion;
+    S questionId;
+    Query query;
+    ContextInfo context;
     function<void(Event)> emit;
+    void ask(const J &input, S id, bool permission = false) {
+        if (!live || !active) return;
+        if (!id.empty() || !waiting) questionId = move(id);
+        waiting = true;
+        approval = permission;
+        promptQuestion = permission ? W{} : questions(input);
+        query = {};
+        const auto &rows = field(input,"questions");
+        if (!permission && !claude && rows.is_array() && rows.size()==1 && !questionId.empty()) {
+            auto &q=rows.front();
+            Query next{questionId,wide(str(q,"question",str(q,"title")))};
+            bool valid=!flag(q,"isSecret") && !flag(q,"is_secret") && !flag(q,"multiSelect");
+            for(auto &option:field(q,"options")) {
+                W label=option.is_string()?wide(option.get<S>()):wide(str(option,"label"));
+                if(label.empty() || label.size()>180 || find(next.options.begin(),next.options.end(),label)!=next.options.end())
+                    valid=false;
+                next.options.push_back(label);
+            }
+            if(valid && !next.title.empty() && next.options.size()<=12) query=move(next);
+        }
+        send(Wait, promptQuestion);
+    }
+    void answered() {
+        waiting = approval = false;
+        questionId.clear();
+        query={};
+        promptQuestion.clear();
+    }
+    void report(const J &row,LL at) {
+        if(!live || !active || child || !turn.parent.empty() || !emit) return;
+        auto text=narration(row,claude);
+        if(text.empty()) return;
+        Event e{claude,Work,turn.id,{},threadId};
+        e.update=move(text);
+        e.updateAt=at;
+        emit(move(e));
+    }
     void send(Phase p, W text = {}, LL dur = -1) {
         if (!live || !active || !emit)
             return;
+        if (p == Begin || p >= Done) answered();
+        if (waiting && (p == Work || p == Guide)) {
+            p = Wait;
+            text = promptQuestion;
+        }
         Event e{claude, p, turn.id, turn.parent, threadId, text, turn.known ? turn.used.total : -1, dur};
+        if (p == Wait) e.query=query;
+        e.context=context;
+        if (p == Begin) e.transcript = transcript;
         e.reported = turn.used;
         if (turn.parent.empty())
             e.task = turn.prompt;
@@ -373,7 +504,13 @@ struct Reader {
             return;
         S raw = str(p, "turn_id"), id = raw.empty() ? "" : "cx:" + raw,
           root = rootTurn(p);
-        S parent = root.empty() || root == raw ? "" : "cx:" + root;
+        bool independent=ownHandoff(p,raw);
+        S parent = independent || root.empty() || root == raw ? "" : "cx:" + root;
+        if (live && parent.empty() && (type=="token_usage_record" || type=="turn_context" ||
+            (type=="event_msg" && (str(p,"type")=="thread_settings_applied" ||
+                                  str(p,"type")=="task_started")))) {
+            if (id.empty() || id==turn.id || str(p,"type")=="task_started") context.observe(p);
+        }
         if (type == "token_usage_record") {
             auto &u = field(p, "turn_token_usage");
             auto &total = field(p, "thread_token_usage");
@@ -403,6 +540,19 @@ struct Reader {
             }
             return;
         }
+        if (live && active && !child && parent.empty() && (id.empty() || id==turn.id) &&
+            (type=="response_item" || (type=="event_msg" && (str(p,"type")=="agent_message" || str(p,"type")=="item_completed"))))
+            report(r,at);
+        if (type == "response_item" && active && !child && (id.empty() || id == turn.id) && parent.empty()) {
+            auto call = str(p, "call_id");
+            if (str(p,"type") == "function_call" && (str(p,"name") == "request_user_input" || str(p,"name") == "request_user_input_async"))
+                ask(parse(str(p,"arguments")), call);
+            else if (waiting && !call.empty() && call == questionId && str(p,"type") == "function_call_output" &&
+                     !flag(parse(str(p,"output")),"accepted")) {
+                answered();
+                send(Work);
+            }
+        }
         if (type != "event_msg")
             return;
         auto k = str(p, "type");
@@ -421,7 +571,8 @@ struct Reader {
             if (live && !begun.insert(id).second)
                 return;
             counterTurn = raw;
-            start(id, parent, originalStart);
+            start(id, parent, originalStart, false,
+                  independent ? tr(L"Delegated task",L"跨對話交派任務") : W{});
             return;
         }
         if (live && !active && !child && !id.empty() && k == "item_completed" &&
@@ -433,20 +584,41 @@ struct Reader {
         if (k == "token_count") {
             if (!matchesEndpoint(raw))
                 return;
+            auto old=context;
+            context.observe(p);
+            bool notifyContext=old.used!=context.used || old.capacity!=context.capacity;
             auto &u = field(field(p, "info"), "total_token_usage");
             if (readUsage(u, last, false, true)) {
                 hasLast = true;
                 if (active && !direct && !partial && !missingBaseline) {
                     bool changed = !turn.known || turn.used.total != last.total - baseline.total;
                     turn.known = measuredDelta(last, baseline, turn.used);
-                    if (changed)
-                        send(Work);
+                    notifyContext |= changed;
                 }
             }
+            if (active && notifyContext) send(Work);
         }
         if (!active || (!id.empty() && turn.id != id))
             return;
         if (k == "user_message" || (k == "item_completed" && (it == "UserMessage" || it == "user_message"))) {
+            if (waiting && !approval && !questionId.empty()) {
+                const auto &parts=field(item,"content");
+                S body=k=="user_message"?str(p,"message"):
+                    (parts.is_array() && !parts.empty()?str(parts.front(),"text"):"");
+                constexpr string_view tag="<send_user_message_question_reply>";
+                if (body.starts_with(tag)) {
+                    auto end=body.find("</send_user_message_question_reply>");
+                    auto answers=parse(body.substr(tag.size(),end-tag.size()));
+                    if (answers.is_array()) for(auto &answer:answers) {
+                        auto ref=parse(str(answer,"questionItemId"));
+                        if (ref.is_array() && ref.size()==2 && ref[1]==questionId) {
+                            answered();
+                            send(Work);
+                            return;
+                        }
+                    }
+                }
+            }
             auto mid = str(item, "id", str(p, "id"));
             if ((!shape.empty() && shape != k) || (!mid.empty() && mid == msg))
                 return;
@@ -459,12 +631,23 @@ struct Reader {
                 if (turn.prompt.empty())
                     turn.prompt = L"Attachment";
             }
+        } else if (k == "request_user_input" || k == "exec_approval_request" || k == "apply_patch_approval_request") {
+            ask(p, str(p,"call_id"), k != "request_user_input");
+        } else if (waiting && (k == "user_input_response" || (approval && (k == "exec_command_begin" ||
+                   k == "exec_command_end" || k == "patch_apply_begin" || k == "patch_apply_end" ||
+                   k == "exec_approval_response" || k == "apply_patch_approval_response")))) {
+            auto call = str(p, "call_id");
+            if (call.empty() || questionId.empty() || call == questionId) {
+                answered();
+                send(Work);
+            }
+        } else if (k == "item_completed" && it == "AgentMessage" && str(item,"delivery")=="async" &&
+                   field(item,"questions").is_array() && !field(item,"questions").empty()) {
+            ask(item,str(item,"id"));
         } else if (k == "item_completed" && it == "AgentMessage" && str(item, "phase") == "final_answer")
             result = excerpt(field(item, "content"));
         else if (k == "item_completed" || k == "exec_command_begin" || k == "exec_command_end")
             send(Work);
-        else if (k == "request_user_input" || k == "exec_approval_request" || k == "apply_patch_approval_request")
-            send(Wait);
         else if (codexTerminal(k)) {
             auto summary = excerpt(field(p, "last_agent_message"));
             if (!summary.empty())
@@ -590,6 +773,10 @@ struct Reader {
         }
         if (type == "user") {
             if (has(c, "tool_result") || r.contains("toolUseResult")) {
+                if (waiting)
+                    for (auto &b : c)
+                        if (str(b,"type") == "tool_result" && (questionId.empty() || str(b,"tool_use_id") == questionId))
+                            answered();
                 send(Work);
                 return;
             }
@@ -660,6 +847,7 @@ struct Reader {
             finish(Fail, at);
             return;
         }
+        if(!end && !threadId.empty() && str(r,"sessionId")==threadId) report(r,at);
         result = excerpt(c);
         for (auto &b : c)
             if (str(b, "name") == "SubagentHandback") {
@@ -669,17 +857,25 @@ struct Reader {
         if (end)
             finish(Done, at);
         else if (has(c, "tool_use")) {
-            bool ask = false;
             for (auto &b : c)
-                if (str(b, "name") == "AskUserQuestion")
-                    ask = true;
-            send(ask ? Wait : Work);
+                if (str(b,"type") == "tool_use" && str(b, "name") == "AskUserQuestion") {
+                    ask(field(b,"input"),str(b,"id"));
+                    return;
+                }
+            send(Work);
         } else
             send(Work);
     }
     bool hasLast = false;
     S selected;
-    set<S> nested, begun;
+    set<S> nested, begun, delegated;
+    // Messages sent to an existing conversation share the sender's root but
+    // belong to the receiver. Later usage records omit turn_trigger.
+    bool ownHandoff(const J &p,const S &raw) {
+        if (child || raw.empty()) return false;
+        if (appHandoff(p)) delegated.insert(raw);
+        return delegated.contains(raw);
+    }
     void rollout(const J &r, const S &kind, LL at) {
         auto &p = field(r, "payload");
         if (kind == "session_meta") {
@@ -691,7 +887,8 @@ struct Reader {
         if (!threadId.empty() && str(p, "thread_id", threadId) != threadId)
             return;
         S id = str(p, "turn_id"), root = rootTurn(p), k = str(p, "type");
-        bool helper = !root.empty() && root != id;
+        bool independent=ownHandoff(p,id);
+        bool helper = !independent && !root.empty() && root != id;
         auto row = [&]() -> TaskRow & {
             auto &t = (*tasks)[id];
             if (t.id.empty()) {
@@ -699,7 +896,11 @@ struct Reader {
                 t.session = threadId;
                 t.sequence = ++serial;
             }
-            if (helper)
+            if (independent) {
+                t.delegated=true;
+                t.parent.clear();
+                nested.erase(id);
+            } else if (helper)
                 t.parent = root;
             if (child || helper)
                 nested.insert(id);
@@ -775,14 +976,16 @@ struct Reader {
     }
     void line(const S &l, LL minAt = 0) {
         if (!claude && l.find("\"session_meta\"") == S::npos && l.find("\"event_msg\"") == S::npos &&
-            l.find("\"token_usage_record\"") == S::npos)
+            l.find("\"token_usage_record\"") == S::npos && !(live && l.find("\"turn_context\"")!=S::npos) &&
+            !(live && active && l.find("\"response_item\"") != S::npos &&
+              (l.find("\"commentary\"")!=S::npos || l.find("\"request_user_input") != S::npos || (waiting && l.find("\"function_call_output\"") != S::npos))))
             return;
         if (!claude) {
             auto kind = leadingEventType(l);
             if (!kind.empty()) {
                 if (tasks && !historyEvent(kind))
                     return;
-                if (kind == "agent_message" || kind == "agent_reasoning" || kind.starts_with("patch_apply_"))
+                if ((kind=="agent_message" && (!live || !active || l.find("\"commentary\"")==S::npos)) || kind == "agent_reasoning" || (kind.starts_with("patch_apply_") && !approval))
                     return;
                 if (tasks && kind == "item_completed" && l.find("UserMessage") == S::npos &&
                     l.find("user_message") == S::npos)
@@ -838,7 +1041,7 @@ template <class F> bool walk(fs::path dir, F fn) {
     }
     return running && !ec && readable;
 }
-bool scanFile(fs::path path, Reader &r) {
+template<class F> bool visitLines(fs::path path, F visit) {
     Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     if (file.h == INVALID_HANDLE_VALUE)
@@ -854,8 +1057,7 @@ bool scanFile(fs::path path, Reader &r) {
                 break;
             }
             pending.append(block.data(), next);
-            r.line(pending);
-            r.lineOffset += pending.size() + 1;
+            visit(pending);
             pending.clear();
             block.remove_prefix(next + 1);
         }
@@ -891,8 +1093,14 @@ bool scanFile(fs::path path, Reader &r) {
     if (remaining || !running)
         return false;
     if (running && !pending.empty())
-        r.line(pending);
+        visit(pending);
     return true;
+}
+bool scanFile(fs::path path, Reader &r) {
+    return visitLines(path, [&](const S &s) {
+        r.line(s);
+        r.lineOffset += s.size() + 1;
+    });
 }
 #include "history_index.hpp"
 #include "history_prompt.hpp"
@@ -1031,7 +1239,9 @@ void scan(HistoryIndex *isolated = nullptr) {
                     }
                 vector<TaskRow> list, history;
                 for (auto &[id, t] : all)
-                    if (t.parent.empty() && (!t.prompt.empty() || t.deferred)) {
+                    if (t.parent.empty() && (t.delegated || !t.prompt.empty() || t.deferred)) {
+                        if (t.delegated && t.prompt.empty() && !t.deferred)
+                            t.prompt=tr(L"Delegated task",L"跨對話交派任務");
                         if (!who)
                             t.child = children[id];
                         t.partialUsage |= bad != 0 || incomplete.contains(id);
@@ -1215,6 +1425,7 @@ struct Watch {
             r.claude = cl;
             r.child = cl && p.wstring().find(L"\\subagents\\") != W::npos;
             r.live = true;
+            r.transcript = p;
             r.emit = notify;
             if (t.offset) {
                 t.offset = completePrefix(f, t.offset);

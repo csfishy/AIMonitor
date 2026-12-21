@@ -390,23 +390,20 @@ void renderSettings(float width, float height) {
                                    L"Windows 高對比模式會固定使用不透明面板。")
                               : tr(L"Adjust the monitor and settings. Use 100% for an opaque background.",
                                    L"調整用量面板與設定視窗的玻璃底色。設為 100% 可完全遮住背景。"));
-        switchRow(
-            ui::Companions, right, start, w, step, tr(L"Show companions", L"啟用桌面互動"),
-            tr(L"A companion appears when an agent starts working.", L"AI 開始執行任務時，在桌面顯示互動精靈。"),
-            pref.pets);
-        div(right, 1);
-        switchRow(ui::SoundSwitch, right, start + step, w, step, tr(L"Companion sounds", L"精靈音效"),
-                  !pref.pets && pref.sound
-                      ? tr(L"Enable companions to hear sounds.", L"啟用桌面互動後，精靈才會播放音效。")
-                      : tr(L"Play sounds for arrival, work, completion and reminders.",
-                           L"精靈飛出、工作、完成或提醒時播放音效。"),
-                  pref.sound);
-        div(right, 2);
-        switchRow(ui::OpenConversation, right, start + step * 2, w, step,
-                  tr(L"Open chat on click", L"點擊精靈開啟對話"),
-                  tr(L"Click a companion or result to return to its chat. Use × to dismiss.",
-                     L"點精靈或結果卡回到對話。按 × 只會收起精靈。"),
-                  pref.navigate);
+        float compact = step * .75f;
+        auto companionRow = [&](int i, ui::Action action, W title, W hint, bool on) {
+            float y = start + i * compact;
+            if (i) line(right, y, right+w, y, p.ink, 1, .12f);
+            switchRow(action, right, y, w, compact, title, hint, on, true);
+        };
+        companionRow(0, ui::Companions, tr(L"Show companions", L"啟用桌面互動"),
+                     tr(L"Right-click a companion to put it away.", L"在精靈身上按右鍵即可收起。"), pref.pets);
+        companionRow(1, ui::SoundSwitch, tr(L"Companion sounds", L"精靈音效"),
+                     tr(L"Play sounds for work and interactions.", L"工作及互動時播放音效。"), pref.sound);
+        companionRow(2, ui::IntegratedChat, tr(L"Task results", L"任務成果"),
+                     tr(L"Double-click a pet or click its reply.", L"雙擊精靈或點一下回覆即可展開。"), pref.integratedChat);
+        companionRow(3, ui::OpenConversation, tr(L"Open original chat", L"開啟原始對話"),
+                     tr(L"Allow opening the source app.", L"允許從精靈開啟原始應用程式。"), pref.navigate);
         div(right, 3);
         rangeRow(ui::Idle, right, start + step * 3 + 20, w,
                  tr(L"Idle companion limit (1–30)", L"閒置主精靈上限（1～30 隻）"),
@@ -429,8 +426,8 @@ void renderSettings(float width, float height) {
                       tr(L"Hover over the tab on the right edge to show the bar.", L"滑鼠移到螢幕右側的玻璃短條即可展開。"),
                       pref.barAutoHide);
         displaySwitch(ui::BarQuota, 2, tr(L"Show remaining quota", L"顯示剩餘額度"),
-                      tr(L"Codex above Claude. Weekly outside, 5 hours inside.",
-                         L"上方 Codex，下方 Claude。外圈每週，內圈 5 小時。"),
+                      tr(L"Show the 5-hour quota if available, otherwise weekly.",
+                         L"優先顯示 5 小時剩餘額度，若無資料則顯示每週額度。"),
                       pref.barQuota);
         displaySwitch(ui::Tint, 3, tr(L"Deepen glass tint", L"加深浮窗底色"),
                       tr(L"Keep both panes dark when the pointer moves away.", L"滑鼠移開後，直欄與明細仍保留較深底色。"),

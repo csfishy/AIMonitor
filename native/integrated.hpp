@@ -1,0 +1,1546 @@
+#pragma once
+namespace integrated {
+constexpr wchar_t klass[] = L"AiNative.IntegratedChat";
+constexpr float defaultW=746,defaultH=614,minW=460,minH=380;
+float width=defaultW,height=defaultH;
+float bodyWidth(){return width-84;}
+float viewHeight(){return height-241;}
+float imageW(){return width-56;}
+float imageH(){return height-124;}
+float midY(){return height/2-5;}
+float continueW(){return width<600?134.f:182.f;}
+float continueX(){return width-30-continueW();}
+float copyW(){return width<600?98.f:130.f;}
+float copyX(){return continueX()-14-copyW();}
+float pinX(){return width-112;}
+float pageX(){return width-286;}
+constexpr Color ink = 0xf4fbff, muted = 0xb5c9dc, well = 0x13283c;
+HWND window{};
+Surface surface;
+atomic<unsigned> ticket{0};
+S key, turn, session;
+POINT origin{}, center{},dragStart{},startCenter{};
+LL animation{}, copied{};
+bool waiting{},closing{},live{},loading{},external{},dragging{},selecting{},moving{},expanded{};
+float dpi=1,offset{},limit{},thumb{},grab{};
+int who{},hover{};
+W title,subtitle;
+ComPtr<IDWriteTextLayout> layout;
+UINT32 anchor{},caret{};
+Query pendingQuestion;
+ContextInfo context;
+W textOnly(const J &content) {
+    if (content.is_string()) return wide(content.get_ref<const S&>());
+    W out;
+    if (content.is_array()) for (auto &part : content) {
+        auto type = str(part,"type");
+        if (type != "text" && type != "output_text" && type != "Text" && type != "input_text") continue;
+        auto text = wide(str(part,"text"));
+        if (!text.empty()) {
+            if (!out.empty()) out += L"\n";
+            out += text;
+        }
+    }
+    return out;
+}
+// Intermediate text is rendered literally. Only the final answer uses Markdown.
+bool showTrail{}, unread{}, following=true, easing{};
+LL liveStart{}, liveTokens=-1;
+float pulseY=-1;
+bool streaming(){return live && !waiting;}
+void resetTrail() {
+    showTrail=unread=easing=false;
+    following=true;
+    if(window) KillTimer(window,4);
+}
+struct Reply {
+    logs::Timeline trail, building;
+    W body, name, prompt, pendingPrompt;
+    S resultId;
+    ContextInfo context;
+    S session, active, delegated;
+    W candidate;
+    bool header{}, headerSeen{}, match{};
+    void read(const J &row, bool claude, const S &wanted) {
+        auto type = str(row,"type");
+        if (claude) {
+            if (str(row,"sessionId") != session || flag(row,"isSidechain")) return;
+            if (type == "custom-title") name = wide(str(row,"customTitle"));
+            auto &m = field(row,"message");
+            auto &content = field(m,"content");
+            if (type == "user" && !flag(row,"isMeta") && !flag(row,"isCompactSummary") &&
+                !logs::has(content,"tool_result") && !row.contains("toolUseResult") &&
+                str(row,"promptSource") != "system" && str(field(row,"origin"),"kind","human") == "human") {
+                auto text = logs::excerpt(content);
+                auto id = "cl:" + session + ":" + str(row,"uuid");
+                if (text.starts_with(L"[Request interrupted by user")) active.clear();
+                else if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image"))))
+                {
+                    if(active!=id) building={};
+                    active = id;
+                    pendingPrompt = textOnly(content);
+                }
+            }
+            if (type != "assistant") return;
+            if (flag(row,"isApiErrorMessage")) { active.clear(); return; }
+            auto stop = str(m,"stop_reason");
+            if (stop != "end_turn" && stop != "stop_sequence") {
+                if(!active.empty() && (wanted.empty() || active==wanted))
+                    building.add(isoTime(str(row,"timestamp")),logs::narration(row,true));
+                return;
+            }
+            if (wanted.empty() || active == wanted) {
+                body = textOnly(field(m,"content"));
+                prompt = pendingPrompt;
+                trail=move(building);
+                building={};
+                resultId = active;
+                match = true;
+            }
+            active.clear();
+            return;
+        }
+        auto &p = field(row,"payload");
+        if (type == "session_meta") {
+            if (!headerSeen) header = str(p,"id") == session;
+            headerSeen = true;
+            active.clear();
+            pendingPrompt.clear();
+            candidate.clear();
+            return;
+        }
+        if (!header || str(p,"thread_id",session) != session) return;
+        auto kind = str(p,"type");
+        auto id = str(p,"turn_id");
+        auto root = logs::rootTurn(p);
+        if (type=="event_msg" && logs::appHandoff(p)) delegated=id;
+        if ((!root.empty() && !id.empty() && root != id && id!=delegated) ||
+            str(field(p,"turn_attribution"),"turn_trigger") == "guardian_review") return;
+        if (id.empty() || active.empty() || active==id || kind=="task_started") {
+            if (type=="turn_context" || type=="token_usage_record" || kind=="token_count" ||
+                kind=="thread_settings_applied" || kind=="task_started") context.observe(p);
+        }
+        if (type == "event_msg" && (kind == "task_started" || kind == "turn_started")) {
+            if(active!=id) building={};
+            active = id;
+            pendingPrompt.clear();
+            candidate.clear();
+        }
+        if (!id.empty() && !active.empty() && active != id) return;
+        if(!active.empty() && (wanted.empty() || wanted=="cx:"+active) &&
+           (type=="response_item" || kind=="agent_message" || kind=="item_completed"))
+            building.add(isoTime(str(row,"timestamp")),logs::narration(row,false));
+        if (type == "response_item" && str(p,"role") == "assistant" && str(p,"phase") == "final_answer")
+            candidate = textOnly(field(p,"content"));
+        if (type != "event_msg") return;
+        auto &item = field(p,"item");
+        if (pendingPrompt.empty() && !active.empty()) {
+            auto it=str(item,"type");
+            if (kind=="user_message") pendingPrompt=textOnly(field(p,"message"));
+            if (kind=="item_completed" && (it=="UserMessage" || it=="user_message"))
+                pendingPrompt=textOnly(field(item,"content"));
+        }
+        if (kind == "agent_message" && str(p,"phase") == "final_answer")
+            candidate = textOnly(field(p,"message"));
+        if (kind == "item_completed" && str(item,"type") == "AgentMessage" && str(item,"phase") == "final_answer")
+            candidate = textOnly(field(item,"content"));
+        if (logs::codexTerminal(kind)) {
+            if (logs::codexEnd(kind,str(p,"status")) == Done && (wanted.empty() || wanted == "cx:"+(id.empty()?active:id))) {
+                auto last = textOnly(field(p,"last_agent_message"));
+                if (!last.empty() || !candidate.empty()) {
+                    trail=move(building);
+                    building={};
+                    resultId="cx:"+(id.empty()?active:id);
+                    prompt=pendingPrompt;
+                    body = last.empty() ? candidate : last;
+                    match = true;
+                }
+            }
+            active.clear();
+            candidate.clear();
+        }
+    }
+} reply;
+// A Codex continuation uses <thread UUID>_<segment UUID>. Only the
+// first UUID identifies the conversation. The header must agree as well.
+bool codexFile(fs::path file, const S &id) {
+    if (!nav::uuid(id)) return false;
+    if (file.extension()==L".zst") file=file.stem();
+    if (file.extension()!=L".jsonl") return false;
+    auto stem=lower(file.stem().wstring());
+    auto suffix=stem.rfind(L'_');
+    if (suffix!=W::npos && nav::uuid(utf(stem.substr(suffix+1)))) stem.resize(suffix);
+    auto thread=lower(wide(id));
+    return stem==thread || (stem.starts_with(L"rollout-") && stem.ends_with(L"-"+thread));
+}
+
+// Read the header and a progressively larger suffix on the same file handle.
+// Do not parse the old tool output in a several-hundred-MB thread on each recall.
+bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned job) {
+    auto check=[&] { if (!running || ticket!=job) throw 0; };
+    auto accept=[&](const S &s,Reply &data) {
+        check();
+        if (s.empty()) return;
+        if (s.find("\"UserMessage\"")==S::npos && s.find("\"user_message\"")==S::npos &&
+            s.find("\"session_meta\"")==S::npos && s.find("\"turn_context\"")==S::npos &&
+            s.find("\"task_started\"")==S::npos && s.find("\"turn_started\"")==S::npos &&
+            s.find("\"token_count\"")==S::npos && s.find("\"token_usage_record\"")==S::npos &&
+            s.find("\"commentary\"")==S::npos &&
+            s.find("\"thread_settings_applied\"")==S::npos && s.find("\"final_answer\"")==S::npos &&
+            s.find("\"task_complete\"")==S::npos && s.find("\"turn_completed\"")==S::npos &&
+            s.find("\"turn_aborted\"")==S::npos && s.find("\"task_aborted\"")==S::npos &&
+            s.find("\"turn_failed\"")==S::npos && s.find("\"task_failed\"")==S::npos) return;
+        data.read(parse(s),false,wanted);
+    };
+    if (path.extension()==L".zst")
+        return logs::visitLines(path,[&](const S &line) {accept(line,result);});
+    ifstream file(path,ios::binary);
+    S line;
+    if (!getline(file,line)) return false;
+    result.read(parse(line),false,wanted);
+    if (!result.header) return true;
+    auto begin=streamoff(file.tellg());
+    if (begin<0) return true;
+    file.seekg(0,ios::end);
+    auto end=streamoff(file.tellg());
+    if (end<begin) return false;
+    for (streamoff span=1024*1024;;span*=4) {
+        check();
+        Reply pass=result;
+        auto from=max(begin,end-span);
+        file.clear();
+        if (!file.seekg(from)) return false;
+        if (from>begin) getline(file,line); // incomplete first record
+        while (getline(file,line)) accept(line,pass);
+        if (file.bad()) return false;
+        if (from==begin || (pass.match && (!pass.prompt.empty() || span>=16*1024*1024))) {
+            result=move(pass);
+            return true;
+        }
+    }
+}
+Reply fetch(Event e, set<S> sessions, unsigned job) {
+    auto check = [&] { if (!running || ticket != job) throw 0; };
+    auto wanted = e.phase == Done && !e.id.starts_with("rest:") ? e.id : S{};
+    if (!e.conversation.empty() && !e.conversation.starts_with("local_") && !e.id.starts_with("rest:")) sessions = {e.conversation};
+    Reply best;
+    if (!e.who) {
+        if (!nav::uuid(e.conversation) || !sessions.contains(e.conversation)) return {};
+        const auto &id=e.conversation;
+        vector<fs::path> files;
+        auto collect=[&](const fs::path &path) {
+            check();
+            if (codexFile(path,id)) files.push_back(path);
+        };
+        // A live pet already knows its exact log. Recalled sleepers only have
+        // a thread ID. Sort by rollout start, never by compression/copy time.
+        if (!e.transcript.empty() && !e.id.starts_with("rest:") && codexFile(e.transcript,id)) {
+            best.session=id;
+            if (!readCodex(e.transcript,best,wanted,job)) best={};
+        }
+        if (!best.match) {
+            logs::walk(codexRoot/L"sessions",collect);
+            logs::walk(codexRoot/L"archived_sessions",collect);
+            sort(files.begin(),files.end(),[](const auto &a,const auto &b) {
+                return a.filename()>b.filename();
+            });
+            for (auto &path:files) {
+                if (path==e.transcript && best.header) continue;
+                Reply part;
+                part.session=id;
+                if (!readCodex(path,part,wanted,job)) return {};
+                if (!part.header) continue;
+                if (best.context.model.empty()) best.context.model=part.context.model;
+                if (best.context.used<0) best.context.used=part.context.used;
+                if (best.context.capacity<=0) best.context.capacity=part.context.capacity;
+                if (part.match) {
+                    best.session=id;
+                    best.body=move(part.body);
+                    best.resultId=move(part.resultId);
+                    best.prompt=move(part.prompt);
+                    best.match=true;
+                    break;
+                }
+            }
+        }
+    } else {
+        fs::file_time_type newest = fs::file_time_type::min();
+        auto inspect = [&](const fs::path &path, const S &id) {
+            check();
+            error_code ec;
+            auto time = fs::last_write_time(path,ec);
+            if (ec || time <= newest) return;
+            Reply result;
+            result.session = id;
+            if (!logs::visitLines(path,[&](const S &s) {
+                check();
+                if (!s.empty()) result.read(parse(s),e.who,wanted);
+            })) return;
+            if (result.match || (!best.match && (!result.name.empty() || !result.context.model.empty()))) {
+                best = move(result);
+                if (best.match) newest = time;
+            }
+        };
+        if (!e.transcript.empty() && sessions.contains(e.conversation))
+            inspect(e.transcript,e.conversation);
+        if (!best.match && !sessions.empty()) {
+            auto find = [&](fs::path path) {
+                check();
+                if (path == e.transcript || (path.parent_path().parent_path() != claudeRoot / L"projects")) return;
+                W name = path.filename().wstring();
+                if (name.ends_with(L".zst")) name.resize(name.size()-4);
+                for (auto &id : sessions) if (!id.empty() && (name == wide(id)+L".jsonl")) inspect(path,id);
+            };
+            logs::walk(claudeRoot/L"projects",find);
+        }
+    }
+    if (!e.who) {
+        ifstream file(codexRoot/L"session_index.jsonl");
+        S line;
+        while (getline(file,line)) {
+            check();
+            auto row = parse(line);
+            if (str(row,"id")==e.conversation && !str(row,"thread_name").empty())
+                best.name = wide(str(row,"thread_name"));
+        }
+    }
+    return best;
+}
+
+// Decode only explicit local image references. No shell, web requests or UNC paths.
+struct Photo {
+    W path;
+    Sprite image;
+    float y{},w{},h{};
+};
+vector<Photo> photos;
+W localPath(W path) {
+    if(path.size()>2 && path.front()==L'<' && path.back()==L'>') path=path.substr(1,path.size()-2);
+    if(path.starts_with(L"file:///")) path.erase(0,8);
+    if(path.size()>3 && path[0]==L'/' && path[2]==L':') path.erase(0,1);
+    replace(path.begin(),path.end(),L'/',L'\\');
+    for(size_t i=0;(i=path.find(L"%20",i))!=W::npos;) path.replace(i,3,L" ");
+    if(path.size()<4 || path.size()>512 || !((path[0]>=L'A' && path[0]<=L'Z') || (path[0]>=L'a' && path[0]<=L'z')) || path[1]!=L':' || path[2]!=L'\\' ||
+       path.find(L':',2)!=W::npos || path.find(L"..")!=W::npos || path.find(L'\0')!=W::npos) return {};
+    if(path.size()>=3 && path.find_first_of(L"#",3)!=W::npos) {
+        auto hash=path.rfind(L"#L");
+        if(hash!=W::npos && hash+2<path.size() && path.find_first_not_of(L"0123456789",hash+2)==W::npos) path.resize(hash);
+    }
+    if(path.find_first_of(L"<>|\"?*\n\t\r")!=W::npos) return {};
+    return path;
+}
+W imagePath(W path) {
+    path=localPath(path);
+    auto dot=path.rfind(L'.');
+    if(dot==W::npos) return {};
+    auto ext=lower(path.substr(dot));
+    if(ext!=L".png" && ext!=L".jpg" && ext!=L".jpeg" && ext!=L".webp") return {};
+    return path;
+}
+size_t linkEnd(const W &s,size_t start) {
+    int depth=1;
+    for(auto i=start;i<s.size() && i-start<2048;++i) {
+        if(s[i]==L'(') ++depth;
+        if(s[i]==L')' && !--depth) return i;
+        if(s[i]==L'\n') break;
+    }
+    return W::npos;
+}
+// Local links reveal a file in Explorer. They never execute a reply's target.
+bool localFile(const W &path) {
+    if(path.empty() || GetDriveTypeW(path.substr(0,3).c_str())!=DRIVE_FIXED) return false;
+    for(size_t j=3;;) {
+        j=path.find(L'\\',j);
+        DWORD a=GetFileAttributesW(path.substr(0,j).c_str());
+        if(a==INVALID_FILE_ATTRIBUTES || (a&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE|FILE_ATTRIBUTE_DEVICE))) return false;
+        if(j==W::npos) return !(a&FILE_ATTRIBUTE_DIRECTORY);
+        ++j;
+    }
+}
+struct Link {
+    UINT32 start,length;
+    W target;
+    bool web;
+    bool open()const {
+        if(web) return INT_PTR(ShellExecuteW(nullptr,L"open",target.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32;
+        if(!localFile(target)) return false;
+        PIDLIST_ABSOLUTE item=nullptr;
+        if(FAILED(SHParseDisplayName(target.c_str(),nullptr,&item,0,nullptr))) return false;
+        auto hr=SHOpenFolderAndSelectItems(item,0,nullptr,0);
+        CoTaskMemFree(item);
+        return SUCCEEDED(hr);
+    }
+};
+bool webAddress(const W &url) {
+    if(url.size()>2048 || url.find_first_of(L" \r\n\t\\\"")!=W::npos || url.find(L'\0')!=W::npos) return false;
+    if(!url.starts_with(L"https://") && !url.starts_with(L"http://")) return false;
+    URL_COMPONENTS c{sizeof(c)};
+    c.dwHostNameLength=c.dwUserNameLength=c.dwPasswordLength=DWORD(-1);
+    return WinHttpCrackUrl(url.c_str(),0,0,&c) && c.dwHostNameLength && !c.dwUserNameLength && !c.dwPasswordLength;
+}
+struct CodeBlock {
+    UINT32 start,end;
+    W language,source;
+    float y{},height{};
+};
+struct Cell {
+    W value;
+    ComPtr<IDWriteTextLayout> layout;
+};
+struct GridRow {
+    UINT32 start,end;
+    vector<Cell> cells;
+    bool header;
+    float y{},height{};
+    W plain;
+};
+vector<W> splitCells(const W &line) {
+    vector<W> result;
+    auto i=line.find_first_not_of(L" \t");
+    if(i==W::npos || line.find(L'|')==W::npos) return {};
+    if(line[i]==L'|') ++i;
+    W text;
+    bool literal=false;
+    auto finish=[&] {
+        auto pos=text.find_first_not_of(L" \t");
+        result.push_back(pos==W::npos?W{}:text.substr(pos,text.find_last_not_of(L" \t")-pos+1));
+        text.clear();
+    };
+    for(;i<line.size();++i) {
+        if(line[i]==L'\\' && i+1<line.size() && line[i+1]==L'|') {text+=L'|';++i;continue;}
+        if(line[i]==L'`') literal=!literal;
+        if(!literal && line[i]==L'|') finish();
+        else text+=line[i];
+    }
+    if(text.find_first_not_of(L" \t")!=W::npos) finish();
+    return result;
+}
+bool ruleRow(const vector<W> &cells) {
+    if(cells.empty()) return false;
+    for(auto &s:cells) {
+        if(s.empty()) return false;
+        auto start=s.front()==L':'?1u:0u;
+        auto end=s.size()-(s.back()==L':');
+        if(end<start+3 || s.substr(start,end-start).find_first_not_of(L'-')!=W::npos) return false;
+    }
+    return true;
+}
+void tint(IDWriteTextLayout *target,UINT32 first,UINT32 count,Color color) {
+    ComPtr<ID2D1SolidColorBrush> b;
+    verify(rt->CreateSolidColorBrush(ColorF(color),&b));
+    target->SetDrawingEffect(b.Get(),{first,count});
+}
+void highlight(const W &text,UINT32 start,UINT32 end) {
+    static const set<W> keywords={L"int",L"auto",L"function",L"const",L"let",L"var",L"void",L"return",L"public",L"static",
+        L"def",L"if",L"else",L"for",L"while",L"new",L"true",L"false",L"null",L"import",L"from",L"async",L"await",
+        L"export",L"class",L"string",L"bool",L"using",L"try",L"catch",L"in",L"print",L"SELECT",L"FROM",L"WHERE"};
+    map<Color,ComPtr<ID2D1SolidColorBrush>> palette;
+    for(UINT32 i=start;i<end;) {
+        UINT32 a=i;
+        wchar_t c=text[i++];
+        Color color=0;
+        if(c==L'#' || (c==L'/' && i<end && text[i]==L'/')) {
+            while(i<end && text[i]!=L'\n') ++i;
+            color=0xa5bdce;
+        }else if(c==L'"' || c==L'\'' || c==L'`') {
+            while(i<end && text[i]!=L'\n') {
+                wchar_t value=text[i++];
+                if(value==c) break;
+                if(value==L'\\' && i<end) ++i;
+            }
+            color=0xffcc98;
+        }else if(iswalnum(c)||c==L'_') {
+            while(i<end && (iswalnum(text[i]) || text[i]==L'_')) ++i;
+            if(iswdigit(c)) color=0xcdb9ff;
+            else if(keywords.contains(text.substr(a,i-a))) color=0x78f5df;
+        }
+        if(color) {
+            auto &b=palette[color];
+            if(!b) verify(rt->CreateSolidColorBrush(ColorF(color),&b));
+            layout->SetDrawingEffect(b.Get(),{a,i-a});
+        }
+    }
+}
+
+vector<Photo> pictures(const W &body,unsigned job) {
+    vector<Photo> out;
+    if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return out;
+    ComPtr<IWICImagingFactory> factory;
+    size_t budget=12*1024*1024;
+    if(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))) {
+        for(size_t i=0;out.size()<8 && ticket==job && (i=body.find(L"](",i))!=W::npos;) {
+            i+=2;
+            auto end=linkEnd(body,i);
+            if(end==W::npos) continue;
+            try {
+                auto path=imagePath(body.substr(i,end-i));
+                i=end+1;
+                if(!localFile(path) || fs::file_size(path)>16*1024*1024) continue;
+                ComPtr<IWICBitmapDecoder> decoder;
+                verify(factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder));
+                ComPtr<IWICBitmapFrameDecode> frame;
+                verify(decoder->GetFrame(0,&frame));
+                UINT w,h;
+                verify(frame->GetSize(&w,&h));
+                if(!w || !h || w>16384 || h>16384 || uint64_t(w)*h>48000000) continue;
+                float k=min(1.f,1600.f/max(w,h));
+                Photo pic{path};
+                Sprite &b=pic.image;
+                b.w=max(1,int(w*k));b.h=max(1,int(h*k));
+                if(size_t(b.w*b.h)>budget) continue;
+                ComPtr<IWICBitmapScaler> scaler;
+                verify(factory->CreateBitmapScaler(&scaler));
+                verify(scaler->Initialize(frame.Get(),b.w,b.h,WICBitmapInterpolationModeLinear));
+                ComPtr<IWICFormatConverter> cv;
+                verify(factory->CreateFormatConverter(&cv));
+                verify(cv->Initialize(scaler.Get(),GUID_WICPixelFormat32bppPBGRA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom));
+                b.pixels.resize(b.w*b.h);
+                verify(cv->CopyPixels(nullptr,b.w*4,b.w*b.h*4,(BYTE*)b.pixels.data()));
+                budget-=b.pixels.size();
+                out.push_back(move(pic));
+            } catch(...) {}
+        }
+    }
+    factory.Reset();
+    CoUninitialize();
+    return out;
+}
+struct Style {UINT32 first,count; wchar_t kind;};
+struct Document {
+    W text;
+    vector<Style> spans;
+    vector<pair<UINT32,size_t>> images;
+    void append(wstring_view value,wchar_t kind=0) {
+        if(kind && !value.empty()) spans.push_back({UINT32(text.size()),UINT32(value.size()),kind});
+        text+=value;
+    }
+    vector<Link> links;
+    vector<CodeBlock> blocks;
+    vector<GridRow> grids;
+    W selection(UINT32 first,UINT32 last)const {
+        W out;
+        for(auto &r:grids) {
+            if(r.end<=first || r.start>=last) continue;
+            if(first<r.start) out.append(text,first,r.start-first);
+            out+=r.plain+L"\r\n";
+            first=min(last,r.end);
+        }
+        return out+text.substr(first,last-first);
+    }
+    void gridRow(const vector<W> &values,bool header) {
+        GridRow r{};
+        r.start=UINT32(text.size());r.header=header;
+        ComPtr<IDWriteTextFormat> format;
+        verify(fonts->CreateTextFormat(L"Segoe UI",nullptr,header?DWRITE_FONT_WEIGHT_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,14,L"zh-TW",&format));
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        for(auto value:values) {
+            if(!r.cells.empty()) r.plain+=L"\t";
+            r.plain+=value;
+            if(value.size()>=4 && value.starts_with(L"**") && value.ends_with(L"**")) value=value.substr(2,value.size()-4);
+            if(value.size()>=2 && value.front()==L'`' && value.back()==L'`') value=value.substr(1,value.size()-2);
+            Cell cell{value};
+            verify(fonts->CreateTextLayout(value.data(),UINT32(value.size()),format.Get(),bodyWidth()/values.size()-18,1000000,&cell.layout));
+            DWRITE_TEXT_METRICS metrics{};
+            cell.layout->GetMetrics(&metrics);
+            r.height=max(r.height,metrics.height+8);
+            r.cells.push_back(move(cell));
+        }
+        r.height=26*ceil(max(26.f,r.height)/26);
+        text.append(size_t(r.height/26),L'\n');
+        r.end=UINT32(text.size());
+        grids.push_back(move(r));
+    }
+    static W nextLine(const W &body,size_t &start) {
+        auto end=body.find(L'\n',start);
+        W row=body.substr(start,end-start);
+        start=end==W::npos?body.size():end+1;
+        if(!row.empty() && row.back()==L'\r') row.pop_back();
+        return row;
+    }
+    void markdown(const W &body) {
+        for(size_t start=0;start<body.size();) {
+            W row=nextLine(body,start);
+            if(row.starts_with(L"```") || row.starts_with(L"~~~")) {
+                auto fence=row.substr(0,row.find_first_not_of(row.front()));
+                W lang=row.substr(fence.size(),30);
+                CodeBlock block{UINT32(text.size()),0,lang.empty()?tr(L"Code",L"程式碼"):lang};
+                text+=L'\n';
+                auto begin=start,finish=start;
+                while(start<body.size()) {
+                    auto line=nextLine(body,start);
+                    if(line.starts_with(fence) && line.find_first_not_of(L" \t",fence.size())==W::npos) break;
+                    append(line,L'c');text+=L'\n';finish=start;
+                }
+                block.source=body.substr(begin,finish-begin);
+                block.end=UINT32(text.size());
+                blocks.push_back(move(block));
+                text+=L'\n';
+                continue;
+            }
+            if(row.find(L'|')!=W::npos && start<body.size()) {
+                auto cols=splitCells(row);
+                auto at=start;
+                auto rule=splitCells(nextLine(body,at));
+                if(cols.size()<=10 && cols.size()==rule.size() && ruleRow(rule)) {
+                    gridRow(cols,true);start=at;
+                    while(start<body.size()) {
+                        at=start;
+                        auto cells=splitCells(nextLine(body,at));
+                        if(cells.size()!=cols.size()) break;
+                        gridRow(cells,false);start=at;
+                    }
+                    text+=L'\n';
+                    continue;
+                }
+            }
+            auto first=UINT32(text.size());
+            auto n=row.find_first_not_of(L'#');
+            bool heading=n>=1 && n<=6 && row[n]==L' ';
+            if(heading) row.erase(0,n+1);
+            if(row.starts_with(L"- ") || row.starts_with(L"* ")) row.replace(0,2,L"•  ");
+            if(row.starts_with(L"> ")) row.replace(0,2,L"│  ");
+            for(size_t i=0;i<row.size();) {
+                bool image=row.compare(i,2,L"![")==0;
+                if(row[i]==L'[' || image) {
+                    auto mid=row.find(L"](",i);
+                    auto last=mid==W::npos?W::npos:linkEnd(row,mid+2);
+                    if(last!=W::npos) {
+                        auto target=row.substr(mid+2,last-mid-2);
+                        auto caption=row.substr(i+1+image,mid-i-1-image);
+                        auto path=imagePath(target);
+                        if((testing||demo) && (target==L"demo-codex" || target==L"demo-claude")) path=target;
+                        auto it=find_if(photos.begin(),photos.end(),[&](auto &p){return p.h==0 && p.path==path;});
+                        if(it!=photos.end() && !path.empty()) {
+                            auto &p=*it;
+                            float k=min({bodyWidth()/p.image.w,max(160.f,viewHeight()*.68f)/p.image.h,1.f});
+                            p.w=p.image.w*k;p.h=p.image.h*k;
+                            if(!text.empty() && text.back()!=L'\n') text+=L'\n';
+                            images.emplace_back(UINT32(text.size()),size_t(it-photos.begin()));
+                            text.append(size_t(ceil((p.h+12)/26)),L'\n');
+                            append(caption,L'i');
+                        } else {
+                            bool web=webAddress(target);
+                            auto file=localPath(target);
+                            if(!file.empty() || web) {
+                                auto a=UINT32(text.size());
+                                append(web?L"↗  ":L"▱  ");
+                                append(caption.empty()?target:caption,L'b');
+                                if(!caption.empty() && caption!=target) append(L"  "+target);
+                                links.push_back({a,UINT32(text.size()-a),web?target:file,web});
+                            } else {
+                                append(caption,L'b');
+                                if(caption!=target) append(L"  "+target,L'i');
+                            }
+                        }
+                        i=last+1;continue;
+                    }
+                }
+                if(row[i]==L'`' || row[i]==L'*') {
+                    size_t len=row.compare(i,2,L"**")==0?2:1;
+                    auto last=row.find(row.substr(i,len),i+len);
+                    if(last!=W::npos && last>i+len) {
+                        append(row.substr(i+len,last-i-len),row[i]==L'`'?L'c':len==2?L'b':L'i');
+                        i=last+len;continue;
+                    }
+                }
+                text+=row[i++];
+            }
+            if(heading) spans.push_back({first,UINT32(text.size()-first),L'h'});
+            text+=L'\n';
+        }
+    }
+} document;
+constexpr float contentY=149;
+constexpr int copyBase=100,linkBase=1000000,photoBase=2000000;
+struct Viewer {
+    int index=-1;
+    float zoom=1,x{},y{},dx{},dy{};
+    bool pan{};
+    bool active() const {return index>=0 && index<int(document.images.size());}
+    Sprite &bitmap() {return photos[document.images[index].second].image;}
+    void show(int i) {
+        if(i<0 || i>=int(document.images.size())) return;
+        *this={};index=i;
+    }
+    float fit(){return min(imageW()/bitmap().w,imageH()/bitmap().h);}
+    void bound() {
+        float a=max(0.f,(bitmap().w*fit()*zoom-imageW())/2),b=max(0.f,(bitmap().h*fit()*zoom-imageH())/2);
+        x=clamp(x,-a,a);y=clamp(y,-b,b);
+    }
+    void magnify(float ratio,float px=width/2,float py=midY()) {
+        auto old=zoom;
+        zoom=clamp(zoom*ratio,1.f,8.f);
+        x=(x+width/2-px)*zoom/old+px-width/2;
+        y=(y+midY()-py)*zoom/old+py-midY();
+        bound();
+    }
+    int hit(float px,float py)const {
+        if(py>=10 && py<=48 && px>=width-73 && px<=width-23) return 11;
+        if(py>=height-57 && py<=height-13) {
+            px-=width/2-373;
+            if(px>=201 && px<=243 && index>0) return 12;
+            if(px>=503 && px<=545 && index+1<int(document.images.size())) return 13;
+            if(px>=265 && px<=307) return 14;
+            if(px>=439 && px<=481) return 15;
+            if(px>=313 && px<=433) return 16;
+        }
+        if(px>=28 && px<=width-28 && py>=57 && py<=height-67) return 17;
+        return 0;
+    }
+    void draw(Color color) {
+        label(tr(L"Image preview",L"圖片預覽")+L"    "+to_wstring(index+1)+L" / "+to_wstring(document.images.size()),30,10,width-154,38,ink,15,true);
+        auto keycap=[&](int id,float px,float py,float w,W s,bool enabled=true){
+            rect(px,py,w,36,12,hover==id?color:ink,hover==id?.21f:.07f);
+            label(s,px,py,w,36,enabled?ink:Color(0x748499),id==16?14.f:21.f,true,1);
+        };
+        keycap(11,width-73,11,50,L"×");
+        rect(22,51,width-44,height-112,12,0x030d1b,.64f);
+        auto &b=bitmap();
+        float w=b.w*fit()*zoom,h=b.h*fit()*zoom;
+        {
+            Clip clip(box(28,57,imageW(),imageH()));
+            if(b.bitmap) b.paint(box(width/2+x-w/2,midY()+y-h/2,w,h),box(0,0,float(b.w),float(b.h)));
+        }
+        keycap(12,width/2-172,height-53,42,L"‹",index>0);
+        keycap(14,width/2-108,height-53,42,L"−",zoom>1);
+        keycap(16,width/2-60,height-53,120,to_wstring(int(round(zoom*100)))+L"%");
+        keycap(15,width/2+66,height-53,42,L"+",zoom<8);
+        keycap(13,width/2+130,height-53,42,L"›",index+1<int(document.images.size()));
+    }
+} viewer;
+int pressed{};
+float textY(UINT32 pos) {
+    float x=0,y=0;DWRITE_HIT_TEST_METRICS r{};
+    layout->HitTestTextPosition(pos,FALSE,&x,&y,&r);
+    return y;
+}
+void drawBlocks(Color color) {
+    for(auto &r:document.grids) {
+        float y=contentY-offset+r.y;
+        if(y+r.height<contentY || y>=contentY+viewHeight()) continue;
+        rect(32,y,bodyWidth(),r.height,0,r.header?color:0x071729,r.header?.16f:.42f);
+        float cw=bodyWidth()/r.cells.size(),x=32;
+        for(auto &c:r.cells) {
+            DWRITE_TEXT_METRICS m{};c.layout->GetMetrics(&m);
+            if(x>32) line(x,y,x,y+r.height,muted,1,.24f);
+            rt->DrawTextLayout(Point2F(x+9,y+(r.height-m.height)/2),c.layout.Get(),brush(r.header?color:ink));
+            x+=cw;
+        }
+        line(32,y+r.height,width-52,y+r.height,muted,1,.22f);
+    }
+    int i=copyBase;
+    for(auto &b:document.blocks) {
+        int id=i++;
+        float y=contentY-offset+b.y;
+        if(y+b.height<contentY || y>contentY+viewHeight()) continue;
+        rect(29,y,width-75,b.height+5,9,0x031022,.65f);
+        label(b.language,42,y,width-222,26,muted,12,true);
+        rect(width-172,y+1,118,24,8,color,hover==id?.25f:.1f);
+        label(copied==id?tr(L"Copied",L"已複製"):tr(L"Copy code",L"複製程式碼"),width-172,y,118,26,color,12,true,1);
+    }
+}
+int contentHit(float x,float y) {
+    float py=y-contentY+offset;
+    for(int i=0;i<int(document.images.size());++i) {
+        auto &p=photos[document.images[i].second];
+        if(x>=32 && x<32+p.w && py>=p.y && py<p.y+p.h) return photoBase+i;
+    }
+    if(x>=width-172 && x<=width-54)
+        for(int i=0;i<int(document.blocks.size());++i) {
+            auto &block=document.blocks[i];
+            if(py>=block.y && py<block.y+26) return copyBase+i;
+        }
+    if(!document.links.empty()) {
+        BOOL trailing{},inside{};DWRITE_HIT_TEST_METRICS m{};
+        layout->HitTestPoint(x-32,py,&trailing,&inside,&m);
+        if(inside) for(int i=0;i<int(document.links.size());++i) {
+            auto &link=document.links[i];
+            if(m.textPosition>=link.start && m.textPosition<link.start+link.length) return linkBase+i;
+        }
+    }
+    return 6;
+}
+void prepare() {
+    viewer={};pressed=hover=0;copied=0;
+    offset=limit=0;
+    anchor=caret=0;
+    selecting=dragging=false;
+    layout.Reset();
+    document={};
+    for(auto &p:photos) p.h=0;
+    if(expanded && !reply.prompt.empty()) {
+        document.append(reply.prompt);
+        document.append(L"\n\n");
+        document.append(tr(L"Reply",L"回覆內容"),L'b');
+        document.append(L"\n");
+    }
+    pulseY=-1;
+    UINT32 pulsePos=UINT32_MAX;
+    if((streaming() || showTrail) && !reply.trail.rows.empty()) {
+        if(reply.trail.clipped) document.append(tr(L"Earlier updates omitted\n",L"已省略較早的進度訊息\n"),L'd');
+        for(const auto &entry:reply.trail.rows) {
+            bool latest=streaming() && &entry==&reply.trail.rows.back();
+            if(latest) pulsePos=UINT32(document.text.size());
+            document.append((latest?W(L"      "):W(L"✓   "))+date(entry.at,L"%H:%M:%S")+L"\n",latest?L'n':L't');
+            document.append(entry.text,latest?0:L'd');
+            document.append(latest?L"\n":L"\n\n");
+        }
+        if(!streaming()) document.append(waiting?tr(L"Request\n",L"詢問內容\n"):tr(L"Task result\n",L"任務成果\n"),L'b');
+    }
+    document.markdown(reply.body);
+    if(document.text.empty()) return;
+    ComPtr<IDWriteTextFormat> format;
+    verify(fonts->CreateTextFormat(L"Segoe UI",nullptr,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,
+                                    DWRITE_FONT_STRETCH_NORMAL,16,L"zh-TW",&format));
+    format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM,26,20);
+    verify(fonts->CreateTextLayout(document.text.data(),UINT32(document.text.size()),format.Get(),bodyWidth(),10000000,&layout));
+    for(auto [a,b,c]:document.spans) {
+        DWRITE_TEXT_RANGE range{a,b};
+        if(c==L'd') tint(layout.Get(),a,b,muted);
+        if(c==L'n'||c==L't') {
+            layout->SetFontSize(13,range);
+            layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD,range);
+            tint(layout.Get(),a,b,c==L'n'?tokenbar::accent(who):Color(0x99b4c9));
+        }
+        if(c==L'c') layout->SetFontFamilyName(L"Consolas",range);
+        if(c==L'i') layout->SetFontStyle(DWRITE_FONT_STYLE_ITALIC,range);
+        if(c==L'b'||c==L'h') layout->SetFontWeight(DWRITE_FONT_WEIGHT_BOLD,range);
+        if(c==L'h') layout->SetFontSize(19,range);
+    }
+    if(pulsePos!=UINT32_MAX) pulseY=textY(pulsePos)+14;
+    for(auto &r:document.grids) r.y=textY(r.start);
+    for(auto &b:document.blocks) {
+        b.y=textY(b.start);
+        b.height=textY(b.end)-b.y;
+        highlight(document.text,b.start+1,b.end);
+    }
+    for(auto &l:document.links) {
+        layout->SetUnderline(TRUE,{l.start,l.length});
+        tint(layout.Get(),l.start,l.length,0x9fe9ff);
+    }
+    for(auto [pos,index]:document.images) {
+        float x,y;DWRITE_HIT_TEST_METRICS r{};
+        if(SUCCEEDED(layout->HitTestTextPosition(pos,FALSE,&x,&y,&r))) photos[index].y=y+4;
+    }
+    DWRITE_TEXT_METRICS metrics{};
+    layout->GetMetrics(&metrics);
+    limit=max(0.f,metrics.height-viewHeight());
+    thumb=max(35.f,viewHeight()*viewHeight()/(viewHeight()+limit));
+}
+float top(){return contentY+(limit?offset/limit*(viewHeight()-thumb):0);}
+
+struct Page { S id,session; W prompt,stats; };
+vector<Page> pages;
+int indexNow{};
+Event source{};
+W stats(LL duration,LL tokens,bool partial=false) {
+    W text=duration>=0?to_wstring(duration/1000)+L" s":L"";
+    if(tokens>=0) text+=(text.empty()?W{}:W(L"   ·   "))+(partial?L"≥ ":L"")+num(tokens)+L" tokens";
+    return text;
+}
+void buildPages(const Event &e,const set<S> &ids) {
+    pages.clear(); indexNow=0;
+    set<S> seen;
+    for(auto &t:rows[e.who]) {
+        if(!ids.contains(t.session)||t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
+        S id=e.who?"cl:"+t.session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
+        if(seen.insert(id).second) pages.push_back({id,t.session,t.prompt,
+            stats(t.began && t.end>=t.began?t.end-t.began:-1,t.measured(),t.lowerBound())});
+    }
+}
+constexpr int pinButton=18, trailButton=19;
+bool trailVisible(){return !reply.trail.rows.empty();}
+float trailX(){return width-198;}
+void windowTools(Color color) {
+    bool active=pref.resultPinned;
+    float x=pinX();
+    rect(x,12,38,34,12,hover==pinButton || active?color:ink,hover==pinButton?.28f:active?.16f:.075f);
+    Color c=active?color:ink;
+    {
+        Transform transform(Mat::Rotation(active?0.f:35.f,Point2F(x+19,29)));
+        auto segment=[&](float a,float b,float d,float e){line(x+19+a,29+b,x+19+d,29+e,c,1.65f);};
+        segment(-5,-8,5,-8);segment(-3,-8,-3,-2);segment(3,-8,3,-2);
+        segment(-3,-2,-6,2);segment(3,-2,6,2);segment(-6,2,6,2);segment(0,2,0,9);
+        if(active) rect(x+16,22,6,8,1,c,.78f);
+    }
+    if(hover==pinButton) {
+        rect(x-47,49,122,27,9,0x071629,.98f);
+        label(active?tr(L"Unpin window",L"取消視窗置頂"):tr(L"Keep on top",L"將視窗置頂"),x-47,49,122,27,ink,12,true,1);
+    }
+    for(float d:{14.f,20.f}) line(width-d,height-9,width-9,height-d,ink,1.4f,.58f);
+}
+void draw(float scale) {
+    auto color=waiting?Color(0xffcb78):tokenbar::accent(who);
+    surface.begin(int(ceil(width*scale)),int(ceil(height*scale)),scale);
+    tokenbar::glass(width,height,27,false,true);
+    if(viewer.active()) {viewer.draw(color);windowTools(color);surface.finish();return;}
+    label(who?L"Claude Code":L"Codex",30,17,102,21,color,13,true);
+    if(live || width>=560 || pages.size()<2) label(waiting?tr(L"Needs your input",L"等待你回覆"):live?L"Live":tr(L"Task result",L"任務成果"),130,17,live || pages.size()<2?width-248:width-420,21,muted,13,true);
+    label(title,29,44,width-60,51,ink,title.size()>size_t((width-60)/15)?15.f:20.f,true,0,true);
+    auto chip=[&](int id,float x,float y,float w,W s,bool enabled=true) {
+        rect(x,y,w,34,12,hover==id?color:ink,hover==id?.21f:enabled?.075f:.025f);
+        label(copied==id?tr(L"Copied",L"已複製"):s,x,y,w,34,!enabled?Color(0x8697a6):hover==id?color:ink,id==3?13.f:20.f,true,1);
+    };
+    if(!live && pages.size()>1){
+        chip(8,pageX(),12,36,L"‹",indexNow+1<int(pages.size()));
+        label(to_wstring(pages.size()-indexNow)+L" / "+to_wstring(pages.size()),pageX()+36,12,83,34,ink,13,true,1);
+        chip(9,pageX()+119,12,36,L"›",indexNow>0);
+    }
+    chip(1,width-64,12,38,L"×");
+    line(28,96,width-28,96,ink,1,.15f);
+    if(!reply.prompt.empty()){
+        if(hover==4) rect(24,100,width-50-(trailVisible()?180:0),36,10,color,.08f);
+        label(expanded?L"⌄":L"›",31,100,19,36,color,19,true);
+        label(tr(L"Prompt",L"提示詞"),56,100,90,36,color,13,true);
+        if(!trailVisible() || width>=510) label(expanded?tr(L"Collapse",L"收合"):tr(L"Show original",L"展開原文"),150,100,width-193-(trailVisible()?180:0),36,muted,13);
+    }else label(loading?tr(L"Reading task…",L"正在讀取任務…"):waiting?tr(L"Request",L"詢問內容"):tr(L"Reply",L"回覆內容"),32,100,width-65,36,muted,13,true);
+    if(trailVisible()){
+        bool jump=streaming() && !following;
+        rect(trailX(),102,170,32,12,color,hover==trailButton?.24f:jump?.18f:.09f);
+        W caption=jump?(unread?tr(L"↓  New messages",L"↓  新訊息"):tr(L"↓  Latest",L"↓  回到最新")):
+            (streaming()?W(L""):showTrail?W(L"⌄  "):W(L"›  "))+tr(L"Progress",L"作業過程")+L"   "+to_wstring(reply.trail.rows.size());
+        label(caption,trailX(),102,170,32,color,13,true,1);
+    }
+    if(layout) {
+        rt->PushAxisAlignedClip(box(28,contentY,width-70,viewHeight()),D2D1_ANTIALIAS_MODE_ALIASED);
+        drawBlocks(color);
+        if(anchor!=caret) {
+            UINT32 count=0;
+            auto first=min(anchor,caret),len=max(anchor,caret)-first;
+            layout->HitTestTextRange(first,len,32,contentY-offset,nullptr,0,&count);
+            vector<DWRITE_HIT_TEST_METRICS> spans(count);
+            if(count && SUCCEEDED(layout->HitTestTextRange(first,len,32,contentY-offset,spans.data(),count,&count)))
+                for(auto &r:spans) rect(r.left,r.top,r.width,r.height,2,color,.28f);
+        }
+        if(pulseY>=0) {
+            float py=contentY+pulseY-offset;
+            rect(32,py-8,16,16,8,color,.16f+.11f*sinf(ms()%2000*.00314159f));
+            rect(36,py-4,8,8,4,color,1.f);
+        }
+        rt->DrawTextLayout(Point2F(32,contentY-offset),layout.Get(),brush(ink));
+        for(auto &p:photos) if(p.h && p.image.bitmap && p.y+p.h>=offset && p.y<offset+viewHeight())
+            p.image.paint(box(32,contentY+p.y-offset,p.w,p.h),box(0,0,float(p.image.w),float(p.image.h)));
+        rt->PopAxisAlignedClip();
+        if(limit) {
+            rect(width-33,contentY,4,viewHeight(),2,ink,.09f);
+            rect(width-34,top(),6,thumb,3,color,.72f);
+        }
+    }else label(loading?L"…":live?tr(L"Working…",L"正在處理…"):tr(L"Reply unavailable. Check the original conversation.",L"找不到回覆，請查看原始對話。"),32,contentY+(viewHeight()-100)/2,width-71,100,muted,16,false,1);
+    line(28,height-76,width-28,height-76,ink,1,.15f);
+    if(copied==-1) label(tr(L"Could not open link",L"無法開啟連結"),30,height-66,copyX()-37,23,0xffbc92,13,true);
+    else if(hover>=linkBase && hover<photoBase && hover-linkBase<int(document.links.size()))
+        label(document.links[hover-linkBase].web?tr(L"Open in browser",L"在瀏覽器中開啟"):tr(L"Show in File Explorer",L"在檔案總管中顯示"),30,height-66,copyX()-37,23,color,13,true);
+    else if(hover>=photoBase) label(tr(L"Click to enlarge",L"點一下放大圖片"),30,height-66,copyX()-37,23,color,13,true);
+    else label(subtitle,30,height-66,copyX()-37,23,ink,13,true);
+    label(context.model,30,height-43,copyX()-37,21,muted,12);
+    if(!reply.body.empty()) chip(3,copyX(),height-60,copyW(),tr(L"Copy reply",L"複製回覆"));
+    if(external){
+        rect(continueX(),height-63,continueW(),40,16,color,hover==2?1.f:.88f);
+        label(waiting?tr(L"Reply in app  ↗",L"前往回覆  ↗"):tr(L"Continue chat  ↗",L"繼續對話  ↗"),continueX(),height-63,continueW(),40,well,14,true,1);
+    }
+    windowTools(color);
+    surface.finish();
+}
+
+void paint() {
+    if (!window) return;
+    float t = animation ? clamp((ms()-animation)/(closing?190.f:285.f),0.f,1.f) : 1;
+    if (t >= 1 && closing) { DestroyWindow(window); return; }
+    float k = closing ? 1-t*t : 1-powf(1-t,3);
+    float scale = dpi*(.16f+.84f*k);
+    draw(scale);
+    surface.present(window, int(origin.x+(center.x-origin.x)*k)-surface.w/2,
+                            int(origin.y+(center.y-origin.y)*k)-surface.h/2);
+    if (t>=1 && animation) {
+        animation=0;
+        KillTimer(window,1);
+    }
+}
+void close() {
+    if (window) DestroyWindow(window);
+}
+void fold() {
+    if (closing || !window) return;
+    ++ticket;
+    closing=true;
+    animation=ms();
+    if (!SetTimer(window,1,15,nullptr)) close();
+}
+void selectPage(int next);
+int hit(float x,float y) {
+    if(x>=pinX() && x<=pinX()+38 && y>=12 && y<=46) return pinButton;
+    if(viewer.active()) return viewer.hit(x,y);
+    if(y>=12 && y<=46) {
+        if(x>=width-64 && x<=width-26) return 1;
+        if(!live && x>=pageX() && x<=pageX()+36 && indexNow+1<int(pages.size())) return 8;
+        if(!live && x>=pageX()+119 && x<=pageX()+155 && indexNow>0) return 9;
+    }
+    if(trailVisible() && y>=102 && y<=134 && x>=trailX() && x<=trailX()+170) return trailButton;
+    if(y>=100 && y<=136 && !reply.prompt.empty() && x>=24 && x<=width-26) return 4;
+    if(y>=height-63 && y<=height-23 && external && x>=continueX() && x<=width-30) return 2;
+    if(y>=height-60 && y<=height-26 && !reply.body.empty() && x>=copyX() && x<=copyX()+copyW()) return 3;
+    if(layout && y>=contentY && y<=contentY+viewHeight() && x>=28 && x<=width-22) return x>=width-41 && limit?5:contentHit(x,y);
+    return 0;
+}
+UINT32 position(float x,float y) {
+    BOOL trailing{},inside{};
+    DWRITE_HIT_TEST_METRICS r{};
+    layout->HitTestPoint(x-32,y-contentY+offset,&trailing,&inside,&r);
+    return r.textPosition+(trailing?r.length:0);
+}
+void scroll(float value) {
+    offset=clamp(value,0.f,limit);
+    if(streaming()) {
+        easing=false;
+        following=offset>=limit-1;
+        if(following) unread=false;
+    }
+    paint();
+}
+void followLatest() {
+    unread=false;
+    following=true;
+    easing=limit>offset+1;
+    if(!easing || !window || !SetTimer(window,4,16,nullptr)) {
+        offset=limit;
+        easing=false;
+    }
+}
+void appendUpdate(const Event &e) {
+    if(!streaming() || !reply.trail.add(e.updateAt,e.update)) return;
+    auto oldOffset=offset;
+    auto oldAnchor=anchor,oldCaret=caret;
+    bool keepSelection=selecting,keepDrag=dragging;
+    if(keepSelection || keepDrag || oldAnchor!=oldCaret) following=false;
+    prepare();
+    selecting=keepSelection;dragging=keepDrag;
+    anchor=min(oldAnchor,UINT32(document.text.size()));
+    caret=min(oldCaret,UINT32(document.text.size()));
+    offset=min(oldOffset,limit);
+    if(following) followLatest();
+    else {easing=false;unread=true;}
+    paint();
+}
+// Window sizes are in DIPs. Resizing operates on physical edges so the
+// opposite edge stays stationary, including on negative-coordinate monitors.
+enum Edge { LeftEdge=1, RightEdge=2, TopEdge=4, BottomEdge=8 };
+struct Sizing {
+    int edges{};
+    RECT initial{},area{};
+    POINT start{},latest{};
+    bool dirty{};
+} sizing;
+int edgesAt(float x,float y) {
+    if(animation || closing || x<0 || y<0 || x>=width || y>=height) return 0;
+    float dx=min(x,width-x),dy=min(y,height-y);
+    if(dx<24 && dy<24)
+        return (x<24?LeftEdge:RightEdge)|(y<24?TopEdge:BottomEdge);
+    if(dx<8) return x<8?LeftEdge:RightEdge;
+    if(dy<8) return y<8?TopEdge:BottomEdge;
+    return 0;
+}
+LPCWSTR sizeCursor(int edges) {
+    switch(edges) {
+    case LeftEdge:case RightEdge:return IDC_SIZEWE;
+    case TopEdge:case BottomEdge:return IDC_SIZENS;
+    case LeftEdge|TopEdge:case RightEdge|BottomEdge:return IDC_SIZENWSE;
+    default:return IDC_SIZENESW;
+    }
+}
+RECT resizeRect(Sizing s,float scale) {
+    auto r=s.initial;
+    LONG dx=s.latest.x-s.start.x,dy=s.latest.y-s.start.y;
+    LONG mw=LONG(ceil(minW*scale)),mh=LONG(ceil(minH*scale));
+    if(s.edges&LeftEdge) r.left=clamp(r.left+dx,min(s.area.left,r.right-mw),r.right-mw);
+    if(s.edges&RightEdge) r.right=clamp(r.right+dx,r.left+mw,max(s.area.right,r.left+mw));
+    if(s.edges&TopEdge) r.top=clamp(r.top+dy,min(s.area.top,r.bottom-mh),r.bottom-mh);
+    if(s.edges&BottomEdge) r.bottom=clamp(r.bottom+dy,r.top+mh,max(s.area.bottom,r.top+mh));
+    return r;
+}
+void fitWorkArea(POINT monitor,float desiredW,float desiredH,bool recenter) {
+    auto a=workArea(monitor);
+    float availableW=float(a.right-a.left-8),availableH=float(a.bottom-a.top-8);
+    dpi=min({dpiAt(monitor),availableW/minW,availableH/minH});
+    width=clamp(desiredW,minW,max(minW,floor(availableW/dpi)));
+    height=clamp(desiredH,minH,max(minH,floor(availableH/dpi)));
+    if(recenter) center={(a.left+a.right)/2,(a.top+a.bottom)/2};
+    LONG dx=LONG(ceil(width*dpi/2)),dy=LONG(ceil(height*dpi/2));
+    center.x=clamp(center.x,a.left+dx,a.right-dx);
+    center.y=clamp(center.y,a.top+dy,a.bottom-dy);
+}
+void reflow() {
+    float fraction=limit>0?offset/limit:0;
+    Viewer old=viewer;
+    prepare();
+    offset=streaming() && following?limit:clamp(fraction*limit,0.f,limit);
+    if(old.active()) {
+        viewer=old;
+        viewer.pan=false;
+        viewer.bound();
+    }
+    paint();
+}
+void applyResize() {
+    if(!sizing.edges || !sizing.dirty) return;
+    sizing.dirty=false;
+    auto r=resizeRect(sizing,dpi);
+    if(surface.w==r.right-r.left && surface.h==r.bottom-r.top) return;
+    center={r.left+(r.right-r.left)/2,r.top+(r.bottom-r.top)/2};
+    width=(r.right-r.left)/dpi;
+    height=(r.bottom-r.top)/dpi;
+    reflow();
+}
+void saveSize() {
+    pref.resultWidth=int(round(width));
+    pref.resultHeight=int(round(height));
+    ui::save();
+}
+void togglePin() {
+    if(!window || closing) return;
+    if(SetWindowPos(window,pref.resultPinned?HWND_NOTOPMOST:HWND_TOPMOST,0,0,0,0,
+                    SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER)) {
+        pref.resultPinned=!pref.resultPinned;
+        ui::save();
+        paint();
+    }
+}
+LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    float x=GET_X_LPARAM(b)/dpi,y=GET_Y_LPARAM(b)/dpi;
+    int id=hit(x,y);
+    switch (m) {
+    case WM_CLOSE: fold();return 0;
+    case WM_DESTROY:
+        sizing={};moving=dragging=selecting=false;
+        ++ticket;
+        window=nullptr;key.clear();turn.clear();source={};
+        viewer={};pressed=0;layout.Reset();reply={};pages.clear();photos.clear();document={};
+        title.clear();subtitle.clear();closing=false;animation=0;
+        return 0;
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+        if(window && !moving && !sizing.edges && !animation && !closing)
+            PostMessageW(w,WM_APP+98,0,0);
+        return 0;
+    case WM_APP+98:
+        if(window==w && !moving && !sizing.edges && !closing) {
+            fitWorkArea(center,width,height,false);reflow();
+        }
+        return 0;
+    case WM_TIMER:
+        if(a==4) {
+            if(!streaming() || closing || !following || !easing) {KillTimer(w,4);return 0;}
+            offset+=(limit-offset)*.32f;
+            if(limit-offset<1) {offset=limit;easing=false;KillTimer(w,4);}
+            paint();return 0;
+        }
+        if(a==5) {
+            if(!live || closing){KillTimer(w,5);return 0;}
+            auto next=stats(max(0LL,ms()-liveStart),liveTokens);
+            bool changed=next!=subtitle;
+            subtitle=move(next);
+            if(changed || (pulseY>=offset && pulseY<offset+viewHeight())) paint();
+            return 0;
+        }
+        if(a==3) {applyResize();return 0;}
+        if (a==2) { KillTimer(w,2); copied=0; }
+        paint(); return 0;
+    case WM_KEYDOWN:
+        if(sizing.edges || moving) return 0;
+        if(a=='P' && GetKeyState(VK_CONTROL)<0) {
+            if(!(b & (1LL<<30))) togglePin();
+            return 0;
+        }
+        if(viewer.active()) {
+            if(a==VK_ESCAPE) viewer={};
+            else if(a==VK_LEFT || a==VK_RIGHT) viewer.show(viewer.index+(a==VK_LEFT?-1:1));
+            else if(a==VK_ADD || a==VK_OEM_PLUS) viewer.magnify(1.25f);
+            else if(a==VK_SUBTRACT || a==VK_OEM_MINUS) viewer.magnify(.8f);
+            else if(a=='0' || a==VK_HOME) viewer.show(viewer.index);
+            hover=0;paint();return 0;
+        }
+        if(!live && (a==VK_LEFT || a==VK_RIGHT)) {selectPage(indexNow+(a==VK_LEFT?1:-1));return 0;}
+        if (a==VK_ESCAPE) fold();
+        else if (a==VK_NEXT || a==VK_DOWN) scroll(offset+(a==VK_NEXT?viewHeight()*.85f:32));
+        else if (a==VK_PRIOR || a==VK_UP) scroll(offset-(a==VK_PRIOR?viewHeight()*.85f:32));
+        else if (a==VK_HOME) scroll(0);
+        else if (a==VK_END) scroll(limit);
+        else if (a=='A' && GetKeyState(VK_CONTROL)<0) {anchor=0;caret=UINT32(document.text.size());paint();}
+        else if (a=='C' && GetKeyState(VK_CONTROL)<0 && anchor!=caret)
+            copyText(document.selection(min(anchor,caret),max(anchor,caret)));
+        return 0;
+    case WM_MOUSEWHEEL:
+        if(viewer.active()) {
+            POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+            ScreenToClient(w,&pt);
+            viewer.magnify(powf(1.2f,float(GET_WHEEL_DELTA_WPARAM(a))/WHEEL_DELTA),pt.x/dpi,pt.y/dpi);
+            paint();return 0;
+        }
+        scroll(offset-GET_WHEEL_DELTA_WPARAM(a)*76.f/WHEEL_DELTA); return 0;
+    case WM_LBUTTONDBLCLK:
+        if(!animation && !closing && !id && y<48 && !edgesAt(x,y)) {
+            fitWorkArea(center,defaultW,defaultH,false);saveSize();reflow();return 0;
+        }
+        [[fallthrough]];
+    case WM_LBUTTONDOWN:
+        if (closing || animation) return 0;
+        if(int edges=edgesAt(x,y)) {
+            sizing.edges=edges;
+            GetWindowRect(w,&sizing.initial);
+            sizing.area=workArea(center);
+            sizing.start=sizing.latest=cursor();
+            SetCapture(w);
+            SetTimer(w,3,25,nullptr);
+            return 0;
+        }
+        if(id==pinButton) {togglePin();return 0;}
+        if(!id && y<46 && viewer.active()) {
+            moving=true;dragStart=cursor();startCenter=center;SetCapture(w);return 0;
+        }
+        if(viewer.active()) {
+            if(id==11) viewer={};
+            else if(id==12 || id==13) viewer.show(viewer.index+(id==12?-1:1));
+            else if(id==14 || id==15) viewer.magnify(id==14?.8f:1.25f);
+            else if(id==16) viewer.show(viewer.index);
+            else if(id==17) {
+                viewer.pan=true;viewer.dx=x-viewer.x;viewer.dy=y-viewer.y;SetCapture(w);
+            }
+            paint();return 0;
+        }
+        if(id>=copyBase) {pressed=id;SetCapture(w);return 0;}
+        if (id==1) {fold();return 0;}
+
+        if(!id && y<96){
+            moving=true;dragStart=cursor();startCenter=center;SetCapture(w);return 0;
+        }
+        if(id==8 || id==9) {selectPage(indexNow+(id==8?1:-1));return 0;}
+        if(id==2 && pref.navigate) {
+            if(auto p=pets::findId(turn);p && p->pinKey()==pins::store.canonical(key)) {
+                pets::restAfterResult(*p);
+                pets::activate(*p);
+                fold();
+            }
+            return 0;
+        }
+        if(id==3) {copyText(reply.body);copied=id;SetTimer(w,2,1400,nullptr);paint();return 0;}
+        if(id==trailButton) {
+            if(streaming()) {if(expanded){expanded=false;prepare();}followLatest();}
+            else {showTrail=!showTrail;prepare();}
+            paint();return 0;
+        }
+        if(id==4) {
+            expanded=!expanded;prepare();
+            if(streaming()){easing=false;following=!expanded;unread=false;if(following) offset=limit;}
+            paint();return 0;
+        }
+        if (id==5) {
+            dragging=true;
+            grab=y>=top() && y<=top()+thumb ? y-top() : thumb/2;
+            SetCapture(w);
+            scroll((y-contentY-grab)*limit/(viewHeight()-thumb));
+        }
+        if (id==6) {
+            SetFocus(w); SetCapture(w);
+            if(streaming()) easing=false;
+            selecting=true;
+            anchor=caret=position(x,y);
+            paint();
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if(pressed) {
+            bool accept=id==pressed && GetCapture()==w && !closing;
+            pressed=0;
+            if(GetCapture()==w) ReleaseCapture();
+            if(!accept) return 0;
+            if(id>=photoBase) viewer.show(id-photoBase);
+            else if(id>=linkBase) {
+                auto link=document.links[id-linkBase];
+                if(!link.open()) {copied=-1;SetTimer(w,2,2400,nullptr);}
+            }else {
+                copyText(document.blocks[id-copyBase].source);
+                copied=id;SetTimer(w,2,1400,nullptr);
+            }
+            hover=0;paint();return 0;
+        }
+        [[fallthrough]];
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        if(sizing.edges) {
+            KillTimer(w,3);
+            applyResize();
+            sizing={};
+            saveSize();
+        }
+        if(moving) {
+            auto before=dpi;
+            auto previous=center;
+            fitWorkArea(center,width,height,false);
+            if(before!=dpi || previous.x!=center.x || previous.y!=center.y) reflow();
+        }
+        pressed=0;viewer.pan=false;
+        moving=selecting=dragging=false;
+        if(GetCapture()==w) ReleaseCapture();
+        return 0;
+    case WM_MOUSELEAVE: hover=0; paint(); return 0;
+    case WM_MOUSEMOVE: {
+        TRACKMOUSEEVENT ev{sizeof ev,TME_LEAVE,w};
+        TrackMouseEvent(&ev);
+        if(sizing.edges) {
+            sizing.latest=cursor();sizing.dirty=true;
+            SetCursor(LoadCursorW(nullptr,sizeCursor(sizing.edges)));return 0;
+        }
+        if(!moving && !selecting && !dragging && !viewer.pan && !pressed) {
+            if(int edges=edgesAt(x,y)) {
+                SetCursor(LoadCursorW(nullptr,sizeCursor(edges)));
+                if(hover){hover=0;paint();}
+                return 0;
+            }
+        }
+        if(viewer.active() && !moving) {
+            SetCursor(LoadCursorW(nullptr,viewer.pan?IDC_SIZEALL:id?IDC_HAND:IDC_ARROW));
+            if(viewer.pan) {viewer.x=x-viewer.dx;viewer.y=y-viewer.dy;viewer.bound();paint();}
+            else if(hover!=id){hover=id;paint();}
+            return 0;
+        }
+        SetCursor(LoadCursorW(nullptr,moving || (!id && y<101)?IDC_SIZEALL:id==6?IDC_IBEAM:id?IDC_HAND:IDC_ARROW));
+        if (moving) {
+            auto q=cursor();
+            auto area=workArea(q);
+            auto half=surface.w/2;
+            LONG left=clamp<LONG>(startCenter.x+q.x-dragStart.x-half,area.left-half,area.right-half);
+            LONG topY=clamp<LONG>(startCenter.y+q.y-dragStart.y-surface.h/2,area.top,area.bottom-64);
+            center={left+half,topY+surface.h/2};
+            SetWindowPos(w,nullptr,left,topY,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+            return 0;
+        }
+        if (dragging && limit) scroll((y-contentY-grab)*limit/(viewHeight()-thumb));
+        else if (selecting && layout) {
+            if (y<contentY || y>contentY+viewHeight()) offset=clamp(offset+(y<contentY?-14:14),0.f,limit);
+            caret=position(x,y);paint();
+        } else if (hover!=id) { hover=id; paint(); }
+        return 0;
+    }
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+
+void example() {
+    title=who?tr(L"Release notes",L"版本說明"):tr(L"AI Monitor workspace",L"AI Monitor 工作區");
+    reply.prompt=tr(L"Compare both builds and show the reporting code.",L"請比較兩次建置結果，並附上產生報告的程式碼。");
+    reply.body=tr(L"## Build report\n| Version | Checks | Result |\n|---|---|---|\n| Preview 3 | 697 | Passed |\n| Preview 3.1 | 727 | Passed |\n",
+                  L"## 建置報告\n| 版本 | 自我測試 | 結果 |\n|---|---|---|\n| Preview 3 | 697 | 通過 |\n| Preview 3.1 | 727 | 通過 |\n");
+    reply.body+=L"```python\ndef report(count):\n    return f\"{count} checks passed\"\n\nprint(report(727))\n```\n";
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr,exe,MAX_PATH);
+    W guide=testing?L"C:/AIMonitor/START-HERE.md":(fs::path(exe).parent_path()/L"START-HERE.md").wstring();
+    reply.body+=L"[START-HERE.md]("+guide+L")";
+    if(demo || testing) {
+        photos.clear();
+        for(int n=0;n<2;++n) {
+            Surface sample;
+            sample.begin(960,400);
+            tokenbar::glass(960,400,32,false,true);
+            auto accent=tokenbar::accent(n);
+            label(n?L"Claude Code":L"Codex",42,24,670,70,accent,34,true);
+            label(tr(L"Task usage",L"任務用量"),42,94,670,65,ink,27,true);
+            for(int k=0;k<14;++k) {
+                float h=38.f+float(((k+5)*(k+3+n*2)*19)%149);
+                rect(44+k*63.f,354-h,39,h,10,accent,.38f+.04f*k);
+            }
+            sample.finish();
+            Photo picture;
+            picture.path=n?L"demo-claude":L"demo-codex";
+            auto &b=picture.image;
+            b.w=960;b.h=400;sample.copyPixels(b.pixels);b.upload();
+            photos.push_back(move(picture));
+            reply.body+=n?L"\n![Claude Code](demo-claude)":L"\n![Codex](demo-codex)";
+        }
+    }
+    pages={{"latest","",reply.prompt,L"9 s   ·   2,800 tokens"},{"older","",tr(L"Check the build.",L"請檢查建置結果。"),L"4 s   ·   950 tokens"}};
+    indexNow=0;
+}
+void applyPage(Reply result,vector<Photo> pics,bool initial) {
+    loading=false;
+    if(initial && result.trail.rows.empty() && (result.resultId.empty() || result.resultId==turn))
+        if(auto p=pets::findId(turn);p && p->e.conversation==session && p->e.who==who)
+            result.trail=p->timeline;
+    reply=move(result);
+    photos=move(pics);
+    for(auto &p:photos) {
+        try{p.image.upload();}catch(...){p.path.clear();}
+        vector<DWORD>().swap(p.image.pixels);
+    }
+    if(initial && !reply.name.empty()) title=reply.name;
+    if(initial && !reply.match && source.id.starts_with("rest:")) {
+        // Do not label another task's prompt as the latest reply on read failure.
+        pages.insert(pages.begin(),{source.id,source.conversation,{},{}});
+    }
+    if(initial && !reply.resultId.empty()) {
+        auto it=find_if(pages.begin(),pages.end(),[](auto &p){return p.id==reply.resultId;});
+        if(it!=pages.end()) indexNow=int(it-pages.begin());
+        else pages.insert(pages.begin(),{reply.resultId,reply.session,reply.prompt,subtitle});
+    }
+    if(indexNow<int(pages.size()) && !live) {
+        auto &p=pages[indexNow];
+        if(reply.prompt.empty()) reply.prompt=p.prompt;
+        if(!p.stats.empty()) subtitle=p.stats;
+    }
+    if(!reply.context.model.empty()) context=reply.context;
+    if(reply.match && initial && reply.resultId.empty() && !pages.empty()) pages.clear();
+    if(window) SetWindowTextW(window,title.c_str());
+    prepare();paint();
+}
+void requestPage(Event e,set<S> ids,bool initial) {
+    auto job=++ticket;
+    loading=true;reply={};photos.clear();expanded=false;copied=0;
+    prepare();
+    thread([e=move(e),ids=move(ids),job,initial] {
+        Reply result;
+        vector<Photo> pics;
+        try {
+            result=fetch(e,ids,job);
+            if(ticket==job && result.body.find(L"](")!=W::npos) pics=pictures(result.body,job);
+        }catch(...) {}
+        if(ticket!=job) return;
+        post([result=move(result),pics=move(pics),job,initial]() mutable {
+            if(window && ticket==job) applyPage(move(result),move(pics),initial);
+        });
+    }).detach();
+}
+void selectPage(int next) {
+    if(live || next<0 || next>=int(pages.size()) || next==indexNow || closing) return;
+    resetTrail();
+    reply.trail={};
+    indexNow=next;photos.clear();
+    auto &page=pages[next];
+    context={};subtitle=page.stats;expanded=false;copied=0;
+    if(demo || testing || turn.starts_with("sample-")) {
+        if(next==0) example();
+        else {
+            reply.prompt=page.prompt;
+            reply.body=tr(L"## Build complete\n\nAll checks passed.",L"## 建置完成\n\n所有檢查皆已通過。");
+        }
+        prepare();paint();return;
+    }
+    Event e=source;
+    e.id=page.id;e.phase=Done;e.conversation=page.session;
+    if(e.conversation!=source.conversation) e.transcript.clear();
+    requestPage(e,{page.session},false);paint();
+}
+void load(pets::Pet &p) {
+    ++ticket;
+    resetTrail();
+    if(window) KillTimer(window,5);
+    source=p.e;
+    session=p.e.conversation;
+    pendingQuestion=p.e.query;
+    context=p.e.context;
+    turn=p.e.id;
+    who=p.e.who;
+    external=pref.navigate && p.e.target.kind!=nav::Kind::None && !demo && !testing;
+    live=!p.finished && !p.sleeping();
+    subtitle=stats(p.e.duration,p.e.tokens);
+    auto &store=pins::store;
+    title=store.titles.contains(key)?store.titles.at(key):p.e.task;
+    if(title.empty()) title=wide(p.e.conversation.empty()?key:p.e.conversation);
+    reply={};photos.clear();expanded=false;loading=false;pages.clear();indexNow=0;
+    waiting=live && p.e.phase==Wait;
+    if(live) {
+        liveStart=p.taskStarted?p.taskStarted:ms();
+        liveTokens=p.e.tokens;
+        subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
+        if(window) SetTimer(window,5,125,nullptr);
+        reply.trail=p.timeline;
+        reply.prompt=p.e.task;
+        reply.body=p.e.summary;
+        if(waiting && reply.body.empty()) reply.body=tr(L"Review this request in the original conversation.",L"請前往原始對話確認這次的要求。");
+        prepare();
+        if(streaming()) offset=limit;
+        return;
+    }
+    if(demo || testing || turn.starts_with("sample-")) {
+        example();reply.trail=p.timeline;prepare();return;
+    }
+    auto ids=store.sessions(key);
+    if(!session.empty() && !session.starts_with("local_")) ids.insert(session);
+    buildPages(source,ids);
+    if(!turn.starts_with("rest:") && source.phase==Done) {
+        auto it=find_if(pages.begin(),pages.end(),[](auto &page){return page.id==turn;});
+        if(it==pages.end()) pages.insert(pages.begin(),{turn,session,p.e.task,subtitle});
+        else indexNow=int(it-pages.begin());
+    }
+    requestPage(source,move(ids),true);
+}
+void open(pets::Pet &p) {
+    if (p.exitAt) return;
+    auto next=p.pinKey();
+    if (p.e.id.starts_with("sample-")) next=p.e.id;
+    if (!pref.integratedChat || next.empty() || p.e.id.starts_with("chat:") ||
+        p.e.id.starts_with("gallery-publication-")) { pets::activate(p); return; }
+    if (closing) close();
+    if (window && turn==p.e.id && key==next) {
+        SetForegroundWindow(window); SetFocus(window); pets::restAfterResult(p); return;
+    }
+    origin=p.at;
+    origin.y -= p.px(48);
+    if(!window) fitWorkArea(origin,float(pref.resultWidth),float(pref.resultHeight),true);
+    if (!window) window=CreateWindowExW((pref.resultPinned?WS_EX_TOPMOST:0)|WS_EX_LAYERED|WS_EX_TOOLWINDOW,klass,L"AI Monitor",
+        WS_POPUP,0,0,1,1,host,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) return;
+    bool switching=IsWindowVisible(window);
+    key=next;
+    SetWindowTextW(window,L"AI Monitor");
+    hover=0;copied=0;moving=false;
+    load(p);
+    SetWindowTextW(window,title.c_str());
+    animation=switching?0:ms();
+    if(switching) KillTimer(window,1);
+    else if (!SetTimer(window,1,15,nullptr)) animation=0;
+    paint();
+    SetForegroundWindow(window);
+    pets::restAfterResult(p);
+}
+void change(const Event &e) {
+    if (!window || closing || !e.parent.empty()) return;
+    if(!e.update.empty()) {
+        if(e.id==turn && e.conversation==session && who==e.who) appendUpdate(e);
+        return;
+    }
+    if (e.id==turn && e.phase==Detach) {
+        external=false;
+        paint();
+        return;
+    }
+    if (e.id==turn && e.conversation==session && !who && e.context.used>=0 &&
+        (context.used!=e.context.used || context.capacity!=e.context.capacity || context.model!=e.context.model)) {
+        context=e.context;
+        paint();
+    }
+    if (!waiting && (e.phase==Work || e.phase==Guide)) {
+        if(live && turn==e.id) {
+            if(e.tokens>=0) liveTokens=e.tokens;
+            subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
+            if(!e.summary.empty() && reply.body!=e.summary) {reply.body=e.summary;prepare();}
+            paint();
+        }
+        return;
+    }
+    if (auto p=pets::findId(e.id);p && !p->mini && (p->pinKey()==pins::store.canonical(key) || p->e.id==key)) {
+        if (turn == e.id && !live && e.phase >= Done) return;
+        if (turn == e.id && waiting && e.phase == Wait && e.query==pendingQuestion &&
+            (e.summary.empty() || e.summary == reply.body)) return;
+
+        load(*p);
+        paint();
+    }
+}
+void dismiss(S id, unsigned long long generation) {
+    if (auto p=pets::findId(id);p && p->generation==generation) {
+        if (window && turn==id) fold();
+        if (p->finished) pins::confirmResult(p->e);
+        p->leave();
+    }
+}
+} // namespace integrated
+

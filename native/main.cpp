@@ -15,9 +15,13 @@
 #include "pins.hpp"
 #include "glass_ui.hpp"
 #include "panel.hpp"
+namespace integrated { void close(); }
 #include "input.hpp"
 #include "companions.hpp"
 #include "tokenbar.hpp"
+#include "draft.hpp"
+#include "integrated.hpp"
+#include "pet_menu.hpp"
 #include "creator.hpp"
 #include "manager.hpp"
 #include "creator_ui.hpp"
@@ -115,6 +119,12 @@ void sample(bool timed = true) {
     if (timed)
         SetTimer(host, 5, 200, nullptr);
 }
+void sampleProgress(bool claude,W message) {
+    Event e{claude,Work,claude?"sample-B":"sample-A",{},claude?"demo-claude":"demo-codex"};
+    e.update=move(message);
+    e.updateAt=epoch();
+    activity(move(e));
+}
 void sampleTick(LL t) {
     if (!pref.pets) {
         KillTimer(host, 5);
@@ -123,21 +133,31 @@ void sampleTick(LL t) {
     }
     if (t > 1400 && sampleStep == 0) {
         activity({1, Begin, "sample-B", {}, "demo-claude"});
+        sampleProgress(false,tr(L"I'm comparing the two builds and checking the test reports.",L"我正在比對兩個版本，檢查測試報告。"));
         sampleStep++;
     }
     if (t > 3000 && sampleStep == 1) {
         activity({0, Begin, "sample-child", "sample-A"});
+        sampleProgress(true,tr(L"I've collected the results. I'll check which format you prefer.",L"已彙整測試結果，接下來會確認你偏好的報告格式。"));
+        sampleProgress(false,tr(L"I found 30 additional checks. I'll verify the totals.",L"找到新增的 30 項檢查，我會再確認總數。"));
         sampleStep++;
     }
     if (t > 5000 && sampleStep == 2) {
         activity({1, Guide, "sample-B"});
         sampleStep++;
     }
-    if (t > 7500 && sampleStep == 3) {
-        activity({0, Done, "sample-child", "sample-A", {}, {}, 1400});
+    if (t > 5600 && sampleStep == 3) {
+        activity({1, Wait, "sample-B", {}, "demo-claude",
+                  tr(L"Which format would you like for the report?\n\n   •   Short summary\n   •   Detailed review",
+                     L"希望用哪種格式整理報告？\n\n   •   重點摘要\n   •   完整分析")});
         sampleStep++;
     }
-    if (t > 9400 && sampleStep == 4) {
+    if (t > 7500 && (sampleStep == 3 || sampleStep == 4)) {
+        activity({0, Done, "sample-child", "sample-A", {}, {}, 1400});
+        sampleProgress(false,tr(L"All checks passed. I'm preparing the comparison table.",L"所有檢查都已通過，正在整理比較表。"));
+        sampleStep = 5;
+    }
+    if (t > 9400 && sampleStep == 5) {
         activity({0, Done, "sample-A", {}, {}, tr(L"Demo · Tests passed.", L"示範任務 · 已完成測試。"), 2800, t});
         sampleStep++;
     }
@@ -368,7 +388,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 };
                 auto foreground = GetForegroundWindow();
                 auto selectedBefore = v.selected;
-                moveDial(0, tokenbar::weeklyRadius);
+                moveDial(0, tokenbar::quotaRadius);
                 auto tip = tokenbar::quotaTip::handle;
                 auto &frame = tokenbar::quotaTip::displayed;
                 constexpr DWORD tipFlags = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
@@ -376,19 +396,19 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(tip && IsWindowVisible(tip) && GetWindow(tip, GW_OWNER) == bar &&
                          (GetWindowLongPtrW(tip, GWL_EXSTYLE) & tipFlags) == tipFlags &&
                          GetWindowRect(tip, &tipBounds) && tipBounds.right <= railRect.left &&
-                         frame.hit.who == 0 && frame.hit.period == 1 && frame.rows[1].percent == L"54%" &&
+                         frame.hit.who == 0 && frame.hit.period == 0 && frame.rows[0].percent == L"73%" && frame.rows[1].percent == L"54%" &&
                          frame.rows[1].primary == date(quotas[0].period[1].reset),
-                     "Weekly hover shows an owned, transparent Codex tip beside the rail");
+                     "Five-hour hover shows an owned, transparent Codex tip beside the rail");
                 auto savedReset = quotas[0].period[1].reset;
                 quotas[0].period[1].reset += 3600;
                 tokenbar::historyChanged();
                 test(frame.rows[1].primary == date(savedReset + 3600), "Reset updates even with the same percentage");
                 quotas[0].period[1].reset = savedReset;
-                moveDial(1, tokenbar::shortRadius);
+                moveDial(1, 0.f);
                 test(IsWindowVisible(tip) && frame.hit.who == 1 && frame.hit.period == 0 &&
                          frame.rows[0].percent == L"61%" && frame.rows[0].primary == date(quotas[1].period[0].reset) &&
                          !v.expanded && v.selected == selectedBefore && GetForegroundWindow() == foreground,
-                     "Claude inner ring switches provider without taking focus or changing conversation");
+                     "Claude dial center switches provider without taking focus or changing conversation");
                 moveDial(1, 31);
                 test(!IsWindowVisible(tip), "Leaving the circle inside the rail immediately hides its tip");
                 moveDial(0, 0);
@@ -405,7 +425,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                          GetWindowRect(bar, &initial) && initial.left < railRect.left &&
                          initial.right == railRect.right && !IsWindowVisible(tip),
                      "Initial hover presents the full sheet in the first mouse message");
-                moveDial(0, tokenbar::weeklyRadius);
+                moveDial(0, tokenbar::quotaRadius);
                 test(!v.expanded && IsWindowVisible(tip),
                      "Entering quotas immediately replaces task details");
                 int lastSlot = min(2, v.capacity - 1);
@@ -447,7 +467,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         --usage.count;
                     }
                 }
-                moveDial(0, tokenbar::shortRadius);
+                moveDial(0, 0.f);
                 RECT collapsed{};
                 test(!v.expanded && GetWindowRect(bar, &collapsed) &&
                          collapsed.left == railRect.left && IsWindowVisible(tip) && frame.hit.who == 0 &&
@@ -458,8 +478,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(!v.expanded && !IsWindowVisible(tip), "Empty quota space hides both details and tip");
                 for (int i = 0; i < 4; ++i) {
                     moveRow(i % v.capacity);
-                    moveDial(i % 2, tokenbar::shortRadius);
-                    moveDial(1 - i % 2, tokenbar::weeklyRadius);
+                    moveDial(i % 2, 0.f);
+                    moveDial(1 - i % 2, tokenbar::quotaRadius);
                 }
                 moveRow(0);
                 SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
@@ -515,7 +535,34 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         test(IsWindowVisible(p->body) && !p->card && !p->nextAlarm, "Sleep needs no result card");
                         SendMessageW(p->body, WM_LBUTTONDOWN, MK_LBUTTON, 0);
                         SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
-                        moveDial(0, tokenbar::shortRadius);
+                        SendMessageW(p->body, WM_TIMER, 1, 0);
+                        test(p->sleeping() && !p->exitAt && !p->request, "Single click leaves sleeper in place");
+                        SendMessageW(p->body, WM_LBUTTONDOWN, MK_LBUTTON, 0);
+                        SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                        SendMessageW(p->body, WM_LBUTTONDBLCLK, MK_LBUTTON, 0);
+                        SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
+                        test(integrated::window && !p->exitAt, "Double click opens integrated chat for sleeper");
+                        integrated::close();
+                        SendMessageW(p->body,WM_RBUTTONUP,0,0);
+                        test(petMenu::window && IsWindowVisible(petMenu::window) && tokenbar::view.popup,
+                             "Right click opens glass menu");
+                        SendMessageW(petMenu::window,WM_KEYDOWN,VK_DOWN,0);
+                        test(petMenu::state.keyboard && petMenu::state.hot==0,"Keyboard focuses put away");
+                        SendMessageW(petMenu::window,WM_KEYDOWN,VK_ESCAPE,0);
+                        test(!petMenu::window && !tokenbar::view.popup && !p->exitAt,"Escape keeps companion");
+                        SendMessageW(p->body,WM_RBUTTONUP,0,0);
+                        SendMessageW(petMenu::window,WM_LBUTTONDOWN,0,MAKELPARAM(-4,-4));
+                        test(!petMenu::window && !p->exitAt,"Outside click cancels menu");
+                        SendMessageW(p->body,WM_RBUTTONUP,0,0);
+                        auto menuPoint=MAKELPARAM(int(34*petMenu::state.scale),int(23*petMenu::state.scale));
+                        SendMessageW(petMenu::window,WM_MOUSEMOVE,0,menuPoint);
+                        test(petMenu::state.hot==0,"Pointer highlights put away");
+                        SendMessageW(petMenu::window,WM_LBUTTONDOWN,MK_LBUTTON,menuPoint);
+                        SendMessageW(petMenu::window,WM_LBUTTONUP,0,menuPoint);
+                        test(!petMenu::window && !tokenbar::view.popup,"Menu closes on selection");
+                        test(p->exitAt && (GetClassLongPtrW(p->body, GCL_STYLE) & CS_DBLCLKS),
+                             "Put away recalls sleeper without navigation");
+                        moveDial(0, 0.f);
                         pets::frame(*p, p->exitAt + 1370);
                         RECT landed{};
                         test(p->returnKey == key && !v.expanded && GetWindowRect(p->body, &landed) &&
@@ -536,20 +583,56 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 pets::notes();
                 auto returning = pets::findId("return-test");
                 if (returning && returning->card) {
+                    SendMessageW(returning->card, WM_MOUSEMOVE, 0, MAKELPARAM(returning->px(219), returning->px(21)));
+                    pets::notes();
+                    test(returning->readingCard && returning->overClose && !returning->dirty,
+                         "Glass result hover updates the close affordance");
+                    SendMessageW(returning->card, WM_MOUSELEAVE, 0, 0);
+                    pets::notes();
+                    test(!returning->readingCard && !returning->overClose && !returning->exitAt,
+                         "Leaving restores the glass without dismissing the pet");
+                    auto completedKey = pins::store.items.front().key;
+                    moveRow(0);
+                    test(v.dwell.turn == "return-test" && v.pulseMs, "Completed card arms read timer");
+                    moveDial(0, 0.f);
+                    test(v.dwell.turn.empty() && pins::store.pendingTurn(completedKey) == "return-test",
+                         "Moving to quota cancels dwell without acknowledging");
+                    moveRow(0);
+                    auto detail = MAKELPARAM(lround(95 * v.zoom * v.dpi),
+                                             lround((v.detailY + 106 * v.zoom) * v.dpi));
+                    const LL since = v.dwell.since;
+                    SendMessageW(bar, WM_MOUSEMOVE, 0, detail);
+                    tokenbar::readAt(detail, since + 1999);
+                    test(pins::store.pendingTurn(completedKey) == "return-test", "Quick preview is still unread");
+                    tokenbar::readAt(detail, since + 2000);
+                    tokenbar::refresh();
+                    test(pins::store.pendingTurn(completedKey).empty() && !v.pulseMs &&
+                             !returning->exitAt && returning->sleeping() && !IsWindowVisible(returning->card),
+                         "Reading details sleeps the same pet and stops pulse");
+                    moveDial(1, 31);
                     auto close = MAKELPARAM(returning->px(219), returning->px(21));
                     SendMessageW(returning->card, WM_LBUTTONDOWN, MK_LBUTTON, close);
                     activity({0, Begin, "return-next", {}, returnId});
                     SendMessageW(returning->card, WM_LBUTTONUP, 0, close);
-                    test(pets::findId("return-next") == returning && !returning->exitAt && !returning->finished,
-                         "A previous result's close gesture cannot dismiss a new turn");
+                    test(pets::findId("return-next") == returning && !returning->exitAt && !returning->finished &&
+                             returning->guide && !returning->hello && !returning->sleeping(),
+                         "Reading then prompting wakes the same pet and ignores a stale close gesture");
                     activity({0, Done, "return-next", {}, returnId, L"OK", 210, 320});
                     pets::notes();
+                    test(pins::store.pendingTurn(completedKey) == "return-next", "Next turn has its own reminder");
                     SendMessageW(returning->card, WM_LBUTTONDOWN, MK_LBUTTON, close);
                     SendMessageW(returning->card, WM_LBUTTONUP, 0, close);
+                    test(pins::store.pendingTurn(completedKey).empty() && !returning->exitAt &&
+                             returning->sleeping() && !IsWindowVisible(returning->card) && !returning->nextAlarm,
+                         "X acknowledges the result and sleeps without a return flight");
+                    for (auto msg : {WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP})
+                        SendMessageW(returning->body, msg, 0, 0);
+                    integrated::close();
+                    integrated::dismiss(returning->e.id, returning->generation);
                     pets::frame(*returning, returning->exitAt + 900);
                 }
                 test(returning && returning->exitAt && returning->returnKey == pins::store.items.front().key,
-                     "Completed pet targets its card when dismissed with X");
+                     "Dismissed pet targets its visible card");
                 SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), lowerWheel);
                 if (returning)
                     pets::frame(*returning, returning->exitAt + 1000);
@@ -561,7 +644,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(!tokenbar::cardCenter(pins::store.items[0].key, hiddenCard),
                      "Off-screen pin cannot receive a companion");
                 SendMessageW(bar, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), lowerWheel);
-                moveDial(0, tokenbar::shortRadius);
+                moveDial(0, 0.f);
                 press(manager::option(ui::BarQuota));
                 test(!pref.barQuota && tokenbar::Scrollbar{}.top == topBefore && !IsWindowVisible(tip),
                      "Hiding quotas restores rail space and dismisses its tip");
@@ -591,7 +674,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 SendMessageW(bar, WM_TIMER, tokenbar::Leave, 0);
                 test(pins::store.locked && tokenbar::view.expanded, "Lock keeps details visible");
                 press(manager::option(ui::BarQuota));
-                moveDial(1, tokenbar::weeklyRadius);
+                moveDial(1, tokenbar::quotaRadius);
                 test(IsWindowVisible(tip) && v.expanded && pins::store.locked && v.selected == mock,
                      "Quota hover preserves locked details");
                 SendMessageW(bar, WM_MOUSELEAVE, 0, 0);
@@ -787,6 +870,11 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 press(manager::TabGeneral);
                 press(manager::option(ui::English));
                 test(!zh(), "Language");
+                test(pref.integratedChat, "Integrated chat enabled by default");
+                press(manager::option(ui::IntegratedChat));
+                test(!pref.integratedChat, "Integrated chat can be disabled");
+                press(manager::option(ui::IntegratedChat));
+                test(pref.integratedChat, "Integrated chat can be re-enabled");
                 bool oldNavigation = pref.navigate;
                 press(manager::option(ui::OpenConversation));
                 test(pref.navigate != oldNavigation, "Navigation toggle");
@@ -959,21 +1047,45 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(root && mini, "Live parent and helper");
                 test(root && mini && root->art == mini->art, "Shared pack for parent and mini");
                 if (root && mini) {
+                    integrated::open(*root);
+                    test(!GetWindow(integrated::window,GW_CHILD),"Results window has no composer");
+                    sampleProgress(false,L"Checking");
+                    sampleProgress(false,L"Checking");
+                    auto count=integrated::reply.trail.rows.size();
+                    test(count && count==root->timeline.rows.size() && integrated::document.text.ends_with(L"Checking\n"),"Live narration and open-mid-task replay");
+                    sampleProgress(false,W(1500,L'字'));
+                    SendMessageW(integrated::window,WM_KEYDOWN,VK_HOME,0);
+                    sampleProgress(false,L"Another update");
+                    test(integrated::unread && integrated::offset==0 && integrated::reply.trail.rows.size()==count+2,"Manual scroll pauses auto follow");
+                    SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(int((integrated::width-110)*integrated::dpi),int(115*integrated::dpi)));
+                    for(int n=0;n<30;++n) SendMessageW(integrated::window,WM_TIMER,4,0);
+                    test(!integrated::unread && integrated::following && integrated::limit>0 && integrated::offset==integrated::limit,"Jump to latest");
+                    activity({0, Wait, "sample-A", {}, "demo-codex", L"Which format?"});
+                    test(integrated::waiting && integrated::reply.body == L"Which format?", "Show live question");
+                    activity({0, Work, "sample-A", {}, "demo-codex"});
+                    test(!integrated::waiting && integrated::live && integrated::document.text.ends_with(L"Another update\n"),"Return to live status after question");
+                    integrated::close();
                     root->e.target.kind = nav::Kind::Codex;
                     SendMessageW(mini->body, WM_LBUTTONDOWN, 0, 0);
                     test(!mini->lift.pressed, "Helper stays attached");
                     SendMessageW(mini->body, WM_LBUTTONUP, 0, 0);
-                    test(root->request == 1 && mini->request == 0 && !root->exitAt,
+                    test(!root->request && root->hello && mini->request == 0 && !root->exitAt,
                          "Helper routes to working parent");
                 }
             }
             if (step == 9) {
                 test(pets::pool.size() == 3, "Helper");
                 KillTimer(host, 5);
-                activity({0, Done, "sample-A", {}, {}, L"OK", 100, 1200});
+                if(auto pet=pets::findId("sample-A")) integrated::open(*pet);
+                    activity({0,Done,"sample-A",{},"demo-codex",L"OK",100,1200});
+                    test(!integrated::live && !integrated::showTrail && integrated::document.text.find(L"Another update")==W::npos,"Completion collapses narration");
+                    SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(int((integrated::width-110)*integrated::dpi),int(115*integrated::dpi)));
+                    test(integrated::showTrail && integrated::document.text.find(L"Another update")!=W::npos,"Expand completed timeline");
+                integrated::close();
                 activity({1, Done, "sample-B", {}, {}, L"OK", 100, 1200});
             }
             if (step == 11) {
+                pref.integratedChat = false;
                 RECT r[2]{};
                 for (int i = 0; i < 2; i++) {
                     auto p = pets::findId(i ? "sample-B" : "sample-A");
@@ -985,24 +1097,110 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         test(p->pressedClose == bool(i), "Close hit region");
                         SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
                         if (i)
-                            test(p->exitAt > 0 && !p->request, "X dismisses without navigation");
+                            test(!p->exitAt && p->sleeping() && !p->request, "X sleeps without navigation");
                         else {
                             SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
                             SendMessageW(p->card, WM_LBUTTONUP, 0, hit);
-                            test(p->request == 2 && !p->exitAt, "Result dispatches only once on double click");
+                            test(p->request == 1 && !p->exitAt, "Result dispatches only once on double click");
                         }
                     }
                 }
                 test(!intersects(r[0], r[1]), "Layout");
             }
             if (step == 13) {
+                pref.integratedChat = true;
                 auto p = pets::findId("sample-A");
                 test(p && !p->navigating && !p->exitAt && !p->notice.empty(), "Failed open keeps card");
                 if (p) {
                     pets::receive(*p, nav::Result::Requested, true);
-                    test(p->exitAt && !IsWindowVisible(p->card) && IsWindowVisible(p->body),
-                         "Accepted retry hides result and starts return flight");
+                    test(!p->exitAt && p->sleeping() && !IsWindowVisible(p->card) && IsWindowVisible(p->body),
+                         "Accepted retry hides result and leaves sleeping body");
                 }
+                for (auto id : {"sample-A", "sample-B"}) {
+                    auto pet = pets::findId(id);
+                    if (!pet) continue;
+                    auto requests = pet->request;
+                    for (auto msg : {WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_LBUTTONUP})
+                        SendMessageW(pet->body, msg, 0, 0);
+                    SendMessageW(pet->body, WM_TIMER, 1, 0);
+                    test(integrated::window && !pet->exitAt && integrated::turn == id, "Double click opens the right turn");
+                    integrated::animation = ms()-500;
+                    integrated::paint();
+                    if (pet->e.who) {
+                        test(!integrated::expanded,"Prompt hidden on conversation switch");
+                        integrated::open(*p);
+                        test(integrated::indexNow==0,"Reopen newest page");
+                        integrated::close();
+                    } else {
+                        integrated::reply.body = W(2100, L'文');
+                        integrated::prepare();
+                        SendMessageW(integrated::window, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), 0);
+                        test(integrated::offset > 0, "Integrated reply wheel scroll");
+                        integrated::selectPage(1);
+                        test(integrated::indexNow==1 && integrated::offset==0,"Open older task and reset scroll");
+                        SendMessageW(integrated::window,WM_KEYDOWN,VK_RIGHT,0);
+                        test(integrated::indexNow==0 && !integrated::expanded,"Keyboard returns to latest task");
+                        auto promptPoint=MAKELPARAM(int(90*integrated::dpi),int(117*integrated::dpi));
+                        SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,promptPoint);
+                        test(integrated::expanded && integrated::document.text.starts_with(integrated::reply.prompt),"Reveal prompt on demand");
+                        if(integrated::document.images.size()==2) {
+                            integrated::scroll(integrated::photos[0].y);
+                            float oldOffset=integrated::offset;
+                            auto at=MAKELPARAM(int(140*integrated::dpi),int(202*integrated::dpi));
+                            auto send=[&](UINT m,WPARAM a,LPARAM b){SendMessageW(integrated::window,m,a,b);};
+                            send(WM_LBUTTONDOWN,MK_LBUTTON,at);send(WM_LBUTTONUP,0,at);
+                            test(integrated::viewer.active(),"Image click opens viewer");
+                            send(WM_KEYDOWN,VK_ADD,0);
+                            test(integrated::viewer.zoom>1,"Image zoom shortcut");
+                            send(WM_LBUTTONDOWN,MK_LBUTTON,at);
+                            send(WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(int(190*integrated::dpi),int(202*integrated::dpi)));
+                            send(WM_LBUTTONUP,0,at);
+                            test(integrated::viewer.x>0,"Pan enlarged image");
+                            send(WM_KEYDOWN,VK_RIGHT,0);
+                            test(integrated::viewer.index==1 && integrated::viewer.zoom==1,"Next photo resets zoom");
+                            send(WM_KEYDOWN,VK_ESCAPE,0);
+                            test(!integrated::viewer.active() && integrated::offset==oldOffset && !integrated::closing,"Escape restores reading position");
+                        } else test(false,"Demo images available");
+                        {
+                            auto w=integrated::window;
+                            auto point=[](float x,float y){return MAKELPARAM(int(x*integrated::dpi),int(y*integrated::dpi));};
+                            auto pin=point(integrated::pinX()+18,29);
+                            auto topmost=[&]{return bool(GetWindowLongPtrW(w,GWL_EXSTYLE)&WS_EX_TOPMOST);};
+                            bool initial=topmost();
+                            test(initial==pref.resultPinned,"Result pin matches actual topmost style");
+                            SendMessageW(w,WM_LBUTTONDOWN,0,pin);
+                            test(topmost()!=initial && topmost()==pref.resultPinned,"Result pin switches window layer");
+                            SendMessageW(w,WM_LBUTTONDOWN,0,pin);
+                            test(topmost()==initial,"Result pin restored");
+                            auto handle=point(integrated::width-14,integrated::height-14);
+                            auto sizeBefore=integrated::surface.w;
+                            SendMessageW(w,WM_LBUTTONDOWN,MK_LBUTTON,handle);
+                            test(integrated::sizing.edges==10 && GetCapture()==w,"Grip starts diagonal resize");
+                            integrated::sizing.latest.x-=88;
+                            integrated::sizing.latest.y-=40;
+                            integrated::sizing.dirty=true;
+                            SendMessageW(w,WM_TIMER,3,0);
+                            SendMessageW(w,WM_LBUTTONUP,0,handle);
+                            RECT rectAfter{};GetWindowRect(w,&rectAfter);
+                            test(rectAfter.right-rectAfter.left==sizeBefore-88 && !integrated::sizing.edges &&
+                                 pref.resultWidth==int(round(integrated::width)),"Resize updates real bounds and preference");
+                            test(integrated::expanded && integrated::document.images.size()==2,"Resize preserves expanded task and photos");
+                            SendMessageW(w,WM_LBUTTONDBLCLK,MK_LBUTTON,point(82,30));
+                            test(integrated::surface.w==sizeBefore,"Double-click header restores default size");
+                        }
+                        auto headerPoint=MAKELPARAM(52,21);
+                        SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,headerPoint);
+                        auto before=integrated::center;
+                        integrated::dragStart.x-=30;
+                        SendMessageW(integrated::window,WM_MOUSEMOVE,MK_LBUTTON,headerPoint);
+                        SendMessageW(integrated::window,WM_LBUTTONUP,0,headerPoint);
+                        test(!integrated::moving && integrated::center.x!=before.x,"Drag title bar moves the dialog");
+                        test(!integrated::external,"Demo has no external navigation");
+                    }
+                    if (pet->e.who) integrated::dismiss(id, pet->generation);
+                    test(!pet->pendingClick && pet->request == requests, "No delayed navigation");
+                }
+                if (p) integrated::dismiss(p->e.id, p->generation);
             }
             // Replay the Desktop thread_spawn shape, including copied parent
             // history, through the live parser and real layered pet windows.
@@ -1040,6 +1238,31 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 auto root = pets::findId("cx:root");
                 test(root && pets::pool.size() == 1 && IsWindowVisible(root->body),
                      "Parent remains after mini exits");
+                auto oldBar=pref.tokenBar;
+                pref.tokenBar=true;
+                const S session="01234567-0123-4567-8123-0123456789ab";
+                const S key=pins::rawKey(0,session);
+                pins::Item receiver{};
+                receiver.key=key;
+                receiver.sessions.insert(session);
+                logs::Reader inbox;
+                inbox.live=true;
+                inbox.emit=[](Event e){activity(move(e));};
+                inbox.line(R"({"type":"session_meta","payload":{"originator":"Codex Desktop","id":"01234567-0123-4567-8123-0123456789ab","source":"desktop"}})");
+                inbox.line(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"receive","root_turn_id":"root","turn_attribution":{"turn_trigger":"app_tool_send_message","parent_turn_id":"root","root_turn_id":"root"}}})");
+                auto receiverPet=pets::findId("cx:receive");
+                Event active{};
+                test(receiverPet && !receiverPet->mini && receiverPet->pinKey()==key &&
+                     pins::store.running(receiver,active) && active.id=="cx:receive",
+                     "Handoff gives the receiving thread a main companion and Live state");
+                rootLog.line(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"root"}})");
+                test(receiverPet && !receiverPet->exitAt && pins::store.running(receiver,active),
+                     "Receiver stays live after sending thread finishes");
+                inbox.line(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"receive","root_turn_id":"root","last_agent_message":"OK"}})");
+                test(receiverPet && receiverPet->finished && !pins::store.running(receiver,active),
+                     "Receiver stops independently");
+                if (receiverPet) receiverPet->leave();
+                pref.tokenBar=oldBar;
                 if (root)
                     root->leave();
             }
@@ -1283,7 +1506,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         };
         reg(L"AiNative.Host", handler);
         reg(L"AiNative.Panel", ui::proc);
-        reg(pets::klass, pets::proc);
+        reg(integrated::klass, integrated::proc,CS_DBLCLKS);
+        reg(petMenu::klass, petMenu::proc);
+        reg(pets::klass, pets::proc, CS_DBLCLKS);
         reg(tokenbar::klass, tokenbar::proc, CS_DBLCLKS);
         reg(tokenbar::quotaTip::klass, tokenbar::quotaTip::proc);
         reg(manager::klass, manager::proc);
@@ -1358,6 +1583,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.message == WM_MOUSEWHEEL && integrated::window && !GetCapture() &&
+                WindowFromPoint({GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam)}) == integrated::window)
+                msg.hwnd = integrated::window;
             // A non-activating bar may share a message queue with the focused panel.
             if (msg.message == WM_MOUSEWHEEL && tokenbar::window && msg.hwnd != tokenbar::window &&
                 !GetCapture() &&

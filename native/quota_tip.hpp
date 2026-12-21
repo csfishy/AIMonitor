@@ -12,14 +12,12 @@ Hit locate(POINT pt) {
         return {};
     float x = ((pt.x - view.origin.x) / view.dpi - view.railX - rail * .5f) / view.railScale;
     float y = view.railLocalY((pt.y - view.origin.y) / view.dpi);
-    constexpr float split = (weeklyRadius + shortRadius) * .5f;
     for (int who = 0; who < 2; ++who) {
-        float dy = y - quotaCenter(who), rr = x * x + dy * dy;
-        if (rr <= 25 * 25) {
-            if (ui::singleWeek(who, quotas[who]))
-                return {who, 1};
-            return {who, rr < 8 * 8 ? -1 : rr < split * split ? 0 : 1};
-        }
+        auto dial = quotaDial(who);
+        if (dial.period < 0) continue;
+        float dy = y - quotaCenter(who);
+        if (x * x + dy * dy <= 25 * 25)
+            return {who, dial.period};
     }
     return {};
 }

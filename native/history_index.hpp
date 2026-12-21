@@ -63,7 +63,7 @@ J encodeFile(const Cached &file, bool claude) {
         }
         tasks.push_back(J::array({key, t.id, t.parent, t.session, t.began, t.end, t.sequence, t.known, t.failed,
                                   t.waiting, t.partialUsage, encodeTokens(t.used), t.promptOffset, digest,
-                                  tag.empty() ? S{} : utf(tag.substr(11, 16))}));
+                                  tag.empty() ? S{} : utf(tag.substr(11, 16)),t.delegated}));
     }
     J record = {{"stamp", file.stamp.key()}, {"tasks", move(tasks)}};
     if (claude) {
@@ -85,7 +85,7 @@ bool decodeFile(const J &record, const fs::path &path, bool claude, Cached &file
     // Path is always from this enumeration, never an instruction to open a file from disk cache.
     auto source = make_shared<const PromptSource>(PromptSource{path, file.stamp.size, modified, claude});
     for (const auto &j : tasks) {
-        if (!j.is_array() || j.size() != 15)
+        if (!j.is_array() || (j.size() != 15 && j.size()!=16))
             return false;
         for (int i : {0, 1, 2, 3, 13, 14})
             if (!j[i].is_string() || !indexId(j[i].get_ref<const S &>()))
@@ -99,6 +99,12 @@ bool decodeFile(const J &record, const fs::path &path, bool claude, Cached &file
         TaskRow t;
         t.id = j[1].get<S>();
         t.parent = j[2].get<S>();
+        // Only old Codex files containing possible children need reclassification.
+        if (j.size()==15 && !claude && !t.parent.empty()) return false;
+        if (j.size()==16) {
+            if (!j[15].is_boolean()) return false;
+            t.delegated=!claude && j[15].get<bool>();
+        }
         t.session = j[3].get<S>();
         t.began = j[4].get<LL>();
         t.end = j[5].get<LL>();

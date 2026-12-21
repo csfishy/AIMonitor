@@ -1,12 +1,22 @@
 #pragma once
 #include <optional>
 #include "lift.hpp"
+namespace pets {struct Pet;}
+namespace petMenu {void show(const pets::Pet &root,POINT point);}
+namespace integrated {
+void open(pets::Pet &);
+void dismiss(S, unsigned long long);
+void change(const Event &);
+void close();
+}
 namespace pets {
 const wchar_t klass[] = L"AiNative.Companion";
 struct Pet {
     HWND body{}, card{};
     Surface img, note;
+    bool readingCard = false, overClose = false;
     Event e{};
+    logs::Timeline timeline;
     LL noticeUntil = 0, busyUntil = 0, nextClick = 0;
     unsigned long long generation = 0, request = 0, pressGeneration = 0;
     LL taskStarted = 0; // The animation clock (born) can restart on recall or be backdated on wake.
@@ -18,9 +28,16 @@ struct Pet {
     // Sleeping pets are presentation only. Their pin may have a Claude host
     // but no CLI session, so never use an invented session or a live turn.
     S restKey, returnKey;
-    bool sleeping() const { return !restKey.empty(); }
-    S pinKey() const { return sleeping() ? pins::store.canonical(restKey) : pins::conversationKey(e); }
-    LL idleSince() const { return sleeping() ? born : finished; }
+    bool resting = false, doublePress = false;
+    bool wakeCuePending = false;
+    UINT_PTR pendingClick = 0;
+    bool sleeping() const { return resting || !restKey.empty(); }
+    S pinKey() const { return restKey.empty() ? pins::conversationKey(e) : pins::store.canonical(restKey); }
+    LL idleSince() const { return restKey.empty() ? finished : born; }
+    void cancelBodyClick() {
+        if (pendingClick) KillTimer(body, pendingClick);
+        pendingClick = 0;
+    }
     int job = 0, party = rnd(4), reminder = 0, meeting = 0, side = 1;
     float z = 1;
     POINT at{}, origin{}, press{}, start{}, returnEnd{};
@@ -50,6 +67,7 @@ struct Pet {
     void leave() {
         if (exitAt)
             return;
+        cancelBodyClick();
         exitAt = ms();
         if (walk && exitAt - walk < 820) {
             RECT visible{};
@@ -177,40 +195,64 @@ W elapsed(LL d) {
     return s >= 3600 ? format(L"{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
                      : format(L"{}:{:02}", s / 60, s % 60);
 }
+// Use the rail material on the companion's own transparent surface. Keep the
+// margin clear so the rounded corners remain click-through.
+void messageGlass(float x, float y, float w, float h, float r, bool reading) {
+    Transform origin(Mat::Translation(x, y));
+    if (glassui::contrast) {
+        glassui::sheet(w, h, r);
+        return;
+    }
+    rect(1, 1, w - 2, h - 2, r - 1, tokenbar::night, reading ? .59f : .42f);
+    tokenbar::glass(w, h, r, false, false);
+}
+Color messageInk() {
+    return glassui::contrast ? glassui::sys(COLOR_WINDOWTEXT) : tokenbar::white;
+}
 void result(Pet &p) {
     auto &e = p.e;
     auto &i = p.note;
     i.begin(p.px(244), p.px(113), p.z);
-    Color color = e.who ? 0xe68551 : 0x27ab9e;
-    rect(5, 6, 234, 100, 16, 0x35343e, .18f);
-    rect(5, 4, 234, 99, 16, 0xfffcf2, 1, color, 1.7f);
-    dot(20, 21, 5, color);
+    const Color ink = messageInk();
+    // Small type over a white desktop needs a lighter apricot than the chart stroke.
+    const Color color = glassui::contrast ? ink : e.who ? 0xffd4aa : tokenbar::accent(0);
+    messageGlass(5, 4, 234, 101, 17, p.readingCard);
     W title = e.id.starts_with("chat:") && !e.who ? L"ChatGPT" : ui::provider(e.who);
-    title += L" · " + (e.phase == Abort  ? tr(L"Stopped", L"已停止")
+    title += L"  /  " + (e.phase == Abort  ? tr(L"Stopped", L"已停止")
                        : e.phase == Fail ? tr(L"Failed", L"失敗")
                                          : tr(L"Done", L"完成"));
     bool published=e.id.starts_with("gallery-publication-");
     if(published)title=demo?tr(L"Gallery · Practice",L"探索中心 · 演練"):tr(L"Gallery · Published",L"探索中心 · 已上架");
-    label(title, 31, 10, 174, 22, 0x364454, 13, true);
-    line(215, 17, 223, 25, 0x6e757d, 1.6f);
-    line(223, 17, 215, 25, 0x6e757d, 1.6f);
+    label(title, 19, 10, 184, 22, color, 13, true);
+    if (p.overClose) dot(219, 21, 10, ink, .18f);
+    line(215, 17, 223, 25, ink, 1.5f);
+    line(223, 17, 215, 25, ink, 1.5f);
     W text = e.summary.empty() ? (e.phase == ChatEnd ? tr(L"Reply finished at ", L"回覆完成時間 ") +
                                                            date(epoch() - (ms() - p.finished) / 1000, L"%H:%M:%S")
                                                      : title)
                                : e.summary;
-    label(text, 17, 32, 210, 41, 0x384455, 12, false, 0, true);
-    W info = published?tr(L"Click to dismiss",L"點一下收起"):elapsed(e.duration);
+    label(text, 19, 31, 206, 40, ink, 12, false, 0, true);
+    line(19, 73, 225, 73, ink, .85f, .34f);
+    W amount;
     if (e.tokens >= 0 || p.child > 0) {
         bool partial = e.tokens < 0 || any_of(p.helperCosts.begin(), p.helperCosts.end(),
                                               [](const auto &entry) { return entry.second.tokens < 0; });
-        info += partial ? L"  ·  ≥" : L"  ·  ";
-        info += num(max(0LL, e.tokens) + p.child) + L" tokens";
+        if (partial) amount = L"≥";
+        amount += num(max(0LL, e.tokens) + p.child) + L" tokens";
     }
     if (!p.notice.empty())
-        label(p.notice, 15, 74, 216, 22, 0x235b70, 11, true);
-    else
-        label(info, 17, 75, 211, 21, 0x526372, 12, true);
+        label(p.notice, 19, 75, 206, 23, ink, 11, true);
+    else if (published)
+        label(tr(L"Click to sleep", L"點一下讓精靈睡覺"), 19, 75, 206, 23, ink, 12, true);
+    else {
+        rt->DrawEllipse(Ellipse({25, 87}, 5.5f, 5.5f), brush(ink), 1.2f);
+        line(25, 83.5f, 25, 87, ink, 1.2f);
+        line(25, 87, 28, 88.5f, ink, 1.2f);
+        label(elapsed(e.duration), 36, 75, 71, 23, ink, 12, true);
+        label(amount, 107, 75, 118, 23, ink, amount.size() > 16 ? 11.f : 12.f, true, 2);
+    }
     i.finish();
+    if (!glassui::contrast) tokenbar::shadow.apply(i, p.z, 0);
     p.dirty = false;
 }
 void notes() {
@@ -225,7 +267,7 @@ void notes() {
     }
     for (auto &o : pool) {
         auto &p = *o;
-        if (!p.finished || p.exitAt || p.mini)
+        if (!p.finished || p.exitAt || p.mini || p.sleeping())
             continue;
         bool changed = p.dirty;
         if (changed)
@@ -303,7 +345,7 @@ void sleepingPose(Pet &p, LL age, float x, float y, float size, bool left) {
 void animate(Pet &p, LL now, float x, float y, float size, bool left, bool shut, bool audible) {
     auto &g = *p.art;
     LL age = now - p.born, t = p.finished ? now - p.finished : 0, back = p.exitAt ? now - p.exitAt : 0;
-    LL signal = p.guide ? now - p.guide : 9999, meeting = p.met ? now - p.met : 9999;
+    LL signal = p.guide && now >= p.guide ? now - p.guide : 9999, meeting = p.met ? now - p.met : 9999;
     bool landing = p.lift.landing(now);
     float sec = age * .001f;
     auto playPose = [&](const S &key, LL elapsed, float px, float py, float sz, bool face, bool closed,
@@ -318,10 +360,13 @@ void animate(Pet &p, LL now, float x, float y, float size, bool left, bool shut,
         playPose("wave", p.exitAt ? back : now - p.hello, x, y - 4, size, left, shut, 7 * sinf(sec * 16));
     else if (p.sleeping())
         sleepingPose(p, age, x, y, size, left);
-    else if (p.walk && now - p.walk < 820)
-        playPose("carry", now - p.walk, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut,
-                 4 * cosf(sec * 16));
     else if (signal < 1950 && !p.finished) {
+        // A recalled sleeper can still be in flight. Play once on the first
+        // visible guidance frame, through the pack's normal sound routing.
+        if (audible && p.wakeCuePending) {
+            p.wakeCuePending = false;
+            g.cue(Guidance);
+        }
         float f = min(1.f, signal / 480.f);
         if (f < 1)
             plane(x + (left ? 1 : -1) * 83 * (1 - f), y - size - 49 + 39 * f, 25);
@@ -330,7 +375,10 @@ void animate(Pet &p, LL now, float x, float y, float size, bool left, bool shut,
                                                 : "paper",
                  signal, x, y - 5 * sinf(f * 3.14f), size, left, shut);
         star(x + 37, y - size, 4 + 3 * sinf(sec * 8));
-    } else if (meeting < 2400 && (!p.finished || t > 1450)) {
+    } else if (p.walk && now - p.walk < 820)
+        playPose("carry", now - p.walk, x, y - abs(6 * sinf(sec * 16)), size, p.at.x < p.origin.x, shut,
+                 4 * cosf(sec * 16));
+    else if (meeting < 2400 && (!p.finished || t > 1450)) {
         float f = meeting / 2400.f, b = sinf(f * 3.1416f);
         left = p.side < 0;
         playPose("meeting." + to_string(p.meeting), meeting, x + 4 * b * p.side, y - 5 * abs(sinf(f * 12.56f)),
@@ -508,8 +556,8 @@ void frame(Pet &p, LL now) {
         animate(p, now, x, y, size, left, shut, true);
     }
     if (!suspended && !p.finished && !p.exitAt && !p.notice.empty()) {
-        rect(4, 73, 236, 30, 12, 0xfffcf2, 1, 0x27ab9e, 1);
-        label(p.notice, 9, 73, 226, 30, 0x235b70, 11, true, 1);
+        messageGlass(4, 73, 236, 30, 12, true);
+        label(p.notice, 9, 73, 226, 30, messageInk(), 11, true, 1);
     }
     i.finish();
     p.last = now;
@@ -523,11 +571,32 @@ void feedback(Pet &p, W text) {
     p.dirty = true;
     p.last = nextLayout = 0;
 }
+// Keep the original turn and window for the next prompt, including chats
+// without a pin. Sleeping is local presentation, not a synthetic task.
+void restAfterResult(Pet &p) {
+    if (!p.finished || p.exitAt || p.mini || p.sleeping()) return;
+    p.cancelBodyClick();
+    p.resting = true;
+    p.navigating = false;
+    p.busyUntil = p.noticeUntil = p.nextAlarm = p.alarm = p.hello = p.met = p.walk = 0;
+    p.notice.clear();
+    p.playback = {};
+    if (p.card) ShowWindow(p.card, SW_HIDE);
+    p.last = nextLayout = 0;
+    pins::confirmResult(p.e);
+}
+void readFromBar(const S &key, const S &turn) {
+    if (!pins::store.acknowledge(key, turn)) return;
+    for (auto &pet : pool)
+        if (pet->e.id == turn && pet->pinKey() == pins::store.canonical(key))
+            restAfterResult(*pet);
+}
 void receive(Pet &p, nav::Result result, bool wasFinished) {
+    if (p.exitAt) return;
     p.navigating = false;
     p.busyUntil = 0;
     if (result != nav::Result::Failed && p.finished && wasFinished) {
-        p.leave();
+        restAfterResult(p);
         return;
     }
     switch (result) {
@@ -561,14 +630,17 @@ void capture(Pet &p) {
         }
     }).detach();
 }
-void activate(Pet &p) {
-    if (p.sleeping()) {
-        p.leave();
-        return;
+void greet(Pet &p) {
+    if (!p.exitAt && !p.drag) {
+        p.hello = ms();
+        p.last = 0;
     }
+}
+void activate(Pet &p) {
+    if (p.exitAt) return;
     if (p.e.id.starts_with("gallery-publication-") || !pref.navigate || (p.e.id.starts_with("sample-") && p.e.target.kind == nav::Kind::None)) {
         if (p.finished)
-            p.leave();
+            restAfterResult(p);
         else
             p.hello = ms();
         return;
@@ -733,12 +805,21 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_RBUTTONUP:
         if (!p.exitAt) {
             auto root = p.mini ? findId(p.e.parent) : &p;
-            if (root)
-                tokenbar::menu(root->e.who, root->e.conversation, root->e.target);
+            if (root && !root->exitAt) petMenu::show(*root,q);
         }
         return 0;
+    case WM_TIMER:
+        if (a == 1 && p.pendingClick) {
+            p.cancelBodyClick();
+            if (!p.mini && p.pressGeneration == p.generation) greet(p);
+        }
+        return 0;
+    case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
         if (!p.exitAt) {
+            p.doublePress = m == WM_LBUTTONDBLCLK && w == p.body &&
+                            p.pendingClick && p.pressGeneration == p.generation;
+            p.cancelBodyClick();
             p.pressedClose = close;
             p.pressGeneration = p.generation;
             SetCapture(w);
@@ -760,6 +841,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT ev{sizeof ev, TME_LEAVE, w};
         TrackMouseEvent(&ev);
+        if (w == p.card && (!p.readingCard || p.overClose != close)) {
+            p.readingCard = p.dirty = true;
+            p.overClose = close;
+            nextLayout = 0;
+        }
         if (p.drag) {
             int dx = q.x - p.press.x, dy = q.y - p.press.y;
             if (abs(dx) + abs(dy) > 4)
@@ -787,6 +873,12 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return 0;
     }
     case WM_MOUSELEAVE:
+        if (w == p.card) {
+            p.readingCard = p.overClose = false;
+            p.dirty = true;
+            nextLayout = 0;
+            return 0;
+        }
         p.closed = false;
         p.last = 0;
         return 0;
@@ -805,13 +897,19 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
                     nextLayout = 0;
                 }
             } else if (p.pressedClose || close) {
-                if (p.pressedClose && close)
-                    p.leave();
+                if (p.pressedClose && close) restAfterResult(p);
             } else if (p.mini) {
-                if (auto parent = findId(p.e.parent); parent && pref.navigate)
-                    activate(*parent);
-            } else
-                activate(p);
+                if (auto parent = findId(p.e.parent)) {
+                    if (!p.doublePress) p.pendingClick = SetTimer(w, 1, GetDoubleClickTime(), nullptr);
+                    if (p.doublePress) integrated::open(*parent);
+                    else greet(*parent);
+                }
+            } else if (p.doublePress || w == p.card) {
+                integrated::open(p);
+            } else {
+                p.pendingClick = SetTimer(w, 1, GetDoubleClickTime(), nullptr);
+                if (!p.pendingClick) greet(p);
+            }
         }
         return 0;
     case WM_CANCELMODE:
@@ -858,6 +956,8 @@ Pet *spawn(int who, Pet *parent, const POINT *from = nullptr, const S &preferred
     return p;
 }
 void attach(Pet &p, Event e) {
+    p.readingCard = p.overClose = false;
+    p.cancelBodyClick();
     static unsigned long long generation = 0;
     p.generation = ++generation;
     p.playback = {};
@@ -865,6 +965,7 @@ void attach(Pet &p, Event e) {
     p.request = 0;
     p.busyUntil = p.noticeUntil = p.nextClick = 0;
     p.notice.clear();
+    p.timeline={};
     p.e = move(e);
     p.activeAt = ms();
     p.taskStarted = p.sleeping() ? 0 : p.activeAt;
@@ -884,15 +985,21 @@ void attach(Pet &p, Event e) {
     nextLayout = 0;
 }
 void wake(Pet &p, Event e) {
+    const bool wasSleeping = p.sleeping();
     if (p.card)
         ShowWindow(p.card, SW_HIDE);
     p.finished = p.alarm = p.nextAlarm = p.guide = p.met = p.child = p.walk = 0;
     p.helperCosts.clear();
     LL now = ms();
-    if (!p.sleeping() || now - p.born >= 1310) {
+    if (!wasSleeping || now - p.born >= 1310)
         p.born = now - 1350;
-        p.hello = now;
-    }
+    // The wave would mask the paper plane's first 480 ms. If recall is
+    // still in flight, start the visual cue once the pet has landed.
+    p.hello = wasSleeping ? 0 : now;
+    p.wakeCuePending = wasSleeping;
+    if (wasSleeping)
+        p.guide = max(now, p.born + 1310);
+    p.resting = false;
     p.restKey.clear();
     attach(p, move(e));
 }
@@ -936,6 +1043,7 @@ void reconcileSleepers() {
         if (o->exitAt || !o->sleeping())
             continue;
         auto key = o->pinKey();
+        if (key.empty()) continue;
         if (!occupied.insert(key).second) {
             o->leave();
             continue;
@@ -988,7 +1096,7 @@ void event(Event e) {
                 if (o->exitAt || o->mini || !o->idleSince() || o->e.who != e.who)
                     continue;
                 if ((!key.empty() && o->pinKey() == key) ||
-                    (!o->sleeping() && o->e.conversation == e.conversation)) {
+                    (o->restKey.empty() && o->e.conversation == e.conversation)) {
                     wake(*o, move(e));
                     return;
                 }
@@ -1018,7 +1126,9 @@ void event(Event e) {
         return;
     }
     p->activeAt = now;
+    p->e.context=e.context;
     if (e.phase == Guide) {
+        p->wakeCuePending = false;
         p->art->cue(Guidance);
         p->guide = now;
     }
@@ -1028,6 +1138,8 @@ void event(Event e) {
     }
     if (e.phase <= Wait) {
         p->e.phase = e.phase;
+        p->e.query=e.query;
+        p->e.summary = e.phase == Wait ? e.summary : W{};
         // A bar enabled halfway through a task is seeded from this snapshot.
         if (e.tokens >= 0) {
             p->e.tokens = e.tokens;
@@ -1055,6 +1167,7 @@ void event(Event e) {
     p->nextAlarm = (e.phase == Done || e.phase == ChatEnd) ? now + 45000 : 0;
     p->dirty = true;
     p->met = p->guide = p->hello = 0;
+    p->wakeCuePending = false;
     for (auto &o : pool)
         if (o->e.parent == e.id)
             o->leave();
@@ -1067,8 +1180,16 @@ void event(Event e) {
 }
 } // namespace pets
 void activity(Event e) {
+    if(!e.update.empty()) {
+        auto p=pets::findId(e.id);
+        if(p && !p->finished && !p->mini && e.parent.empty() && p->e.who==e.who &&
+           p->e.conversation==e.conversation && p->timeline.add(e.updateAt,e.update))
+            integrated::change(e);
+        return;
+    }
     pins::event(e);
-    pets::event(move(e));
+    pets::event(e);
+    integrated::change(e);
 }
 void localizePets() {
     for (auto &o : pets::pool)
@@ -1080,6 +1201,7 @@ void togglePets() {
     if (wasWatching != watching)
         scanId++;
     if (!pref.pets) {
+        integrated::close();
         audio.stop();
         pets::pool.clear();
         KillTimer(host, 2);

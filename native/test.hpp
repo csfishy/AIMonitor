@@ -330,7 +330,7 @@ int selfTest() {
         pets::receive(stub, r, false);
         check(!stub.exitAt, "Completion during navigation keeps new result");
         pets::receive(stub, r, true);
-        check(stub.exitAt != 0, "Completed pet returns to tray");
+        check(stub.sleeping() && !stub.exitAt, "Opening a finished chat puts the companion to sleep");
     }
     pets::Pet failed;
     failed.finished = ms();
@@ -341,7 +341,7 @@ int selfTest() {
     disabled.e.target.kind = nav::Kind::Codex;
     pref.navigate = false;
     pets::activate(disabled);
-    check(disabled.exitAt && !disabled.request, "Opt out preserves click to dismiss");
+    check(disabled.sleeping() && !disabled.exitAt && !disabled.request, "Opt out sleeps without navigation");
     pref.navigate = true;
     check(
         codexQuota(
@@ -362,6 +362,35 @@ int selfTest() {
     future["assets"][0].erase("digest");
     check(updates::decode(future).tag.empty(), "Ignore release without checksum");
     demoData();
+    {
+        int saved=pref.lang;
+        for(int lang:{1,2}) for(float scale:{1.f,1.25f,2.f}) {
+            pref.lang=lang;
+            petMenu::Menu popup;
+            popup.setup(lang==1?1:0,"codex:01234567-1234-5678-9123-0123456789ab");
+            check(popup.items.size()==2 && popup.items.front().id==3 && popup.items.back().id==1,
+                  "Companion menu preserves put away and pin actions");
+            popup.items.push_back({2,tr(L"Hide in AI Monitor",L"僅在 AI Monitor 隱藏")});
+            RECT area{-850,30,0,690};
+            for(POINT pt:{POINT{-849,30},POINT{-1,689}}) {
+                popup.place(pt,area,scale);
+                check(popup.at.x>=area.left && popup.at.y>=area.top &&
+                      popup.at.x+ceil(popup.width*scale)<=area.right &&
+                      popup.at.y+ceil(popup.height()*scale)<=area.bottom,"Glass menu fits work area");
+            }
+            check(popup.hit(30,26)==0 && popup.hit(30,49)==-1 &&
+                  popup.hit(30,73)==1 && popup.hit(30,115)==2,"Glass menu ignores divider");
+            popup.hot=1;
+            popup.keyboard=scale==1.25f;
+            petMenu::draw(popup);
+            check(!glassTest::alphaAt(petMenu::pane,0,0) && glassTest::median(petMenu::pane)<255,
+                  "Companion menu keeps transparent corners and glass");
+            if(lang==2 && scale==1.f) glassTest::example(petMenu::pane,L"pet-menu.png");
+            if(lang==2 && scale==1.25f) glassTest::example(petMenu::pane,L"pet-menu-focus.png",1);
+            if(lang==1 && scale==2.f) glassTest::example(petMenu::pane,L"pet-menu-en.png",-1);
+        }
+        pref.lang=saved;
+    }
     testClaudeQuota(check);
     pref.light = false;
     pref.lang = 2;
@@ -377,6 +406,318 @@ int selfTest() {
     quotas[0] = weekly;
     ui::draw();
     glassTest::example(ui::screen, L"usage-weekly.png");
+    {
+        logs::Reader reader, agent;
+        reader.live=agent.live=agent.claude=true;
+        Event last{};
+        reader.emit=agent.emit=[&](Event e){last=move(e);};
+        reader.line(R"({"type":"session_meta","payload":{"id":"one","originator":"Codex Desktop"}})");
+        reader.line(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}})");
+        reader.line(R"({"type":"event_msg","payload":{"type":"request_user_input","turn_id":"a","call_id":"call","questions":[{"question":"使用哪一種格式？","options":[{"label":"Markdown"}]}]}})");
+        check(last.phase==Wait && last.summary.find(L"Markdown")!=W::npos, "Codex question and choices");
+        reader.line(R"({"type":"event_msg","payload":{"type":"item_completed","turn_id":"a"}})");
+        check(last.phase==Wait, "Work pulses do not hide a question");
+        reader.line(R"({"type":"event_msg","payload":{"type":"user_input_response","turn_id":"a","call_id":"call"}})");
+        check(last.phase==Work && last.summary.empty(), "Codex answer clears question");
+        reader.line(R"({"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"b","arguments":"{\"questions\":[{\"question\":\"Choice\"}]}"}})");
+        check(last.phase==Wait && last.summary==L"Choice","Codex tool question");
+        reader.line(R"({"type":"response_item","payload":{"type":"function_call_output","call_id":"b"}})");
+        check(last.phase==Work,"Codex tool answer");
+        reader.line(R"({"type":"turn_context","payload":{"turn_id":"a","model":"gpt-6.3-astra"}})");
+        reader.line(R"({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":24776},"total_token_usage":{"total_tokens":900000},"model_context_window":258400}}})");
+        check(last.context.model==L"gpt-6.3-astra" && last.context.used==24776 && last.context.capacity==258400 &&
+              last.context.display().ends_with(L"10%"),"Context uses last request, not cumulative usage");
+        check(ContextInfo{}.display().ends_with(L"—"),"No invented context percentage");
+        integrated::context=last.context;
+        reader.line(R"({"type":"turn_context","payload":{"turn_id":"other","model":"foreign"}})");
+        check(reader.context.model==L"gpt-6.3-astra","Foreign model change does not override the active turn");
+        reader.line(R"({"type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"c","arguments":"{\"questions\":[{\"title\":\"Which sample colour?\",\"options\":[\"Mint\",\"Amber\"]}]}"}})");
+        check(last.phase==Wait && last.query.id=="c" && last.query.options==vector<W>{L"Mint",L"Amber"},"Codex asynchronous choices");
+        reader.line(R"({"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"{\"accepted\":true}"}})");
+        check(reader.waiting && last.query.id=="c","Tool acceptance is not a user answer");
+        reader.line(R"({"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"AgentMessage","delivery":"async","id":"c","questions":[{"title":"Which sample colour?","options":["Mint","Amber"]}]}}})");
+        integrated::who=0;
+        integrated::session="01234567-1234-5678-9123-0123456789ab";
+        integrated::live=integrated::waiting=integrated::external=true;
+        integrated::title=L"AI Monitor";
+        integrated::pendingQuestion=last.query;
+        integrated::reply.body=last.summary;
+        integrated::prepare();
+        integrated::draw(1);
+        glassTest::example(integrated::surface,L"codex-answer.png");
+        check(integrated::hit(650,565)==2 && integrated::hit(420,565)==3,"Waiting prompts open original app or copy only");
+        check(integrated::imagePath(L"https://example.com/x.png").empty() &&
+              integrated::imagePath(L"//server/share/demo.png").empty() &&
+              integrated::imagePath(L"C:/tmp/demo.png:stream.jpg").empty(),"No network or stream targets");
+        check(integrated::imagePath(L"C:/tmp/demo%20(2).png")==L"C:\\tmp\\demo (2).png","Image path supports spaces and parentheses");
+        integrated::Document md;
+        md.markdown(L"## Title\n**Bold** and `inline`\n- 42");
+        check(md.text==L"Title\nBold and inline\n•  42\n" && md.spans.size()==3,"Markdown formatted for reading");
+        reader.line(R"({"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"UserMessage","content":[{"type":"text","text":"<send_user_message_question_reply>\n[{\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"c\\\"]\",\"answer\":\"Mint\"}]\n</send_user_message_question_reply>"}]}}})");
+        check(last.phase==Work && !reader.waiting && last.query.title.empty(),"Matching async reply resumes Codex");
+        reader.line(R"({"type":"event_msg","payload":{"type":"request_user_input","call_id":"many","questions":[{"title":"A"},{"title":"B"}]}})");
+        check(last.phase==Wait && last.query.title.empty(),"Multi-question forms require the original application");
+        integrated::pendingQuestion={};
+        reader.line(R"({"type":"event_msg","payload":{"type":"exec_approval_request","turn_id":"a","command":"PRIVATE"}})");
+        check(last.phase==Wait && last.summary.empty() && last.query.title.empty(),"Approval request excludes command");
+        reader.line(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}})");
+        check(last.phase==Done && !reader.waiting,"Completion clears approval");
+        agent.line(R"({"sessionId":"one","uuid":"u","type":"user","message":{"content":"Ask"}})");
+        agent.line(R"({"sessionId":"one","uuid":"a","type":"assistant","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q","input":{"questions":[{"question":"希望用哪種格式整理報告？","options":[{"label":"Summary"},{"label":"Report"}]}]}}],"stop_reason":"tool_use"}})");
+        check(last.phase==Wait && last.summary.find(L"Summary")!=W::npos,"Claude question with options");
+        integrated::context={};
+        integrated::who=1;
+        integrated::live=integrated::waiting=integrated::external=true;
+        integrated::title=L"AI Monitor";
+        integrated::reply.body=last.summary;
+        integrated::prepare();
+        integrated::draw(1);
+        glassTest::example(integrated::surface,L"integrated-question.png");
+        integrated::who=0;
+        integrated::live=integrated::waiting=integrated::external=false;
+        agent.line(R"({"sessionId":"one","uuid":"u2","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"other"}]}})");
+        check(last.phase==Wait, "Unrelated tool result keeps Claude waiting");
+        agent.line(R"({"sessionId":"one","uuid":"u3","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"q"}]}})");
+        check(last.phase==Work && last.summary.empty(), "Matching tool result clears Claude question");
+        agent.line(R"({"sessionId":"one","uuid":"end","type":"assistant","message":{"content":"done","stop_reason":"end_turn"}})");
+        {
+            const S id="11111111-1111-4111-8111-111111111111", segment="22222222-2222-4222-8222-222222222222";
+            const W base=L"rollout-2026-12-07T11-34-03-"+wide(id)+L".jsonl";
+            const W continuation=L"rollout-2026-12-12T09-57-51-"+wide(id)+L"_"+wide(segment)+L".jsonl";
+            check(integrated::codexFile(base+L".zst",id) && integrated::codexFile(continuation,id) &&
+                  integrated::codexFile(continuation+L".zst",id) && !integrated::codexFile(continuation,segment),
+                  "Codex segment suffix is not the conversation ID");
+            auto previous=codexRoot;
+            codexRoot=fs::current_path()/(L"recall-"+to_wstring(ms()));
+            auto dir=codexRoot/L"sessions";
+            fs::create_directories(dir);
+            auto header=[&](const S &thread) {return J{{"type","session_meta"},{"payload",{{"id",thread}}}}.dump()+"\n";};
+            auto terminal=[](const S &answer) {
+                return J{{"type","event_msg"},{"payload",{{"type","task_complete"},{"turn_id",answer},{"last_agent_message",answer}}}}.dump()+"\n";
+            };
+            auto newer=header(id)+S(1100000,' ')+"\n"+terminal("latest")+
+                R"({"type":"turn_context","payload":{"model":"current"}})" "\n"
+                R"({"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":23},"model_context_window":100}}})" "\n";
+            check(saveFile(dir/continuation,newer) && saveFile(dir/base,header(id)+terminal("old")),
+                  "Older rollout copied after continuation");
+            check(saveFile(dir/(L"rollout-2026-12-20T01-00-00-"+wide(id)+L".jsonl"),header(segment)+terminal("foreign")),
+                  "Fixture with misleading filename");
+            pins::Item pin{};
+            pin.key="codex:"+id;
+            Event recall{};
+            recall.id="rest:"+pin.key;
+            recall.target=pins::target(pin);
+            recall.conversation=recall.target.session;
+            auto result=integrated::fetch(recall,pins::store.sessions(pin.key),integrated::ticket.load());
+            check(result.match && result.body==L"latest" && result.context.model==L"current" && result.context.used==23,
+                  "Sleeping companion reads latest continuation with matching header and context");
+            recall.phase=Done;
+            recall.id="cx:old";
+            result=integrated::fetch(recall,{id},integrated::ticket.load());
+            check(result.body==L"old","Explicit completed turn still reads its own segment");
+            codexRoot=previous;
+        }
+        {
+            logs::Tasks tasks;
+            logs::Reader history;
+            history.tasks=&tasks;
+            integrated::Reply receiver;
+            receiver.session="receiver";
+            for (S line:{
+                 R"({"type":"session_meta","payload":{"originator":"Codex Desktop","id":"receiver","source":"desktop"}})",
+                 R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"handoff","root_turn_id":"sender","turn_attribution":{"turn_trigger":"app_tool_send_message","parent_turn_id":"sender","root_turn_id":"sender"}}})",
+                 R"({"type":"token_usage_record","payload":{"turn_id":"handoff","root_turn_id":"sender","turn_token_usage":{"input_tokens":21,"output_tokens":4}}})",
+                 R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"handoff","root_turn_id":"sender","last_agent_message":"receiver reply"}})"}) {
+                history.line(line);
+                receiver.read(parse(line),false,"cx:handoff");
+            }
+            check(tasks.contains("handoff") && tasks.at("handoff").parent.empty() && tasks.at("handoff").delegated &&
+                  tasks.at("handoff").used.total==25 && !history.nested.contains("handoff"),
+                  "Cross-thread handoff bills the receiver once even without a user message");
+            check(receiver.match && receiver.body==L"receiver reply","Handoff displays receiver reply");
+        }
+        {
+            logs::Timeline timeline;
+            logs::Reader liveReader;
+            liveReader.live=true;
+            liveReader.emit=[&](Event event){ timeline.add(event.updateAt,event.update); };
+            integrated::Reply replay;
+            replay.session="alpha";
+            auto feed=[&](S line){
+                liveReader.line(line);
+                replay.read(parse(line),false,"cx:a");
+            };
+            feed(R"({"type":"session_meta","payload":{"id":"alpha","originator":"Codex Desktop"}})");
+            feed(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}})");
+            feed(R"({"timestamp":"2026-12-20T12:00:01Z","type":"event_msg","payload":{"type":"agent_message","turn_id":"a","phase":"commentary","message":"First"}})");
+            check(timeline.rows.size()==1 && timeline.rows[0].at>0,"Timestamped public Codex commentary");
+            feed(R"({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"First"}]}})");
+            feed(R"({"type":"event_msg","payload":{"type":"agent_message","turn_id":"b","phase":"commentary","message":"foreign"}})");
+            feed(R"({"type":"event_msg","payload":{"type":"agent_reasoning","phase":"commentary","message":"hidden"}})");
+            feed(R"({"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"AgentMessage","phase":"commentary","content":[{"type":"text","text":"Second"}]}}})");
+            feed(R"({"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Third"}]}})");
+            feed(R"({"type":"event_msg","payload":{"type":"task_complete","turn_id":"a","last_agent_message":"Done"}})");
+            check(timeline.rows.size()==3 && timeline.rows.back().text==L"Third","Live commentary only once across event formats");
+            check(replay.trail.rows.size()==3 && replay.trail.rows[1].text==L"Second" && replay.body==L"Done","Completed timeline separate from answer");
+            feed(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"b"}})");
+            feed(R"({"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"not a"}})");
+            check(replay.trail.rows.size()==3,"Another task does not overwrite requested history");
+            logs::Reader bot;
+            bot.live=bot.claude=true;
+            timeline={};
+            bot.emit=liveReader.emit;
+            integrated::Reply history;
+            history.session="test";
+            for(auto line:{
+                R"({"type":"user","uuid":"u","sessionId":"test","message":{"content":"test"}})",
+                R"({"type":"assistant","uuid":"a","sessionId":"test","message":{"stop_reason":"tool_use","content":[{"type":"thinking","text":"hidden"},{"type":"text","text":"Visible"},{"type":"tool_use","text":"hidden"}]}})",
+                R"({"type":"assistant","uuid":"child","sessionId":"test","isSidechain":true,"message":{"content":"hidden"}})",
+                R"({"type":"assistant","uuid":"b","sessionId":"test","message":{"stop_reason":"end_turn","content":"Result"}})"}) {
+                bot.line(line);
+                history.read(parse(line),true,"cl:test:u");
+            }
+            check(timeline.rows.size()==1 && timeline.rows.front().text==L"Visible","Claude public progress excludes thinking, tools, children and result");
+            check(history.trail.rows.size()==1 && history.trail.rows.front().text==L"Visible" && history.body==L"Result","Claude replay matches live narration");
+        }
+        integrated::Reply r;
+        r.session="one";
+        r.read(parse(R"({"type":"session_meta","payload":{"id":"one"}})"),false,"cx:a");
+        r.read(parse(R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"a"}})"),false,"cx:a");
+        r.read(parse(R"({"type":"event_msg","payload":{"type":"item_completed","turn_id":"a","item":{"type":"UserMessage","content":[{"type":"text","text":"First prompt"}]}}})"),false,"cx:a");
+        W full(320,L'字');
+        J row={{"type","event_msg"},{"payload",{{"type","task_complete"},{"turn_id","a"},{"last_agent_message",utf(full)}}}};
+        r.read(row,false,"cx:a");
+        check(r.prompt==L"First prompt" && r.resultId=="cx:a","Codex result keeps its original prompt");
+        check(r.body==full,"Full Unicode reply without excerpt truncation");
+        row["payload"]["turn_id"]="b";
+        row["payload"]["last_agent_message"]="wrong";
+        r.read(row,false,"cx:a");
+        check(r.body==full,"Other Codex turns excluded");
+        r.read(parse(R"({"sessionId":"one","type":"assistant","message":{"content":[{"type":"thinking","text":"hidden"},{"type":"text","text":"OK"}],"stop_reason":"end_turn"}})"),true,"");
+        check(r.body==L"OK","Only public Claude assistant text");
+        r.read(parse(R"({"sessionId":"one","isSidechain":true,"type":"assistant","message":{"content":"hidden","stop_reason":"end_turn"}})"),true,"");
+        check(r.body==L"OK","Sidechain cannot replace main reply");
+        r.read(parse(R"({"sessionId":"one","type":"user","uuid":"ask","message":{"content":[{"type":"image"}]}})"),true,"cl:one:ask");
+        r.read(parse(R"({"sessionId":"one","type":"assistant","message":{"content":[{"type":"text","text":"A"},{"type":"tool_use","text":"hidden"},{"type":"text","text":"B"}],"stop_reason":"end_turn"}})"),true,"cl:one:ask");
+        check(r.body==L"A\nB","Claude image prompt and multi-block answer");
+        r.read(parse(R"({"type":"event_msg","payload":{"type":"task_complete","root_turn_id":"a","turn_id":"helper","last_agent_message":"hidden"}})"),false,"");
+        check(r.body==L"A\nB","Codex helper cannot replace the parent answer");
+        r.read(parse(R"({"sessionId":"one","type":"user","uuid":"older","message":{"content":"Original"}})"),true,"cl:one:older");
+        r.read(parse(R"({"sessionId":"one","type":"assistant","message":{"content":"Answer","stop_reason":"end_turn"}})"),true,"cl:one:older");
+        check(r.prompt==L"Original" && r.body==L"Answer" && r.resultId=="cl:one:older","Claude result keeps its original prompt");
+        integrated::external=true;
+        integrated::context={L"GPT-6.3 Astra",24776,258400};
+        check(integrated::hit(650,565)==2,"Open original app is the only primary action");
+        integrated::example();
+        integrated::subtitle=L"9 s   ·   2,800 tokens";
+        integrated::prepare();
+        integrated::draw(1);
+        glassTest::example(integrated::surface,L"integrated-chat.png");
+        {
+            auto &doc=integrated::document;
+            check(doc.blocks.size()==1 && doc.blocks[0].source.starts_with(L"def report(count):\n    return") &&
+                doc.blocks[0].source.ends_with(L"print(report(727))\n"),"Code preserves spaces and final newline");
+            check(doc.grids.size()==3 && doc.grids[0].header && doc.grids[1].cells.size()==3 &&
+                doc.selection(0,UINT32(doc.text.size())).find(L"Preview 3\t697")!=W::npos,"Table cells copy as TSV");
+            check(integrated::splitCells(L"|a\\|b|c|")[0]==L"a|b","Table escaped pipes");
+            check(doc.links.size()==1 && !doc.links.front().web &&
+                integrated::localPath(L"/D:/work/a%20b.cpp#L24")==L"D:\\work\\a b.cpp","Local link with line number");
+            check(integrated::webAddress(L"https://example.com/docs") &&
+                !integrated::webAddress(L"file://server/x") && !integrated::webAddress(L"javascript:alert()") &&
+                !integrated::webAddress(L"https://user:pass@example.com/"),"Only direct web links accepted");
+            check(integrated::contentHit(613,integrated::contentY+doc.blocks[0].y+10)==integrated::copyBase,"Copy code hit region");
+            check(doc.images.size()==2,"Multiple pictures in result");
+            integrated::viewer.show(0);
+            integrated::viewer.magnify(20);
+            check(integrated::viewer.zoom==8,"Image zoom cap");
+            integrated::viewer.magnify(.001f);
+            check(integrated::viewer.zoom==1 && !integrated::viewer.x,"Image fit reset");
+            integrated::viewer.show(1);
+            integrated::draw(1);
+            glassTest::example(integrated::surface,L"task-zoom.png");
+            integrated::viewer={};
+            integrated::offset=integrated::photos.front().y-70;
+            integrated::draw(1);
+            glassTest::example(integrated::surface,L"task-links.png");
+        }
+        {
+            using namespace integrated;
+            auto lang=pref.lang;
+            auto pinned=pref.resultPinned;
+            pref.resultPinned=true;
+            integrated::hover=pinButton;
+            integrated::draw(1);
+            glassTest::example(integrated::surface,L"result-pinned.png");
+            pref.resultPinned=false;
+            pref.lang=1;
+            integrated::width=minW;integrated::height=minH;
+            integrated::prepare();
+            integrated::draw(1.25f);
+            glassTest::example(integrated::surface,L"result-compact.png",1);
+            check(integrated::hit(pinX()+16,32)==pinButton && integrated::hit(continueX()+30,minH-40)==2 &&
+                  integrated::hit(copyX()+18,minH-40)==3,"Narrow preview controls stay separate");
+            check(integrated::layout->GetMaxWidth()==minW-84 && integrated::limit>0,"Compact result reflows with scrolling");
+            check(edgesAt(3,50)==LeftEdge && edgesAt(minW-4,50)==RightEdge && edgesAt(100,3)==TopEdge &&
+                  edgesAt(100,minH-4)==BottomEdge && edgesAt(13,15)==5 && edgesAt(minW-13,14)==6 &&
+                  edgesAt(13,minH-15)==9 && edgesAt(minW-13,minH-15)==10,"All eight result resize zones");
+            for(float scale:{1.f,1.25f,2.f}) {
+                Sizing drag{LeftEdge|TopEdge,{-1500,150,-300,1100},{-1920,0,0,1200},{-1500,150},{-100,1180}};
+                auto shrunk=resizeRect(drag,scale);
+                check(shrunk.right==-300 && shrunk.bottom==1100 && shrunk.right-shrunk.left==ceil(minW*scale) &&
+                      shrunk.bottom-shrunk.top==ceil(minH*scale),"Top left resize respects minimum at DPI");
+                drag.latest={-2222,-120};
+                auto large=resizeRect(drag,scale);
+                check(large.left==-1920 && large.top==0,"Drag stays in negative monitor work area");
+            }
+            pref.lang=lang;pref.resultPinned=pinned;
+            integrated::width=930;integrated::height=720;
+            integrated::prepare();
+            integrated::draw(1);
+            glassTest::example(integrated::surface,L"result-wide.png",-1);
+            check(integrated::layout->GetMaxWidth()==846 && bodyWidth()>662,"Wide preview uses extra space");
+            integrated::viewer.show(0);
+            integrated::viewer.magnify(2);
+            integrated::width=defaultW;integrated::height=defaultH;
+            reflow();
+            check(integrated::viewer.active() && integrated::viewer.zoom==2,"Zoom survives window resize");
+            integrated::viewer={};
+        }
+        {
+            auto png=fs::absolute(L"usage-weekly.png").wstring();
+            W body=L"## "+tr(L"Quota overview",L"額度總覽")+L"\n!["+tr(L"Usage panel",L"用量面板")+L"]("+png+L")";
+            vector<integrated::Photo> photos;
+            thread([&]{ photos=integrated::pictures(body,integrated::ticket.load()); }).join();
+            check(photos.size()==1 && !photos[0].image.pixels.empty(),"Decode linked PNG off UI thread");
+            integrated::Reply withPhoto;
+            withPhoto.body=body;
+            withPhoto.prompt=tr(L"Show me the new panel.",L"請展示新版用量面板。");
+            integrated::applyPage(move(withPhoto),move(photos),false);
+            check(integrated::document.images.size()==1 && integrated::photos[0].h>0,"Reserve space for image");
+            for(float scale:{1.25f,2.f,1.f}) {
+                integrated::draw(scale);
+                check(integrated::surface.w==int(ceil(integrated::width*scale)),"Result viewer DPI");
+            }
+            glassTest::example(integrated::surface,L"task-image.png",1);
+            integrated::photos.clear();
+            auto saved=move(rows[0]);
+            TaskRow first{};first.id="1";first.session="alpha";first.end=20;
+            auto second=first;second.id="2";second.end=10;
+            auto foreign=first;foreign.session="beta";foreign.id="3";
+            rows[0]={first,foreign,first,second};
+            integrated::buildPages(Event{0},{"alpha"});
+            check(integrated::pages.size()==2 && integrated::pages[0].id=="cx:1" &&
+                  integrated::pages[1].id=="cx:2","History isolates the thread and deduplicates turns");
+            rows[0]=move(saved);
+        }
+        integrated::external=false;
+        integrated::session.clear();
+        integrated::context={};
+        integrated::reply.body=W(6000,L'文');
+        integrated::prepare();
+        check(integrated::limit>0,"Long replies scroll");
+        integrated::reply={};integrated::pages.clear();
+        integrated::prepare();
+    }
     check(ui::screen.h == ui::compactHeight && visible(ui::Tasks) && visible(ui::History) &&
               !visible(ui::TaskList) && !visible(ui::Scroll) && !visible(ui::All) && !visible(ui::Copy) &&
               !visible(ui::CSV),
@@ -1076,28 +1417,61 @@ int selfTest() {
         sleep.finish();
         saveFile(L"bar-sleep.png", sleep.png());
         auto originalArt = cx->art;
+        cx->born = ms() - 4200;
+        auto originalJob = cx->job;
         activity({0, Begin, "wake-cx", {}, sid});
         check(pets::findId("wake-cx") == cx && !cx->sleeping() && cx->art == originalArt && cl->sleeping(),
               "Same conversation wakes in place without stealing a different provider");
+        check(cx->guide && !cx->hello && cx->e.phase == Begin && cx->job == originalJob,
+              "Sleeping Codex wakes with guidance animation without changing task phase or job");
+        const auto wakeAt = cx->guide;
+        check(cx->wakeCuePending, "Waking a sleeping pet schedules the guidance sound");
+        Surface wakePreview;
+        wakePreview.begin(1080, 460, 2);
+        rect(0, 0, 540, 230, 0, 0x21354b);
+        for (int i = 0; i < 3; ++i) {
+            float x = 90.f + 180 * i;
+            dot(x, 199, 48, 0x0f2138, .6f, 7);
+            pets::animate(*cx, wakeAt + (i == 0 ? 125 : i == 1 ? 830 : 2400), x, 198, 134, false, false, true);
+            if (!i) check(!cx->wakeCuePending, "First paper plane frame consumes the wake sound");
+        }
+        wakePreview.finish();
+        saveFile(L"pet-wake.png", wakePreview.png());
+        activity({0, Begin, "wake-cx", {}, sid});
+        activity({0, Work, "wake-cx", {}, sid});
+        check(cx->guide == wakeAt && cx->e.phase == Work && !cx->wakeCuePending,
+              "Duplicate start and progress do not restart wake animation or sound");
         activity({0, Begin, "wake-mini", "wake-cx", sid});
         auto child = pets::findId("wake-mini");
         check(child && child->mini && child->pinKey().empty(), "Helper does not receive or own a pin");
         activity({0, Done, "wake-mini", "wake-cx", sid, {}, 12});
         activity({0, Done, "wake-cx", {}, sid, L"Result", 123, 700});
         check(cx->finished && cx->child == 12 && cx->nextAlarm, "Awakened pet completes as a regular job");
+        check(!cx->guide, "Quick completion interrupts the wake animation");
         cx->leave();
         check(store.items[0].lastCompanion == originalArt->id, "Pin remembers the returning pack without holding its textures");
         auto rest = pets::recall(store.items[0], center);
         check(rest && rest->sleeping() && rest != cx && !rest->nextAlarm && !rest->finished,
               "A recent completed turn does not replay a result");
-        pets::activate(*rest);
-        check(rest->exitAt && rest->returnKey.empty() && !rest->request, "Sleeping pet returns to tray without a rail");
+        pets::greet(*rest);
+        check(rest->hello && rest->sleeping() && !rest->exitAt && !rest->request, "Single click keeps a recalled sleeper");
+        rest->leave();
         store.link(hostId, sid);
         store.link(hostId, other);
         store.reconcile();
         store.update();
+        cl->born = ms();
+        const auto arrival = cl->born + 1310;
         activity({1, Begin, "wake-cl", {}, sid});
         check(pets::findId("wake-cl") == cl && !cl->sleeping(), "Claude host wakes on its linked CLI session");
+        check(cl->guide == arrival && !cl->hello, "Claude wake paper plane waits for the recall flight");
+        auto soundBeforeWake = pref.sound;
+        pref.sound = false;
+        pets::frame(*cl, arrival - 1);
+        check(cl->wakeCuePending, "Recall flight does not consume the wake sound early");
+        pets::frame(*cl, arrival);
+        check(!cl->wakeCuePending, "Muted wake consumes its cue without scheduling a replay");
+        pref.sound = soundBeforeWake;
         activity({1, Wait, "wake-cl", {}, sid});
         cl->leave();
         auto &live = store.live.at(pins::rawKey(1, sid));
@@ -1371,11 +1745,60 @@ int selfTest() {
     check(p->child == 120 && p->finished, "Complete");
     pets::result(*p);
     saveFile(L"result.png", p->note.png());
+    {
+        auto language = pref.lang;
+        bool high = glassui::contrast;
+        glassui::contrast = false;
+        pets::Pet sample;
+        sample.finished = ms();
+        for (float scale : {1.f, 1.25f, 2.f}) {
+            sample.z = scale;
+            sample.e = {0, Done, "demo", {}, {}, L"已更新浮窗與精靈結果卡。\n所有介面測試均已通過。", 128476, 156000};
+            pref.lang = 2;
+            sample.readingCard = sample.overClose = false;
+            pets::result(sample);
+            auto &note = sample.note;
+            auto alpha = glassTest::median(note);
+            check(note.w == sample.px(244) && note.h == sample.px(113) && !glassTest::alphaAt(note, 0, 0) &&
+                      glassTest::alphaAt(note, sample.px(219), sample.px(21)) && alpha > 60 && alpha < 235,
+                  "Glass result preserves clear corners, translucent body and close hit area");
+            if (scale == 2) {
+                glassTest::example(note, L"pet-codex.png");
+                glassTest::example(note, L"pet-document.png", 1);
+                saveFile(L"pet-raw.png", note.png());
+            }
+            sample.readingCard = sample.overClose = true;
+            pets::result(sample);
+            check(glassTest::median(note) > alpha, "Reading a result locally deepens glass");
+            if (scale == 2) glassTest::example(note, L"pet-reading.png", 1);
+            pref.lang = 1;
+            sample.readingCard = sample.overClose = false;
+            sample.e = {1, Done, "demo", {}, {}, L"Updated both pin headers and verified the new layout.", 12745902, 3785000};
+            pets::result(sample);
+            if (scale == 2) {
+                glassTest::example(note, L"pet-claude.png");
+                glassTest::example(note, L"pet-editor.png", -1);
+                saveFile(L"pet-claude-raw.png", note.png());
+                sample.e = {1, Fail, "demo", {}, {}, L"Unable to finish this task. Check the build log for details and retry after restoring the missing file.", -1, 91000};
+                pets::result(sample);
+                glassTest::example(note, L"pet-failed.png");
+            } else if (scale == 1.25f)
+                glassTest::example(note, L"pet-125.png");
+            else
+                glassTest::example(note, L"pet-100.png");
+        }
+        glassui::contrast = true;
+        pets::result(sample);
+        check(glassTest::median(sample.note) == 255, "High contrast result uses opaque system colors");
+        glassui::contrast = high;
+        pref.lang = language;
+    }
     activity({0, Done, "b", "a", {}, {}, 127});
     activity({0, Done, "b", "a", {}, {}, 127});
     check(p->child == 127 && p->finished && p->dirty, "Late helper corrections replace one contribution once");
     activity({0, Begin, "c", {}, "session"});
     check(pets::findId("c") == p && !p->finished && p->job == job && p->art == prior, "Reuse");
+    check(!p->guide && p->hello && !p->wakeCuePending, "An awake pet waves without scheduling a wake sound");
     activity({0, Done, "b", "a", {}, {}, 149});
     check(!p->child && p->helperCosts.empty(), "A reused pet never inherits or accepts the last turn's children");
     activity({0, Begin, "d", "c", "helper"});

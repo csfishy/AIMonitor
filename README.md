@@ -2,7 +2,7 @@
 
 <img src="docs/screenshots/app-icon.png" width="48" height="48" align="right" alt="AI Monitor icon">
 
-Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and click a desktop companion to return to a finished task.
+Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
 **[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
@@ -117,9 +117,11 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 1. Open the tray panel and choose **Settings → Token bar → Show token bar**. The bar starts off. Once enabled, it follows local Codex pins in sidebar order by default.
 2. Click **+** on the bar to choose a recent conversation, or right-click a task or companion to pin it locally. Turn on **Follow Claude pins · Beta** to include starred, unarchived conversations from Claude Desktop's **Code** tab. Drag Claude pins to reorder them in AI Monitor. Changes stay local.
 3. Hover over a row to see one turn's input, output, included helper usage and duration. Trace the chart to inspect up to 20 completed turns. The total covers the available history. Dashed values are provisional, **≥** means only part of the usage is known, and **—** means data is missing.
-4. Enable **Show remaining quota** to keep both providers' rings above the scrolling list. Hover for percentages and reset times. The outer ring is weekly and the inner ring is five-hour. Moving from a task to a ring hides unlocked details.
+4. Enable **Show remaining quota** for one ring per connected provider. The arc and center number show the percentage left in the five-hour window when available, otherwise the weekly window. A translucent tint along the inner edge shifts from teal to amber to coral as quota runs low. The arc keeps its provider color. Hover anywhere on the ring to see reset times and highlight the displayed window. Moving from a task to a ring hides unlocked details.
 
-**Double-click a row** with desktop companions enabled to call back a missing companion. An idle one sleeps until the next task in that conversation. Dismiss it and the sparkles fly to its visible row, or back to the tray if the row is out of view.
+**Live** means the task is running. **✓ Done** pulses blue when a pinned task finishes. Hover over the card or its latest details for two seconds to mark it **Idle** and put the companion to sleep in place. Opening the conversation from the bar or manually dismissing its finished companion also clears the reminder. Unread completions persist locally across restarts. Mint and apricot trend lines identify Codex and Claude.
+
+**Double-click a row** with desktop companions enabled to call back a missing companion. When a new task arrives in that conversation, the sleeping companion wakes in place, catches a paper plane and gets to work. With sound enabled, the plane plays the companion’s guidance sound once as it appears. Right-click the companion and choose **Put companion away**. The sparkles fly to its visible row, or back to the tray if the row is out of view.
 
 ### Resize or hide the token bar
 
@@ -233,9 +235,9 @@ A new Codex or Claude Code turn with the same conversation ID reuses the compani
 
 </details>
 
-At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the companion or its card to open the conversation. Once the request is accepted or the window comes forward, the companion waves and returns to its visible pin or the tray. If opening fails, the card stays for another try. Use **×** to dismiss without opening anything.
+At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or double-click a companion to read its latest local reply. Use **×** on the card to put the companion to sleep. Right-click and choose **Put companion away** to return it to the bar or tray.
 
-**Open chat on click** is on by default. Turn it off in Settings to restore click-to-dismiss. Clicking a working companion leaves it on screen. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up without opening a chat.
+**Task results** opens a read-only viewer for Codex and Claude Code. Double-click a companion or click its reply to read the latest result. Pin the reader above other windows with **Ctrl+P** and drag any edge or corner to resize it. Double-click the empty header to reset its size. Expand the original prompt, browse earlier tasks with the arrows, copy code, read tables, reveal linked files in Explorer and zoom in on local images. With **Open original chat** enabled, choose **Continue chat** or **Reply in app** to return to the original conversation. Prompts, model changes and approvals stay in the original app. [Try the offline demo](native/START-HERE.md#try-task-results). Click once to wave. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up without opening a chat.
 
 Codex and Claude Code desktop sessions use conversation IDs when available. ChatGPT and Claude general chat can only restore the original window. A running Claude CLI session can focus its terminal, while an ended session may resume in a new terminal. The app cannot always verify which conversation is displayed.
 

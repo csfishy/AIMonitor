@@ -1,6 +1,25 @@
-# AI Monitor 0.8.2 for Windows x64
+# AI Monitor 0.9.0 Preview 6 for Windows x64
 
-Start **AIMonitor-win-x64.exe** for regular use. Exit any older tray instance first.
+Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
+
+## Try task results
+
+Extract the ZIP and launch **Try-Task-Results.cmd** for an offline demo. Double-click the orange companion during the first few seconds to see a sample question. After completion, double-click a companion or click its result card. Use the arrows to compare two sample results. The demo never opens a real conversation.
+
+- Right-click a companion for the glass menu. Select **Put companion away**, or manage its conversation pin when available. Use the arrow keys and Enter to choose, or Escape to cancel.
+- Click the pin next to Close or press **Ctrl+P** to toggle **Keep on top**. It starts enabled and is independent of conversation pins.
+- Drag any edge or corner to resize the reader. Text, tables and photos follow the available space. Double-click an empty part of the header to restore the default size. Regular mode remembers the size and pin setting across launches. Offline demos do not save preferences.
+- Drag the title bar to move the reader. Scroll with the wheel, scrollbar or Page Up and Page Down. Press Esc to close.
+- Use **Prompt** to reveal the original request. Use the left and right arrows for older and newer results in the same conversation. Available history depends on local logs and the task index.
+- Fenced code uses a monospace font and basic syntax colors. **Copy code** copies only that block with the original indentation. **Copy reply** retains the original Markdown.
+- Pipe tables with up to ten columns wrap their cells. Select a table and press Ctrl+C for tab-separated values.
+- Click a local file link to select the file in Explorer. This does not launch the file. HTTP and HTTPS links open in the default browser. The demo includes a link to this guide.
+- Click a preview image. Use the wheel or + and − to zoom up to 8× the fitted size. Drag to pan. Click the percentage or press 0 to reset. Left and Right switch images. Esc returns to the same reading position.
+- The reader previews up to eight linked local PNG, JPEG or WebP files on fixed drives, subject to size and decoder limits. Online images are never fetched. Unavailable images retain their link text.
+- For real conversations, enable **Task results** and **Open original chat** in Desktop companions. **Continue chat** closes the reader and opens the original app. Completed companions rest. **Reply in app** takes you back to an active question without approving or submitting anything.
+- All prompt entry, model selection and approvals stay in the original app. The reader does not use the clipboard to verify conversations.
+
+Codex tasks sent to another existing conversation get a separate companion and Live status on the receiving pin. Spawned subagents still appear as mini companions.
 
 ## Choose how to share
 

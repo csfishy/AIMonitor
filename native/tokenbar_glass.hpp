@@ -55,6 +55,19 @@ void glass(float w, float h, float radius, bool dock, bool contrast, bool light 
     rt->DrawRoundedRectangle(inset(3.1f), bevel.Get(), 1.75f);
     rt->DrawRoundedRectangle(inset(4.35f), brush(white, .045f), .8f);
 }
+// Let the rail show through the numerals. Concentrate the quota colour at
+// the edge and catch the same upper-left light as the surrounding glass.
+void quotaLens(float r, Color tint) {
+    const P from{-r * .6f, -r * .8f}, to{r * .6f, r * .8f};
+    auto wash = gradient(from, to,
+                         {{0, ColorF(mist, .22f)}, {.28f, ColorF(mist, .055f)},
+                          {.29f, ColorF(night, .14f)}, {.51f, ColorF(night, .21f)},
+                          {.74f, ColorF(tint, .14f)}, {1, ColorF(tint, .46f)}});
+    rt->FillEllipse(Ellipse({0, 0}, r, r), wash.Get());
+    auto glint = gradient(from, to, {{0, ColorF(white, .55f)}, {.28f, ColorF(white, 0.f)},
+                                     {.82f, ColorF(white, 0.f)}, {1, ColorF(white, .18f)}});
+    rt->DrawEllipse(Ellipse({0, 0}, r - .8f, r - .8f), glint.Get(), .75f);
+}
 void lens(float x, float y, float w, float h, float radius, Color tint, float alpha) {
     auto shape = RoundedRect(box(x, y, w, h), radius, radius);
     rt->FillRoundedRectangle(shape, brush(tint, alpha));

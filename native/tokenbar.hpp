@@ -8,13 +8,35 @@ using pins::store;
 const wchar_t klass[] = L"AiNative.TokenBar";
 HWND window{};
 constexpr float rail = 77, card = 104, detailW = 346, detailH = 482;
-constexpr float railCap = 34, quotaHeight = 116;
+constexpr float railCap = 34, quotaPitch = 55;
 constexpr float tabWidth = 10, tabHeight = 200;
-constexpr float weeklyRadius = 20.5f, shortRadius = 13.25f;
-constexpr float quotaCenter(int who) {
-    return railCap + 26 + who * 55.f;
+constexpr float quotaRadius = 20.5f;
+struct Dial {
+    int period = -1, left = -1;
+    bool operator==(const Dial &) const = default;
+};
+// Prefer the current five-hour window, including idle and exhausted readings.
+Dial quotaDial(int who) {
+    const auto &q = quotas[who];
+    if (!q.error) {
+        for (int i : {0, 1}) {
+            const auto &v = q.period[i];
+            if (v.left >= 0 && v.state != LimitState::Cached)
+                return {i, min(v.left, 100)};
+        }
+    }
+    return {};
 }
-constexpr int Leave = 2, Notice = 3, OpenClick = 4;
+bool liveQuota(int who) { return quotaDial(who).period >= 0; }
+float quotaHeight() {
+    if (!pref.barQuota) return 0;
+    int count = int(liveQuota(0)) + int(liveQuota(1));
+    return count ? count * quotaPitch + 6 : 0;
+}
+float quotaCenter(int who) {
+    return railCap + 26 + (who && liveQuota(0) ? quotaPitch : 0);
+}
+constexpr int Leave = 2, Notice = 3, OpenClick = 4, Completion = 5;
 constexpr UINT hideDelay = 480;
 enum Action {
     None,
@@ -48,21 +70,30 @@ struct Button {
 vector<Button> areas;
 bool railSide = false;
 // Only invalidate the rail for a change visible in its fixed quota strip.
-using RailQuotas = array<pair<int, bool>, 4>;
-RailQuotas railQuotas() {
-    RailQuotas result{};
-    for (int i = 0; i < 4; ++i) {
-        const auto &period = quotas[i / 2].period[i % 2];
-        result[i] = {period.left, period.state == LimitState::Cached};
+using RailQuotas = array<Dial, 2>;
+RailQuotas railQuotas() { return {quotaDial(0), quotaDial(1)}; }
+struct ReadDwell {
+    S key, turn;
+    LL since = 0;
+    bool elapsed(const S &pin, const S &id, LL now) {
+        if (id.empty()) {
+            *this = {};
+            return false;
+        }
+        if (key != pin || turn != id) {
+            key = pin;
+            turn = id;
+            since = now;
+        }
+        return now - since >= 2000;
     }
-    return result;
-}
+};
 struct View {
     float dpi = 1, zoom = 1, railX = 0, railY = 0, detailY = 0;
     int capacity = 1, offset = 0;
     RailQuotas displayed{};
     float railScale = 1, rowHeight = card;
-    float listTop() const { return railCap + (pref.barQuota ? quotaHeight : 0); }
+    float listTop() const { return railCap + quotaHeight(); }
     float minHeight() const { return listTop() + card + railCap; }
     float railHeight() const { return listTop() + capacity * rowHeight + railCap; }
     float railLocalY(float y) const { return (y - railY) / railScale; }
@@ -77,6 +108,9 @@ struct View {
     bool revealed = false; // A temporary reveal never changes the saved detail lock.
     bool hidden() const { return pref.barAutoHide && !revealed; }
     S selected, chosen, opening, preview, hoverKey;
+    S detailTurn, clickTurn;
+    ReadDwell dwell;
+    UINT pulseMs = 0, nextPulse = 0;
     weak_ptr<PromptRef> waitingPrompt;
     Action hot = None;
     Button down{};
@@ -292,40 +326,66 @@ struct Scrollbar {
 bool hot(Action action) {
     return view.hot == action || view.down.action == action;
 }
-void railRing(int left, Color color, bool weekly) {
-    const float radius = weekly ? weeklyRadius : shortRadius;
-    const float width = weekly ? 4.25f : 3.5f;
-    if (left < 0) {
-        // Dots mean no reading. An exhausted window retains a continuous empty track.
-        const int count = weekly ? 24 : 16;
-        for (int i = 0; i < count; ++i) {
-            double angle = 2 * pi * i / count;
-            dot(radius * float(sin(angle)), -radius * float(cos(angle)), 1, color, .55f);
+// Only the inner reflection changes with quota. The arc identifies the provider.
+Color quotaTint(int left) {
+    static constexpr pair<int, Color> stops[] = {
+        {0, 0xff4e77}, {18, 0xff775e}, {35, 0xffc563}, {60, 0x65ddc3}, {100, 0x4bffe0}
+    };
+    left = clamp(left, 0, 100);
+    for (size_t i = 1; i < size(stops); ++i) {
+        auto [lo, a] = stops[i - 1];
+        auto [hi, b] = stops[i];
+        if (left > hi) continue;
+        Color tint = 0;
+        for (int shift : {0, 8, 16}) {
+            int start = (a >> shift) & 255, end = (b >> shift) & 255;
+            tint |= Color((start * (hi - left) + end * (left - lo)) / (hi - lo)) << shift;
         }
-        return;
+        return tint;
     }
-    rt->DrawEllipse(Ellipse({0, 0}, radius, radius), brush(color, .20f), width);
-    ui::quotaArc(0, 0, left, color, radius, width, weekly);
+    return stops[0].second;
 }
 void quotaStrip() {
     view.displayed = railQuotas();
+    if (!quotaHeight()) return;
     for (int who = 0; who < 2; ++who) {
-        // The rail already scales vertically on short screens. Match that on X
-        // around each dial's own center so both rings stay circular.
+        const auto dial = view.displayed[who];
+        if (dial.period < 0) continue;
         Transform local(Mat::Scale(view.railScale, 1.f) * Mat::Translation(rail / 2, quotaCenter(who)));
-        auto [hours, hoursCached] = view.displayed[2 * who];
-        auto [week, weekCached] = view.displayed[2 * who + 1];
-        dot(0, 0, 25, night, .46f);
-        railRing(week, accent(who), true);
-        if (!ui::singleWeek(who, quotas[who]))
-            railRing(hours, who ? 0xff934f : 0x41d8c7, false);
-        if (hoursCached || weekCached) {
-            rt->DrawEllipse(Ellipse({0, 0}, 5, 5), brush(mist), 1.3f);
-            line(0, -3, 0, 0, mist, 1.3f);
-            line(0, 0, 2.5f, 1.5f, mist, 1.3f);
-        }
+        constexpr float stroke = 4.25f;
+        quotaLens(quotaRadius - stroke / 2, quotaTint(dial.left));
+        const auto track = Ellipse({0, 0}, quotaRadius, quotaRadius);
+        rt->DrawEllipse(track, brush(night, .25f), stroke + 1.f);
+        rt->DrawEllipse(track, brush(accent(who), .20f), stroke);
+        ui::quotaArc(0, 0, dial.left, accent(who), quotaRadius, stroke, true);
+        label(to_wstring(dial.left), -18, -10, 36, 20, white, 13.f, true, 1);
     }
-    line(15, railCap + quotaHeight - 4, rail - 15, railCap + quotaHeight - 4, white, .9f, .27f);
+    line(15, view.listTop() - 4, rail - 15, view.listTop() - 4, white, .9f, .27f);
+}
+constexpr Color doneBlue = 0x9adeff;
+void completionLight(float y, LL age) {
+    const float glow = .5f - .5f * cosf(float(ms() % 3000) * .002094395f);
+    if (age >= 0 && age < 760) view.nextPulse = 40;
+    else if (!view.nextPulse) view.nextPulse = 125;
+    const auto shape = RoundedRect(box(5, y + 2, 65, card - 4), 15, 15);
+    rt->DrawRoundedRectangle(shape, brush(doneBlue, .18f + .28f * glow), 1.f);
+    rect(3, y + 27, 2.5f, 50, 1.25f, doneBlue, .62f + .36f * glow);
+    if (age >= 0 && age < 760) {
+        const float x = -50 + age * .22f;
+        auto sheen = gradient({x, y + 40}, {x + 35, y + 53},
+                              {{0, ColorF(white, 0.f)}, {.5f, ColorF(doneBlue, .24f)}, {1, ColorF(white, 0.f)}});
+        rt->FillRoundedRectangle(shape, sheen.Get());
+    }
+    const P center{37, y + 85};
+    D2D1_GRADIENT_STOP stops[] = {{0, ColorF(doneBlue, .12f + .25f * glow)}, {1, ColorF(doneBlue, 0.f)}};
+    ComPtr<ID2D1GradientStopCollection> colors;
+    verify(rt->CreateGradientStopCollection(stops, UINT(size(stops)), &colors));
+    ComPtr<ID2D1RadialGradientBrush> halo;
+    verify(rt->CreateRadialGradientBrush(RadialGradientBrushProperties(center, {0, 0}, 32, 13), colors.Get(), &halo));
+    rt->FillEllipse(Ellipse(center, 32, 13), halo.Get());
+    line(15, y + 85, 18, y + 88, doneBlue, 1.5f);
+    line(18, y + 88, 23, y + 82, doneBlue, 1.5f);
+    label(tr(L"Done", L"已完成"), 24, y + 76, 39, 18, doneBlue, 10.5f, true, 1);
 }
 void railView() {
     int n = int(store.items.size());
@@ -371,14 +431,20 @@ void railView() {
             line(19, y + 63, 56, y + 63, color, 1.5f, .8f);
         else
             chart(s, 11, y + 54, 53, 17, color, true);
-        W source = ui::provider(item.who);
-        if (working)
-            source = s.live->phase == Wait ? tr(L"Waiting", L"等待回覆") : tr(L"Live", L"執行中");
-        else if (item.fromCache)
-            source = tr(L"Last scan", L"上次統計");
-        else if (s.rows.empty() && !logs::revision[item.who] && scanning)
-            source = tr(L"Loading…", L"讀取中…");
-        label(source, 4, y + 76, 67, 18, working ? color : mist, 10.5f, working, 1);
+        const S turn = working ? S{} : store.pendingTurn(item.key);
+        if (!turn.empty()) {
+            const auto *v = store.latest(item);
+            completionLight(y, v && v->id == turn && v->ended ? ms() - v->ended : -1);
+        } else {
+            W status = tr(L"Idle", L"閒置");
+            if (working)
+                status = s.live->phase == Wait ? tr(L"Waiting", L"等待回覆") : tr(L"Live", L"執行中");
+            else if (item.fromCache)
+                status = tr(L"Last scan", L"上次統計");
+            else if (s.rows.empty() && !logs::revision[item.who] && scanning)
+                status = tr(L"Loading…", L"讀取中…");
+            label(status, 4, y + 76, 67, 18, working ? color : 0xc9d5e2, 10.5f, working, 1);
+        }
         region(Pick, 0, row, rail, view.rowHeight, i, item.key);
     }
     Scrollbar scroll;
@@ -399,18 +465,16 @@ void railView() {
     region(ResizeTop, 0, 0, rail, 6);
     region(ResizeBottom, 0, h - 8, rail, 8);
 }
+W pinHeading(const Item &item) {
+    // Provider-wide sync counts belong in Settings, never in a single row.
+    return ui::provider(item.who) + L"  /  " +
+           (item.manual ? tr(L"Local pin", L"本機釘選")
+            : pins::state[item.who] != pins::State::Ready ? tr(L"Cached", L"快取")
+                                                         : tr(L"Following", L"跟隨釘選"));
+}
 void toolbar(const Item &item) {
     rect(156, 7, 34, 2.5f, 1.25f, white, hot(MoveBar) ? .86f : .40f);
-    W source = ui::provider(item.who) + L"  /  ";
-    if (item.manual)
-        source += tr(L"Local pin", L"本機釘選");
-    else if (pins::state[item.who] != pins::State::Ready)
-        source += tr(L"Cached", L"快取");
-    else if (item.who)
-        source = pins::status(1);
-    else
-        source += tr(L"Following", L"跟隨釘選");
-    label(source, 21, 14, 211, 17, accent(item.who), 11, true);
+    label(pinHeading(item), 21, 14, 211, 17, accent(item.who), 11, true);
     label(item.title, 20, 32, 216, 26, white, 17, true);
     region(MoveBar, 0, 0, 238, 63);
     for (int i = 0; i < 3; i++) {
@@ -554,6 +618,10 @@ void details(const Item &item) {
     int i = s.selected;
     TaskRow empty;
     const auto &t = s.rows.empty() ? empty : s.rows[i];
+    // Reading a previous history point must not acknowledge a newer result.
+    const auto turn = store.pendingTurn(item.key);
+    if (!turn.empty() && !t.id.empty() && (turn == t.id || turn.ends_with(":" + t.id)))
+        view.detailTurn = turn;
     bool pending = s.pending(i), active = pending && !s.live->ended;
 
     // Task navigation and duration share one line. The number below is the
@@ -681,6 +749,8 @@ void composeTab() {
 }
 void compose(RECT area, float dpi, bool pointerOnly = false) {
     auto &v = view;
+    v.nextPulse = 0;
+    v.detailTurn.clear();
     // Only a continuous sequence of hover events may reuse a neutral rail.
     // Data, scrolling, settings and geometry changes always start a new frame.
     if (!pointerOnly || store.dirty || v.dragged || v.dpi != dpi || !EqualRect(&area, &v.work))
@@ -789,7 +859,7 @@ void compose(RECT area, float dpi, bool pointerOnly = false) {
     if (!store.contrast)
         shadow.apply(surface, dpi, v.reading ? width : 0);
     if (&surface == &railSurface)
-        v.neutralRail = !v.expanded && v.hot == None && !v.dragged;
+        v.neutralRail = !v.expanded && v.hot == None && !v.dragged && !v.nextPulse;
 }
 MONITORINFOEXW display(POINT pt) {
     MONITORINFOEXW info{};
@@ -829,6 +899,18 @@ void presentBar(RECT work, float dpi, bool pointerOnly = false) {
     if (view.hidden())
         quotaTip::hide();
     barFrame().present(window, view.origin.x, view.origin.y);
+    auto &v = view;
+    if (v.expanded && !v.detailTurn.empty() && !v.nextPulse)
+        v.nextPulse = 125;
+    if (v.pulseMs != v.nextPulse) {
+        if (v.pulseMs) KillTimer(window, Completion);
+        v.pulseMs = v.nextPulse && SetTimer(window, Completion, v.nextPulse, nullptr) ? v.nextPulse : 0;
+    }
+    if (!v.expanded || v.popup || v.dragged || v.down.action != None || v.holdHover ||
+        (!v.reading && v.hoverKey != v.selected) || v.detailTurn.empty())
+        v.dwell = {};
+    else
+        v.dwell.elapsed(v.selected, v.detailTurn, ms());
 }
 // A rapid sweep may leave several transcript reads in flight. Repaint only
 // for the text still visible in this sheet, never for a previous selection.
@@ -960,21 +1042,17 @@ void pin(const S &key) {
     manager::refreshBarSettings();
     refresh();
 }
-void menu(int who, const S &session, nav::Target target) {
-    auto raw = pins::rawKey(who, session);
-    if (raw.empty())
-        return;
-    auto key = store.canonical(raw);
-    HMENU h = CreatePopupMenu();
-    if (!h)
-        return;
-    if (!store.local(key))
-        AppendMenuW(h, MF_STRING, 1, tr(L"Pin conversation in AI Monitor", L"在 AI Monitor 釘選這個對話").c_str());
-    if (store.visible(key))
-        AppendMenuW(h, MF_STRING, 2,
-                    store.synced(key) ? tr(L"Hide in AI Monitor", L"僅在 AI Monitor 隱藏").c_str()
-                                      : tr(L"Unpin conversation", L"取消釘選對話").c_str());
-    int action = popup(h);
+struct PinChoice {int id;W text;};
+vector<PinChoice> pinChoices(const S &key) {
+    vector<PinChoice> actions;
+    if (!key.empty() && !store.local(key))
+        actions.push_back({1,tr(L"Pin conversation in AI Monitor", L"在 AI Monitor 釘選這個對話")});
+    if (!key.empty() && store.visible(key))
+        actions.push_back({2,store.synced(key) ? tr(L"Hide in AI Monitor", L"僅在 AI Monitor 隱藏")
+                                           : tr(L"Unpin conversation", L"取消釘選對話")});
+    return actions;
+}
+void applyPinChoice(int action,const S &key,nav::Target target) {
     if (action == 1) {
         pin(key);
         pins::capture(target);
@@ -984,6 +1062,15 @@ void menu(int who, const S &session, nav::Target target) {
         manager::refreshBarSettings();
         refresh();
     }
+}
+void menu(int who, const S &session) {
+    auto raw=pins::rawKey(who,session);
+    if(raw.empty()) return;
+    auto key=store.canonical(raw);
+    HMENU h=CreatePopupMenu();
+    if(!h) return;
+    for(auto &a:pinChoices(key)) AppendMenuW(h,MF_STRING,a.id,a.text.c_str());
+    applyPinChoice(popup(h),key,{});
 }
 void quotaOption(HMENU menu, int id) {
     AppendMenuW(menu, MF_STRING | (pref.barQuota ? MF_CHECKED : 0), id,
@@ -1079,7 +1166,7 @@ void chooseRecent() {
     if (picked == 102)
         ui::act(ui::BarQuota);
 }
-void openChat(const Item &item) {
+void openChat(const Item &item, S turn) {
     if (!view.opening.empty() || demo || testing)
         return;
     auto t = pins::target(item);
@@ -1087,7 +1174,7 @@ void openChat(const Item &item) {
     bool finished = !v || v->ended;
     view.opening = item.key;
     notice(tr(L"Opening conversation…", L"正在開啟對話…"));
-    thread([t = move(t), finished]() mutable {
+    thread([t = move(t), finished, key = item.key, turn = move(turn)]() mutable {
         auto result = nav::Result::Failed;
         try {
             if (t.kind == nav::Kind::ClaudeCode && t.hostSession.empty() && !t.cliPid) {
@@ -1103,9 +1190,11 @@ void openChat(const Item &item) {
                 result = nav::open(t, finished);
         } catch (...) {
         }
-        post([result, t] {
+        post([result, t, key, turn] {
             view.opening.clear();
             pins::capture(t);
+            if (result != nav::Result::Failed)
+                pets::readFromBar(key, turn);
             if (!window)
                 return;
             notice(result == nav::Result::Failed
@@ -1145,6 +1234,7 @@ void act(const Button &btn, bool doublePick = false) {
             // Highlight immediately. Only navigation waits for Windows to
             // distinguish a single click from a recall on the same card.
             view.firstPick = btn.key;
+            view.clickTurn = store.pendingTurn(btn.key);
             if (open)
                 view.openPending = SetTimer(window, OpenClick, GetDoubleClickTime(), nullptr) != 0;
         }
@@ -1166,7 +1256,7 @@ void act(const Button &btn, bool doublePick = false) {
         break;
     case Open:
         if (i >= 0)
-            openChat(store.items[i]);
+            openChat(store.items[i], store.pendingTurn(store.items[i].key));
         break;
     case Each:
     case Cumulative:
@@ -1365,6 +1455,19 @@ void leaveTimer(HWND w, POINT pt) {
     v.expanded = false;
     presentBar(v.work, v.dpi);
 }
+// A pinned sheet can stay open when the pointer leaves. Check the actual
+// pointer target before acknowledging, even without a mouse-leave message.
+void readAt(LPARAM pos, LL now) {
+    auto &v = view;
+    auto hit = at(pos);
+    if (!v.expanded || v.popup || v.down.action != None || v.dragged ||
+        !(inDetail(pos) || (hit.action == Pick && hit.key == v.selected))) {
+        v.dwell = {};
+        return;
+    }
+    if (v.dwell.elapsed(v.selected, v.detailTurn, now))
+        pets::readFromBar(v.selected, v.detailTurn);
+}
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     auto &v = view;
     switch (m) {
@@ -1386,6 +1489,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             quotaTip::hide();
         return DefWindowProcW(w, m, a, b);
     case WM_MOUSELEAVE: {
+        v.dwell = {};
         quotaTip::hide();
         v.wheelDelta = 0;
         v.holdHover = false;
@@ -1403,12 +1507,25 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return 0;
     }
     case WM_TIMER:
+        if (a == Completion) {
+            if (!v.pulseMs) return 0;
+            if (!v.dwell.turn.empty()) {
+                POINT pt = cursor();
+                LPARAM pos = MAKELPARAM(pt.x - v.origin.x, pt.y - v.origin.y);
+                if (WindowFromPoint(pt) != w || GetCapture() == w)
+                    v.dwell = {};
+                else
+                    readAt(pos, ms());
+            }
+            presentBar(v.work, v.dpi);
+            return 0;
+        }
         KillTimer(w, a);
         if (a == OpenClick) {
             int row = v.openPending ? indexOf(v.firstPick) : -1;
             cancelClick();
             if (row >= 0 && !store.locked && !v.popup && GetCapture() != w) {
-                openChat(store.items[row]);
+                openChat(store.items[row], v.clickTurn);
                 refresh();
             }
             return 0;
@@ -1489,6 +1606,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     }
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN:
+        v.dwell = {};
         if (v.hidden()) {
             revealBar(w);
             return 0;

@@ -196,6 +196,10 @@ void act(Action id) {
         pref.pets = !pref.pets;
         togglePets();
         break;
+    case IntegratedChat:
+        pref.integratedChat = !pref.integratedChat;
+        if (!pref.integratedChat) integrated::close();
+        break;
     case OpenConversation:
         pref.navigate = !pref.navigate;
         break;

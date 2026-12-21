@@ -59,10 +59,76 @@ void testTokenBar() {
     pref.syncClaudeCodePins = true;
     pref.lang = 2;
     pref.light = false;
+    for (int who : {0, 1}) {
+        auto saved = pins::state[who];
+        pins::Item item{};
+        item.who = who;
+        const W prefix = ui::provider(who) + L"  /  ";
+        pins::state[who] = pins::State::Ready;
+        pref.lang = 1;
+        require(pinHeading(item) == prefix + L"Following", "Following heading omits global counts");
+        pref.lang = 2;
+        require(pinHeading(item) == prefix + L"跟隨釘選", "Both providers share the localized pin heading");
+        pins::state[who] = pins::State::Paused;
+        require(pinHeading(item) == prefix + L"快取", "Cached heading retains provider");
+        item.manual = true;
+        require(pinHeading(item) == prefix + L"本機釘選", "Local heading overrides sync state");
+        pins::state[who] = saved;
+    }
     const S a = "10000000-0000-0000-0000-000000000001", b = "10000000-0000-0000-0000-000000000002",
             c = "10000000-0000-0000-0000-000000000003", d = "10000000-0000-0000-0000-000000000004";
     const S id = "local_" + b, key = "claude-code:" + id;
     const S one = pins::rawKey(0, a), two = pins::rawKey(0, c);
+    {
+        const auto due = pins::dueScan;
+        store.add(one);
+        store.add(two);
+        store.add(key);
+        store.link(id, b);
+        store.index();
+        store.update();
+        require(store.pendingTurns.empty(), "No historical completion notifications on first use");
+        pins::event({0, Begin, "cx:alpha", {}, a});
+        pins::event({0, Done, "cx:child", "cx:alpha", a});
+        require(store.pendingTurn(one).empty(), "Mini completion does not finish its parent");
+        pins::event({0, Done, "cx:alpha", {}, a, {}, 358000});
+        pins::event({1, Begin, "cl:test:beta", {}, b, {}, 126000});
+        require(store.pendingTurn(one) == "cx:alpha" && store.live[pins::rawKey(1,b)].active(),
+                "Live and unread tasks coexist");
+        select(one);
+        view.expanded = true;
+        compose({0, 0, 3840, 1800}, 2);
+        require(view.detailTurn == "cx:alpha" && view.nextPulse, "Visible completion offers read and glow");
+        view.expanded = false;
+        store.expire(ms() + 121000);
+        pins::Store restored;
+        restored.load(store.localJson(), {}, {});
+        require(restored.pendingTurn(one) == "cx:alpha", "Done survives expiry and restart");
+        ReadDwell dwell;
+        require(!dwell.elapsed(one, "cx:alpha", 100) && !dwell.elapsed(one, "cx:alpha", 2099) &&
+                    !dwell.elapsed(one, {}, 2100) && !dwell.elapsed(one, "cx:alpha", 2150) &&
+                    !dwell.elapsed(two, "cx:alpha", 4150) && !dwell.elapsed(one, "cx:new", 6200) &&
+                    dwell.elapsed(one, "cx:new", 8200), "Dwell requires two uninterrupted seconds on one turn");
+        pins::event({0, Begin, "cx:new", {}, a});
+        require(store.pendingTurn(one).empty(), "New task supersedes unread completion");
+        pins::event({0, Done, "cx:new", {}, a});
+        pins::confirmResult({0, Done, "cx:alpha", {}, a});
+        require(store.pendingTurn(one) == "cx:new", "Late click callback cannot acknowledge a newer turn");
+        pins::confirmResult({0, Done, "cx:new", {}, a});
+        pins::event({0, Done, "cx:new", {}, a});
+        require(store.pendingTurn(one).empty(), "Repeated final usage cannot restore an acknowledged turn");
+        pins::event({1, Done, "cl:test:beta", {}, b});
+        require(store.pendingTurn(key) == "cl:test:beta" && store.acknowledge(key, "cl:test:beta"),
+                "Desktop and CLI aliases acknowledge the same completion");
+        restored = {};
+        restored.load(store.localJson(), {}, {});
+        require(restored.pendingTurns.empty(), "Acknowledged tasks restart in idle");
+        compose({0, 0, 3840, 1800}, 2);
+        require(!view.nextPulse, "Idle rows need no animation timer");
+        view = {};
+        store = {};
+        pins::dueScan = due;
+    }
     {
         const S raw = pins::rawKey(1, b);
         store.add(one);
@@ -400,6 +466,36 @@ void testTokenBar() {
         view = move(savedView);
         store = move(savedStore);
     }
+    {
+        auto savedView = view;
+        auto savedItems = store.items;
+        auto savedLive = store.live;
+        auto savedPending = store.pendingTurns;
+        store.items[0].title = L"Dashboard";
+        store.items[1].title = L"Review";
+        store.items[2].title = L"Tests";
+        store.live[one] = {"cx:running", Work, 126000, ms(), 0};
+        store.pendingTurns[pins::rawKey(1, b)] = "cl:test:turn-4";
+        pref.lang = 1;
+        view.expanded = false;
+        compose({0, 0, 3840, 1800}, 2);
+        glassTest::example(barFrame(), L"bar-task-states.png");
+        pref.lang = 2;
+        compose({0, 0, 3840, 1800}, 2);
+        glassTest::example(barFrame(), L"bar-task-states-zh.png");
+        select(key);
+        view.expanded = true;
+        view.chosen = "turn-1";
+        compose({0, 0, 3840, 1800}, 2);
+        require(view.detailTurn.empty(), "Older history points cannot clear a newer result");
+        view.chosen.clear();
+        compose({0, 0, 3840, 1800}, 2);
+        require(view.detailTurn == "cl:test:turn-4", "Claude history matches the live turn suffix");
+        store.pendingTurns = move(savedPending);
+        store.live = move(savedLive);
+        store.items = move(savedItems);
+        view = move(savedView);
+    }
     select(one);
     compose({-1600, 0, 0, 900}, 1);
     require(barFrame().w == 77 && view.origin.x == -77, "Exactly 77 DIP and flush right");
@@ -600,6 +696,7 @@ void testTokenBar() {
     pins::event({0, Done, "cx:fresh", {}, a, {}, 30000});
     store.items.front().usage.rows.back().id = "fresh";
     require(!store.provisional(store.items.front()), "Ledger replaces the provisional row");
+    require(store.acknowledge(one, "cx:fresh"), "Ledger update preserves unread completion");
     pref.light = true;
     pref.lang = 1;
     store.cumulative = true;
@@ -734,7 +831,7 @@ void testTokenBar() {
         // Exercise both DPI transforms and negative monitor coordinates without a desktop or network query.
         auto originalQuotas = array{quotas[0], quotas[1]};
         quotas[0] = {{{-1}, {78}}, epoch()};
-        quotas[1] = {{{52}, {60, 0, LimitState::Cached, epoch() - 120}}, epoch(), 4};
+        quotas[1] = {{{52}, {60, 0, LimitState::Cached, epoch() - 120}}, epoch()};
         pref.lang = 2;
         pref.barQuota = true;
         store.cumulative = false;
@@ -742,8 +839,8 @@ void testTokenBar() {
         select(one);
         view.expanded = true;
         compose({0, 0, 3840, 980}, 2);
-        require(view.capacity == 2 && view.displayed == railQuotas() && view.displayed[3].second,
-                "Fixed quotas reduce pin capacity and distinguish cached readings");
+        require(view.capacity == 2 && view.displayed == railQuotas() && view.displayed[0] == Dial{1, 78} && view.displayed[1] == Dial{0, 52},
+                "Fixed quotas reduce pin capacity and prefer live five-hour readings");
         glassTest::example(barFrame(), L"bar-quota.png");
         {
             // Without a leave timer every pixel on the route to the sheet
@@ -799,7 +896,7 @@ void testTokenBar() {
             return screen(view.railX + rail * .5f + dx * view.railScale,
                           view.railY + quotaCenter(who) * view.railScale);
         };
-        auto singleHit = quotaTip::locate(dial(0, shortRadius));
+        auto singleHit = quotaTip::locate(dial(0, 0.f));
         require(singleHit.who == 0 && singleHit.period == 1, "Weekly-only Codex on expanded rail uses entire dial");
         auto weeklyTip = quotaTip::describe(singleHit);
         require(weeklyTip.single && weeklyTip.rows[1].percent == L"78%" &&
@@ -813,15 +910,14 @@ void testTokenBar() {
         quotas[1].period[1].reset = epoch() + 2 * 86400;
         quotas[1].period[0] = {100, 0, LimitState::Idle};
         compose({0, 0, 3840, 980}, 2);
-        require(barFrame().w == 154 && view.displayed[0].first == 86 && view.displayed[1].first == 78 &&
-                    view.displayed[2].first == 100 && view.displayed[3].first == 60,
-                "Both periods for both providers fit the collapsed quota rail");
+        require(barFrame().w == 154 && view.displayed[0] == Dial{0, 86} && view.displayed[1] == Dial{0, 100},
+                "Both dials prefer the five-hour window, including idle accounts");
         glassTest::example(barFrame(), L"bar-quota-rail.png");
         // Combine the two offscreen surfaces over a synthetic background, with the same pixel gap as on screen.
         auto tipPreview = [&](int who, float radius, const wchar_t *name) {
             auto hit = quotaTip::locate(dial(who, radius));
-            require(hit.who == who && hit.period == (radius == weeklyRadius ? 1 : 0),
-                    "Both providers and both concentric zones map to their own quota rows");
+            require(hit.who == who && hit.period == 0,
+                    "Center and rim select the displayed five-hour row");
             auto frame = quotaTip::describe(hit);
             Surface tip, combined;
             quotaTip::draw(tip, frame);
@@ -839,60 +935,102 @@ void testTokenBar() {
             glassTest::example(combined, name);
             return frame;
         };
-        auto codexTip = tipPreview(0, shortRadius, L"bar-quota-hover.png");
+        auto codexTip = tipPreview(0, 0.f, L"bar-quota-hover.png");
         require(!codexTip.single && codexTip.rows[0].percent == L"86%" &&
                     codexTip.rows[1].primary == date(quotas[0].period[1].reset),
                 "Both percentages and local reset times are available without opening the monitor");
         pref.lang = 1;
-        auto claudeTip = tipPreview(1, weeklyRadius, L"bar-quota-hover-en.png");
+        auto claudeTip = tipPreview(1, quotaRadius, L"bar-quota-hover-en.png");
         require(claudeTip.rows[0].primary == L"Timer not started" &&
                     claudeTip.rows[1].primary == date(quotas[1].period[1].reset) &&
                     claudeTip.rows[1].note.starts_with(L"Cached"), "Tip keeps idle and cached periods distinct");
         pref.lang = 2;
         quotas[1].period[1].state = LimitState::Value;
-        require(view.displayed != railQuotas(), "The same percentage becoming fresh invalidates the quota strip");
+        require(view.displayed == railQuotas(), "Weekly cache changes do not invalidate five-hour dials");
         // Read only the fixed dial region of our offscreen surface, excluding the pin count.
         auto pixels = [&] {
             auto first = barFrame().row(lround(railCap * view.dpi));
             auto last = barFrame().row(lround((view.listTop() - 6) * view.dpi));
             return vector<DWORD>(first, last);
         };
-        auto withClock = pixels();
+        auto beforeRefresh = pixels();
         compose({0, 0, 3840, 980}, 2);
         auto fresh = pixels();
-        require(withClock != fresh, "Clearing cache removes the clock even with the same quotas");
+        require(beforeRefresh == fresh, "No extra markings for the secondary quota");
         pref.lang = 1;
         compose({0, 0, 3840, 980}, 2);
         require(pixels() == fresh, "Dial pixels are language-independent");
         pref.lang = 2;
-        auto pixel = [&](int who, float radius) {
+        auto dialPixel = [&](int who, float radius) {
             int x = lround((rail / 2 + radius * view.railScale) * view.dpi);
             int y = lround(quotaCenter(who) * view.railScale * view.dpi);
-            return barFrame().row(y)[x] & 0xffffff;
+            return barFrame().row(y)[x];
         };
         quotas[0].period[0] = {0};
         quotas[0].period[1] = {100};
         quotas[1].period[1] = {0};
         compose({0, 0, 3840, 980}, 2);
         auto emptyTrack = pixels();
-        require(pixel(0, weeklyRadius) == accent(0) && pixel(0, shortRadius) != 0x41d8c7 &&
-                    pixel(1, weeklyRadius) != accent(1) && pixel(1, shortRadius) == 0xff934f,
-                "Codex on top, Claude below, weekly outside and five hours inside");
+        glassTest::example(barFrame(), L"bar-quota-extremes.png");
+        saveFile(L"bar-quota-extremes-raw.png", barFrame().png());
+        const auto fullGlass = dialPixel(1, 15);
+        require((dialPixel(0, quotaRadius) & 0xffffff) != accent(0) &&
+                    (dialPixel(1, quotaRadius) & 0xffffff) == accent(1) &&
+                    view.displayed[0] == Dial{0, 0} && view.displayed[1] == Dial{0, 100},
+                "Zero and full five-hour quotas stay visible on the large dials");
         quotas[1].period[1] = {-1, 0, LimitState::NotReported};
         compose({0, 0, 3840, 980}, 2);
-        require(emptyTrack != pixels(), "A dotted missing period differs from a continuous depleted track");
+        require(emptyTrack == pixels(), "A missing week leaves the five-hour dial unchanged");
+        quotas[0].period[0] = {15};
+        quotas[1].period[0] = {35};
+        compose({0, 0, 3840, 980}, 2);
+        // Sample the same provider away from text and the progress stroke.
+        const auto lowGlass = dialPixel(0, 15), amberGlass = dialPixel(1, 15);
+        require((fullGlass >> 24) < 220 && (amberGlass >> 24) < 220 && (lowGlass >> 24) < 220,
+                "Quota glass stays translucent at high, medium and low readings");
+        require((amberGlass & 0xff0000) > (fullGlass & 0xff0000) && (amberGlass & 0xff) < (fullGlass & 0xff) &&
+                    quotaTint(15) != quotaTint(16), "Inner glass changes from teal to amber as quota drops");
+        glassTest::example(barFrame(), L"bar-quota-low.png");
+        saveFile(L"bar-quota-low-raw.png", barFrame().png());
+        quotas[0].period[0] = {100, 0, LimitState::Cached};
         quotas[1].period[1] = {60};
         quotas[1].period[0] = {-1, 0, LimitState::NotReported};
         RECT work{-1920, -100, 0, 930};
         compose(work, 1.25f);
         require(barFrame().w == lround(rail * view.dpi) && view.origin.x + barFrame().w == 0,
                 "Quota strip preserves rail width and secondary monitor placement");
-        auto leftHit = quotaTip::locate(dial(1, shortRadius));
-        require(leftHit.who == 1 && leftHit.period == 0, "Quota hover maps negative coordinates at 125 percent");
+        auto leftHit = quotaTip::locate(dial(1, 0.f));
+        require(leftHit.who == 1 && leftHit.period == 1, "Weekly percentage targets the live week at 125 percent");
         auto leftTip = quotaTip::describe(leftHit);
         require(leftTip.x >= work.left && leftTip.x < 0 && leftTip.y >= work.top &&
                     leftTip.rows[0].percent == L"—" && leftTip.rows[0].primary == L"未提供",
                 "Unreported quota on a secondary screen does not invent a reset time");
+        {
+            auto saved = array{quotas[0], quotas[1]};
+            auto both = view.displayed;
+            quotas[0].error = 4;
+            require(both != railQuotas(), "Connection failure invalidates unchanged percentages");
+            compose(work, 1.25f);
+            require(view.listTop() == railCap + 61 && quotaTip::locate(dial(0, 0)).who == 1,
+                    "Claude moves to the first slot when Codex disconnects");
+            glassTest::example(barFrame(), L"bar-claude-week.png");
+            quotas[1].period[1].state = LimitState::Cached;
+            compose(work, 1.25f);
+            require(view.listTop() == railCap && quotaTip::locate(dial(0, 0)).who < 0 &&
+                        !inQuotaStrip(38, railCap + 1), "Cache alone leaves no quota space or hover target");
+            quotas[0] = {{{-1}, {0}}, epoch()};
+            quotas[1] = saved[1];
+            quotas[1].error = 4;
+            compose(work, 1.25f);
+            require(view.listTop() == railCap + 61 && quotaTip::locate(dial(0, 0)).period == 1 &&
+                    quotaTip::locate(screen(38, railCap + 81)).who < 0, "Zero percent is live, disconnected Claude is hidden");
+            quotas[0].period[1].left = 100;
+            compose(work, 1.25f);
+            glassTest::example(barFrame(), L"bar-codex-week.png");
+            copy_n(saved.begin(), 2, quotas);
+            compose(work, 1.25f);
+            require(view.listTop() == railCap + 116, "Both quota rows return on reconnect");
+        }
         auto header = point(72, view.listTop() - 12);
         auto row = point(38, view.listTop() + 36);
         require(at(header).action == None && at(row).key == store.items.front().key && at(point(38, 12)).action == MoveBar,
@@ -913,12 +1051,12 @@ void testTokenBar() {
         scrollTo(track.offsetAt(track.top + track.height - track.thumb + 5, view.thumbGrab));
         require(view.offset == track.limit, "Dragging below the fixed strip reaches the last pin");
         compose({0, 0, 1280, 500}, 2);
-        auto smallHit = quotaTip::locate(dial(0, weeklyRadius));
-        require(smallHit.who == 0 && smallHit.period == 1, "Compressed quota dial still matches pointer");
+        auto smallHit = quotaTip::locate(dial(0, quotaRadius));
+        require(smallHit.who == 0 && smallHit.period == 1 && view.displayed[0] == Dial{1, 100}, "Compressed quota dial still matches pointer");
         auto smallTip = quotaTip::describe(smallHit);
         require(smallTip.y >= 0 && smallTip.y + lround(smallTip.height() * smallTip.scale) <= 500,
                 "Clamp the tip to the short work area");
-        require(view.railScale < 1 && pixel(0, weeklyRadius) == accent(0),
+        require(view.railScale < 1 && (dialPixel(0, quotaRadius) & 0xffffff) == accent(0),
                 "Dial radius follows the compressed rail in both axes");
         require(barFrame().h <= 500 && at(point(38, (view.listTop() + 42) * view.railScale)).action == Pick &&
                     at(point(38, (view.railHeight() - 16) * view.railScale)).action == Add,
