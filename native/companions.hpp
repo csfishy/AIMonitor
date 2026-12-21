@@ -203,7 +203,9 @@ void messageGlass(float x, float y, float w, float h, float r, bool reading) {
         glassui::sheet(w, h, r);
         return;
     }
-    rect(1, 1, w - 2, h - 2, r - 1, tokenbar::night, reading ? .59f : .42f);
+    // Keep the rail's clear glass at rest. Darken only beneath the text on hover.
+    if (reading)
+        rect(1, 1, w - 2, h - 2, r - 1, tokenbar::night, .59f);
     tokenbar::glass(w, h, r, false, false);
 }
 Color messageInk() {
@@ -453,13 +455,13 @@ void animate(Pet &p, LL now, float x, float y, float size, bool left, bool shut,
                 dot(x + 19 + k * 8, y - size - 6 - 5 * sinf(sec * 2 + k), 2.4f, 0x8fcec5);
     } else {
         g.job(p.job, age, x, y, size, left, shut, p.mini);
-        // An unrestricted pack can appear for both providers at once.
-        if (audible && g.role == "any" && !p.mini && age > 1310) {
-            dot(x - 40, y - 15, 7, 0xffffff);
-            dot(x - 40, y - 15, 5, p.e.who ? 0xe68551 : 0x27ab9e);
-        }
         if (audible && !p.mini && age > 1310)
             p.playback.tick(g, g.resolve(g.jobs[p.job]), age);
+    }
+    // A shared skin needs its provider badge even when the job pose changes.
+    if (audible && g.role == "any" && !p.mini && !p.exitAt && age > 1310) {
+        dot(x - 40, y - 15, 7, 0xffffff);
+        dot(x - 40, y - 15, 5, p.e.who ? 0xe68551 : 0x27ab9e);
     }
 }
 void frame(Pet &p, LL now) {
@@ -556,7 +558,10 @@ void frame(Pet &p, LL now) {
         animate(p, now, x, y, size, left, shut, true);
     }
     if (!suspended && !p.finished && !p.exitAt && !p.notice.empty()) {
-        messageGlass(4, 73, 236, 30, 12, true);
+        // Brief navigation feedback shares the pet window, not the result card.
+        const RECT notice{q.x - p.px(122) + p.px(4), q.y - p.px(246) + p.px(73),
+                          q.x - p.px(122) + p.px(240), q.y - p.px(246) + p.px(103)};
+        messageGlass(4, 73, 236, 30, 12, p.closed && PtInRect(&notice, cursor()));
         label(p.notice, 9, 73, 226, 30, messageInk(), 11, true, 1);
     }
     i.finish();
@@ -1120,6 +1125,14 @@ void event(Event e) {
     if (p->finished) {
         if (e.phase == p->e.phase && e.tokens >= 0) {
             p->e.tokens = e.tokens;
+            p->e.reported = e.reported;
+            p->dirty = true;
+            nextLayout = 0;
+        }
+        // A later line of the same final message revises the result. It is
+        // not a second completion: no sound, alarm or notification.
+        if (e.revision && e.phase == Done && p->e.phase == Done && !e.summary.empty() && e.summary != p->e.summary) {
+            p->e.summary = e.summary;
             p->dirty = true;
             nextLayout = 0;
         }

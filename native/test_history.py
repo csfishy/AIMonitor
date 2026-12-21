@@ -88,10 +88,60 @@ def check_history(app=APP):
             record['timestamp'] = f'2026-01-01T00:00:{10+i:02}Z'
         write_log(cl / f'{session}.jsonl', loop)
 
+        def timed(records, second):
+            for i, record in enumerate(records):
+                record['timestamp'] = f'2026-01-01T00:00:{second + i:02}Z'
+            return records
+
+        # Case B: one message logged as two end_turn lines (empty thinking
+        # block, then the public text). Usage counts once per message.
+        session = str(UUID(int=3))
+        usage_b = {'input_tokens': 67000, 'output_tokens': 113}
+        write_log(cl / f'{session}.jsonl', timed([
+            claude('user', 'uB', content='Case B'),
+            claude('assistant', 'b1', 'uB', id='msgB', stop_reason='end_turn',
+                   content=[{'type': 'thinking', 'thinking': ''}], usage=usage_b),
+            claude('assistant', 'b2', 'b1', id='msgB', stop_reason='end_turn',
+                   content=[{'type': 'text', 'text': 'FINAL-B'}], usage=usage_b),
+        ], 20))
+
+        # Case A: a background agent reports back through a meta notification;
+        # the reply after it belongs to the same turn.
+        session = str(UUID(int=4))
+        agent = 'abc123def456'
+        write_log(cl / f'{session}.jsonl', timed([
+            claude('user', 'uA', content='Case A'),
+            claude('assistant', 'a1', 'uA', id='msg1', stop_reason='tool_use',
+                   content=[{'type': 'text', 'text': 'PROGRESS'},
+                            {'type': 'tool_use', 'id': 'call-agent', 'name': 'Agent'}],
+                   usage={'input_tokens': 67000, 'output_tokens': 214}),
+            {**claude('user', 'r1', 'a1', content=[{'type': 'tool_result', 'tool_use_id': 'call-agent'}]),
+             'toolUseResult': {'isAsync': True, 'status': 'async_launched', 'agentId': agent}},
+            claude('assistant', 'a2', 'r1', id='msg2', stop_reason='end_turn',
+                   content=[{'type': 'text', 'text': 'WAITING'}],
+                   usage={'input_tokens': 66000, 'output_tokens': 792}),
+            {**claude('user', 'n1', 'a2', content=f'<task-notification><task-id>{agent}</task-id>'
+                                                  '<status>completed</status></task-notification>'),
+             'isMeta': True},
+            claude('assistant', 'a3', 'n1', id='msg3', stop_reason='end_turn',
+                   content=[{'type': 'thinking', 'thinking': ''}],
+                   usage={'input_tokens': 68000, 'output_tokens': 12}),
+            claude('assistant', 'a4', 'a3', id='msg3', stop_reason='end_turn',
+                   content=[{'type': 'text', 'text': 'FINAL-A'}],
+                   usage={'input_tokens': 68000, 'output_tokens': 12}),
+        ], 30))
+        child = claude('assistant', 'c1', None, id='child-msg', stop_reason='tool_use',
+                       content=[{'type': 'tool_use', 'id': 'hand', 'name': 'SubagentHandback',
+                                 'input': {'result': 'CHILD'}}],
+                       usage={'input_tokens': 45000, 'output_tokens': 452})
+        child['isSidechain'] = True
+        child['agentId'] = agent
+        write_log(cl / session / 'subagents' / f'agent-{agent}.jsonl', timed([child], 33))
+
         subprocess.run([app, '--scan-check'], cwd=root, env=env, timeout=45, check=True)
         results = (root / 'scan.txt').read_text().splitlines()
         expected = [{now + 11: 29, now + 21: -1, now + 31: 4, now + 41: 5, now + 61: 12},
-                    {now + 5: 23, now + 14: 32}]
+                    {now + 5: 23, now + 14: 32, now + 22: 67113, now + 36: 247470}]
         for index, turns in enumerate(expected):
             actual = (root / f'scan{index}.txt').read_text().splitlines()
             want = sorted(f'{at} {amount}' for at, amount in turns.items())

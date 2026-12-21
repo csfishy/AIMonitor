@@ -432,6 +432,7 @@ struct Event {
     ContextInfo context;
     W update;
     LL updateAt{};
+    bool revision = false; // Same Claude result, never a second completion.
 };
 void activity(Event e);
 void refreshPanel();

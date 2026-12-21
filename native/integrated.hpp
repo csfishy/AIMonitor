@@ -67,6 +67,13 @@ struct Reply {
     // replaces its prefix. Earlier messages of the tool loop never join it.
     S answerId;
     vector<pair<S, W>> parts;
+    // doneKey: the message that produced the result. agentCalls/waitingAgents:
+    // background agents of the active turn (see logs::launchedAgent); holding:
+    // the turn's message ended while one of them was still running.
+    S doneKey;
+    set<S> agentCalls, waitingAgents;
+    bool holding{};
+    void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; }
     void collect(const J &row, const J &m) {
         auto id = str(m,"id");
         if (id.empty()) id = str(row,"requestId");
@@ -96,41 +103,91 @@ struct Reply {
             if (type == "custom-title") name = wide(str(row,"customTitle"));
             auto &m = field(row,"message");
             auto &content = field(m,"content");
-            if (type == "user" && logs::typedRecord(row,content)) {
-                auto text = logs::excerpt(content);
-                auto id = "cl:" + session + ":" + str(row,"uuid");
-                if (logs::interruption(text)) { active.clear(); building={}; pendingPrompt.clear(); }
-                else if (!logs::injected(text) &&
-                         (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))))
-                {
-                    if(active!=id) { building={}; parts.clear(); answerId.clear(); }
-                    active = id;
-                    pendingPrompt = logs::commandPrompt(textOnly(content));
+            if (type == "user") {
+                if (logs::has(content,"tool_result") || row.contains("toolUseResult")) {
+                    if (!active.empty()) {
+                        auto agent = logs::launchedAgent(row,content,agentCalls);
+                        if (!agent.empty()) waitingAgents.insert(agent);
+                    }
+                    return;
                 }
+                auto text = logs::excerpt(content);
+                if (!active.empty() && !waitingAgents.empty() &&
+                    (!logs::typedRecord(row,content) || logs::injected(text))) {
+                    // A notice naming a background agent of this turn.
+                    if (erase_if(waitingAgents,[&](const S &agent){ return logs::mentionsAgent(content,agent,flag(row,"isMeta")); }))
+                        return;
+                }
+                if (!logs::typedRecord(row,content)) return;
+                auto id = "cl:" + session + ":" + str(row,"uuid");
+                if (logs::interruption(text)) {
+                    if (holding && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
+                    active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release();
+                }
+                else if (!logs::injected(text)) {
+                    // The held turn's message had ended; a new request is a new turn.
+                    if (holding) { active.clear(); release(); }
+                    if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))) {
+                        if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); }
+                        active = id;
+                        pendingPrompt = logs::commandPrompt(textOnly(content));
+                    }
+                }
+                return;
             }
             if (type != "assistant") return;
             if(flag(row,"isMeta")) return;
             auto stop = str(m,"stop_reason");
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
-            if (logs::claudeFailure(row,stop)) { active.clear(); building={};parts.clear();answerId.clear();return; }
+            if (logs::claudeFailure(row,stop)) {
+                if (holding && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
+                active.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); return;
+            }
             collect(row,m);
+            // A later line of the message that produced the result (thinking
+            // first, text after, both marked end_turn) completes the same result.
+            if (active.empty() && match && !doneKey.empty() && answerId == doneKey) {
+                if (auto text = answer(); !text.empty()) body = move(text);
+                return;
+            }
+            if (!active.empty() && content.is_array())
+                for (auto &b : content)
+                    if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
                 if(!active.empty() && (wanted.empty() || active==wanted))
                     building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
                 return;
             }
             if (wanted.empty() || active == wanted) {
+                const bool continued = holding && match && resultId == active && !active.empty();
+                auto interim = body;
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 building.excludeAnswer(answerId);
-                trail=move(building);
+                if (continued) {
+                    // Keep the progress before the agent returned, then the reply that waited for it.
+                    if (!interim.empty() && interim != body && doneKey != answerId)
+                        trail.add(0, interim, doneKey);
+                    for (auto &entry : building.rows) trail.add(entry.at, entry.text, entry.message);
+                    trail.clipped |= building.clipped;
+                    trail.excludeAnswer(answerId);
+                } else
+                    trail=move(building);
                 building={};
                 resultId = active;
                 match = true;
+                doneKey = answerId;
+            }
+            if (!active.empty() && !waitingAgents.empty()) {
+                // A background agent of this turn is still running. Its reply,
+                // after the notice that names it, replaces this interim result.
+                holding = true;
+                return;
             }
             active.clear();
+            release();
             return;
         }
         auto &p = field(row,"payload");
@@ -256,8 +313,13 @@ bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned jo
 // ignores them. Skip them, and records of other sessions, before parsing.
 // An escaped quote inside typed text cannot form the bare key.
 bool claudeRelevant(const S &line, const S &session) {
-    return !line.empty() && line.find("\"toolUseResult\"") == S::npos &&
-           (session.empty() || line.find(session) != S::npos);
+    if (line.empty() || (!session.empty() && line.find(session) == S::npos)) return false;
+    if (line.find("\"toolUseResult\"") == S::npos) return true;
+    if (line.find("\"agentId\"") == S::npos || line.find("\"tool_use_id\"") == S::npos ||
+        (line.find("\"async_launched\"") == S::npos && line.find("\"isAsync\"") == S::npos)) return false;
+    auto row = parse(line);
+    return str(row,"type") == "user" && (session.empty() || str(row,"sessionId") == session) &&
+           !flag(row,"isSidechain") && logs::asyncLaunch(field(row,"toolUseResult"));
 }
 Reply fetch(Event e, set<S> sessions, unsigned job) {
     auto check = [&] { if (!running || ticket != job) throw 0; };
@@ -914,7 +976,7 @@ void windowTools(Color color) {
     for(float d:{14.f,20.f}) line(width-d,height-9,width-9,height-d,ink,1.4f,.58f);
 }
 void draw(float scale) {
-    auto color=waiting?Color(0xffcb78):tokenbar::accent(who);
+    auto color=tokenbar::accent(who);
     surface.begin(int(ceil(width*scale)),int(ceil(height*scale)),scale);
     tokenbar::glass(width,height,27,false,true);
     if(viewer.active()) {viewer.draw(color);windowTools(color);surface.finish();return;}
@@ -1578,6 +1640,18 @@ void change(const Event &e) {
             if(!e.summary.empty() && reply.body!=e.summary) {reply.body=e.summary;prepare();}
             paint();
         }
+        return;
+    }
+    if (e.revision) {
+        if (live || turn != e.id || session != e.conversation || e.phase != Done) return;
+        source.summary = e.summary;
+        if (e.tokens >= 0) { source.tokens = e.tokens; source.reported = e.reported; }
+        for (auto &page : pages)
+            if (page.id == turn && page.session == session) page.stats = stats(source.duration,source.tokens);
+        if (!pages.empty() && (indexNow >= int(pages.size()) || pages[indexNow].id != turn)) return;
+        subtitle = stats(source.duration,source.tokens);
+        // Incrementing ticket also supersedes a first read still in flight.
+        if (!demo && !testing) requestPage(source, {session}, true);
         return;
     }
     if (auto p=pets::findId(e.id);p && !p->mini && (p->pinKey()==pins::store.canonical(key) || p->e.id==key)) {

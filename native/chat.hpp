@@ -30,6 +30,16 @@ struct ClaudePage {
     }
     Page mode() const { return other ? Page::Other : chat ? Page::Chat : Page::Unknown; }
 };
+// Claude Desktop shows Dictate, not Send message, in an empty composer after
+// a reply. A Dictate button alone proves nothing; it must be enabled (the
+// caller only records enabled buttons) and sit on the composer's own row,
+// next to the attach button. State::observe treats this like Send: only a
+// chat it saw generating ends, and only after two consecutive observations.
+bool idleComposer(const RECT &dictate, const RECT &attach) {
+    if (IsRectEmpty(&dictate) || IsRectEmpty(&attach)) return false;
+    auto overlap = min(dictate.bottom,attach.bottom) - max(dictate.top,attach.top);
+    return 2 * overlap >= min(dictate.bottom-dictate.top,attach.bottom-attach.top);
+}
 struct State {
     S id;
     LL start = 0, idle = 0, seen = 0;
@@ -210,9 +220,9 @@ void monitor() {
                     TreeScope_Descendants, who ? (readUsage ? usage.Get() : claudeControls.Get()) : controls.Get(), cache.Get(), &list)) ||
                 !list)
                 continue;
-            bool editor = false, working = false, stop = false, send = false;
+            bool editor = false, working = false, stop = false, send = false, claudeEditor = false;
             ClaudePage page;
-            RECT attach{}, shortStop{};
+            RECT attach{}, shortStop{}, dictate{};
             int n = 0;
             list->get_Length(&n);
             for (int i = 0; i < n; i++) {
@@ -268,6 +278,7 @@ void monitor() {
                     return false;
                 };
                 if (kind == UIA_EditControlTypeId) {
+                    if (who && enabled) claudeEditor = true;
                     editor |= match({L"ask chatgpt", L"詢問 chatgpt", L"問問 chatgpt", L"問 chatgpt",
                                      L"向 chatgpt 提問", L"询问 chatgpt", L"chatgpt に質問する"});
                     working |= match({L"working…", L"working...", L"處理中…", L"執行中…", L"作業中…", L"正在處理…",
@@ -286,6 +297,8 @@ void monitor() {
                     continue;
                 if (match({L"stop", L"停止"}))
                     el->get_CachedBoundingRectangle(&shortStop);
+                if (who && match({L"dictate", L"聽寫", L"听写", L"語音輸入", L"语音输入", L"音声入力", L"받아쓰기"}))
+                    el->get_CachedBoundingRectangle(&dictate);
                 stop |= match({L"stop response", L"stop generating", L"stop generating response",
                                L"stop streaming", L"stop replying", L"stop claude", L"stop generation",
                                L"停止回覆", L"停止回應", L"停止生成", L"停止回答", L"停止回复", L"応答を停止",
@@ -295,7 +308,8 @@ void monitor() {
                 continue;
             stop |= !IsRectEmpty(&shortStop) &&
                     (!who || (!IsRectEmpty(&attach) && abs(shortStop.top - attach.top) < 160));
-            states[w].observe(w,who,page.mode(),editor || (working && stop),stop,send,now,emit);
+            states[w].observe(w,who,page.mode(),editor || (working && stop),stop,
+                              send || (who && claudeEditor && idleComposer(dictate,attach)),now,emit);
         }
         Sleep(350);
     }

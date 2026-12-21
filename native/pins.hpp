@@ -732,6 +732,10 @@ void event(const Event &e) {
     S key = rawKey(e.who, e.conversation);
     if (key.empty())
         return;
+    if (e.revision) {
+        auto it = store.live.find(key);
+        if (it == store.live.end() || it->second.id != e.id || !it->second.ended) return;
+    }
     auto &v = store.live[key];
     if (v.id == e.id && (e.phase == Begin || (v.ended && e.phase <= Wait)))
         return;
