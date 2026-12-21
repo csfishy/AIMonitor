@@ -150,6 +150,79 @@ bool injected(const W &text) {
     return text.starts_with(L"<local-command-") || text.starts_with(L"<task-notification") ||
            text.starts_with(L"<system-reminder");
 }
+// A slash command is logged as <command-name>/x</command-name>
+// <command-message>…</command-message><command-args>…</command-args>.
+// Show it as "/x args". Other text is returned unchanged.
+W commandPrompt(const W &text) {
+    if (!text.starts_with(L"<command-"))
+        return text;
+    auto tag = [&](wstring_view name) -> W {
+        W open = L"<" + W(name) + L">", close = L"</" + W(name) + L">";
+        auto a = text.find(open);
+        if (a == W::npos)
+            return {};
+        a += open.size();
+        auto b = text.find(close, a);
+        if (b == W::npos)
+            return {};
+        auto v = text.substr(a, b - a);
+        auto first = v.find_first_not_of(L" \t\r\n"), last = v.find_last_not_of(L" \t\r\n");
+        return first == W::npos ? W{} : v.substr(first, last - first + 1);
+    };
+    W name = tag(L"command-name");
+    if (name.empty())
+        name = tag(L"command-message");
+    if (name.empty() || name.find(L'<') != W::npos)
+        return L"/…";
+    if (!name.starts_with(L"/"))
+        name = L"/" + name;
+    W args = tag(L"command-args");
+    return args.empty() || args.find(L'<') != W::npos ? name : name + L" " + args;
+}
+// Background agents. A turn may end its message while an Agent it started in
+// the background is still running; the agent's result is announced later by a
+// meta notification, and the reply that follows belongs to the same turn.
+// Only explicit links count: the tool result must answer an Agent call of
+// this turn and report an asynchronous launch with an agent ID, and the
+// notification must name that agent ID. Order or timing alone proves nothing.
+bool agentCall(const J &block) {
+    auto name = str(block, "name");
+    return str(block, "type") == "tool_use" && (name == "Agent" || name == "Task") && !str(block, "id").empty();
+}
+S launchedAgent(const J &r, const J &content, const set<S> &calls) {
+    const auto &u = field(r, "toolUseResult");
+    if (!u.is_object() || !(flag(u, "isAsync") || str(u, "status") == "async_launched"))
+        return {};
+    auto id = str(u, "agentId");
+    if (id.size() < 6 || id.size() > 128)
+        return {};
+    if (content.is_array())
+        for (const auto &b : content)
+            if (str(b, "type") == "tool_result" && calls.contains(str(b, "tool_use_id")))
+                return id;
+    return {};
+}
+bool mentionsAgent(const J &content, const S &id) {
+    if (content.is_string())
+        return content.get_ref<const S &>().find(id) != S::npos;
+    if (content.is_array())
+        for (const auto &b : content)
+            if (str(b, "type") == "text" && str(b, "text").find(id) != S::npos)
+                return true;
+    return false;
+}
+// The summary of one assistant message that Claude logged as several lines.
+// A replayed or cumulative line replaces what it repeats.
+void appendSummary(W &summary, const W &text) {
+    if (text.empty() || summary.ends_with(text))
+        return;
+    if (summary.empty() || text.starts_with(summary))
+        summary = text;
+    else
+        summary += L" " + text;
+    if (summary.size() > 600)
+        summary.resize(600);
+}
 bool claudeFailure(const J &r, const S &stop) {
     return flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
 }
@@ -327,6 +400,25 @@ struct Reader {
     bool copying = false;
     set<S> inheritedTurns;
     S threadId, shape, msg, pending, counterTurn;
+    // Live Claude only. resultKey: the message the summary belongs to.
+    // doneKey: the message that finished the last turn, so its later lines
+    // revise that result instead of being dropped. agentCalls/waitingAgents:
+    // background agents of the current turn; holding: its message ended while
+    // one of them is still running.
+    S resultKey, doneKey;
+    set<S> agentCalls, waitingAgents;
+    bool holding = false;
+    LL heldSince = 0;
+    // A background agent that never reports back must not keep the pet busy
+    // forever. After this long without its notice the turn ends with what it has.
+    static constexpr LL holdLimit = 30 * 60 * 1000;
+    void expire(LL now, LL at) {
+        if (!holding || now - heldSince < holdLimit)
+            return;
+        finish(Done, at);
+        doneKey = resultKey;
+    }
+    W pendingPrompt; // The readable form of the slash command in pending.
     W result, originalDirectory;
     S entrypoint;
     LL started = 0;
@@ -460,6 +552,11 @@ struct Reader {
         shape.clear();
         msg.clear();
         result.clear();
+        resultKey.clear();
+        doneKey.clear();
+        agentCalls.clear();
+        waitingAgents.clear();
+        holding = false;
         costs.clear();
         active = true;
         direct = false;
@@ -472,9 +569,36 @@ struct Reader {
             parents[threadId] = id;
         send(Begin);
     }
+    // Add one assistant line to the summary of its message.
+    void summarize(const S &key, const W &text) {
+        if (key != resultKey) {
+            result.clear();
+            resultKey = key;
+        }
+        appendSummary(result, text);
+    }
+    // A later line of the message that finished the turn: update the same
+    // result and usage. One Done for the turn; repeats only revise it.
+    void revise(const J &r, const J &m, const J &c, const S &key) {
+        auto before = result;
+        auto spent = turn.used;
+        Tokens a;
+        if (!partial && readUsage(field(m, "usage"), a, true)) {
+            turn.used = turn.used - costs[key] + a;
+            costs[key] = a;
+            turn.known = true;
+        }
+        summarize(key, excerpt(c));
+        if (result == before && turn.used.total == spent.total)
+            return;
+        active = true;
+        send(Done, result);
+        active = false;
+    }
     void finish(Phase phase, LL at, LL duration = -1) {
         if (!active)
             return;
+        holding = false;
         if (phase == Done) {
             turn.end = at;
             if (tasks && (!turn.prompt.empty() || child))
@@ -793,7 +917,7 @@ struct Reader {
                     group = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
-                    t.prompt = text;
+                    t.prompt = commandPrompt(text);
                     t.promptOffset = lineOffset;
                     t.session = threadId;
                     t.began = at;
@@ -849,16 +973,39 @@ struct Reader {
         }
         if (type == "user") {
             if (has(c, "tool_result") || r.contains("toolUseResult")) {
+                // Mid-turn attach: the first new record can be a tool result.
+                if (!active && live && !child && seed && pending.empty())
+                    resumeSeeded(parent, "", at);
                 if (waiting)
                     for (auto &b : c)
                         if (str(b,"type") == "tool_result" && (questionId.empty() || str(b,"tool_use_id") == questionId))
                             answered();
+                if (active && live && !child) {
+                    auto agent = launchedAgent(r, c, agentCalls);
+                    if (!agent.empty())
+                        waitingAgents.insert(agent);
+                }
                 send(Work);
                 return;
             }
+            W text = excerpt(c);
+            // A notice naming one of this turn's background agents. It is never
+            // a new request, and the reply that follows continues the turn.
+            if (active && live && !child && !waitingAgents.empty() && (!typedRecord(r, c) || injected(text))) {
+                bool reported = false;
+                for (auto it = waitingAgents.begin(); it != waitingAgents.end();)
+                    if (mentionsAgent(c, *it)) {
+                        it = waitingAgents.erase(it);
+                        reported = true;
+                    } else
+                        ++it;
+                if (reported) {
+                    send(Work);
+                    return;
+                }
+            }
             if (!typedRecord(r,c,child))
                 return;
-            W text = excerpt(c);
             if (interruption(text)) {
                 finish(Abort, at);
                 return;
@@ -869,6 +1016,7 @@ struct Reader {
             }
             if (text.starts_with(L"<command-")) {
                 pending = uuid;
+                pendingPrompt = commandPrompt(text);
                 return;
             }
             if (text.starts_with(L"<task-notification") || text.starts_with(L"<system-reminder") ||
@@ -876,6 +1024,11 @@ struct Reader {
                 return;
             if (!active && seed && seed->looping.contains(parent))
                 resumeSeeded(parent, "", at);
+            if (active && live && holding) {
+                // The held turn's message had ended. A new request is a new turn.
+                finish(Done, at);
+                doneKey = resultKey;
+            }
             if (active && live) {
                 if (msg != uuid)
                     send(Guide);
@@ -897,6 +1050,14 @@ struct Reader {
         auto stop = str(m, "stop_reason");
         bool end = stop == "end_turn" || stop == "stop_sequence";
         bool error = claudeFailure(r, stop);
+        if (!active && live && !child && terminal == Done && !doneKey.empty() && pending.empty() &&
+            claudeMessageId(r, m, uuid) == doneKey) {
+            // Claude logs one message as several lines, each of which may carry
+            // the stop reason. Without a message or request ID the key is the
+            // line's own UUID, which no later line can match.
+            revise(r, m, c, doneKey);
+            return;
+        }
         if (!active) {
             if (!live && pending.empty())
                 return;
@@ -906,7 +1067,8 @@ struct Reader {
             if (!resumeSeeded(parent, root, at)) {
                 if (pending.empty() && (end || error || costs.contains(claudeMessageId(r, m, uuid))))
                     return;
-                start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty());
+                start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty(),
+                      pending.empty() ? W{} : pendingPrompt);
                 pending.clear();
             }
         }
@@ -927,14 +1089,33 @@ struct Reader {
             return;
         }
         if(!end && !threadId.empty() && str(r,"sessionId")==threadId) report(r,at);
-        result = excerpt(c);
+        const S key = claudeMessageId(r, m, uuid);
+        if (claude && live && !child) {
+            summarize(key, excerpt(c));
+            if (c.is_array())
+                for (auto &b : c)
+                    if (agentCall(b))
+                        agentCalls.insert(str(b, "id"));
+        } else
+            result = excerpt(c);
         for (auto &b : c)
             if (str(b, "name") == "SubagentHandback") {
                 result = excerpt(field(field(b, "input"), "result"));
                 end = true;
             }
-        if (end)
+        if (end && claude && live && !child && !waitingAgents.empty()) {
+            // The message ended, but a background agent of this turn has not
+            // reported back. Keep the turn running; its reply finishes it.
+            holding = true;
+            heldSince = ms();
+            send(Work, result);
+            return;
+        }
+        if (end) {
             finish(Done, at);
+            if (claude && live && !child)
+                doneKey = key;
+        }
         else if (has(c, "tool_use")) {
             for (auto &b : c)
                 if (str(b,"type") == "tool_use" && str(b, "name") == "AskUserQuestion") {
@@ -1591,6 +1772,8 @@ struct Watch {
                 arm();
             recheck = ms() + (armed ? 30000 : 2500);
             rescan();
+            for (auto &[path, t] : files)
+                t.reader.expire(ms(), epoch());
         }
     }
 };

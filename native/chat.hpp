@@ -20,19 +20,28 @@ struct ClaudePage {
         other |= p==Page::Other;
     }
     void selected(const W &name) {
-        if(name==L"chat" || name==L"聊天" || name==L"對話" || name==L"チャット") chat=true;
+        if(name==L"chat" || name==L"聊天" || name==L"對話" || name==L"对话" || name==L"チャット" ||
+           name==L"채팅") chat=true;
         if(name==L"code" || name==L"claude code" || name==L"cowork" ||
-           name==L"程式碼" || name==L"代码" || name==L"コード") other=true;
+           name==L"程式碼" || name==L"代码" || name==L"コード" || name==L"코드") other=true;
     }
     void button(const W &name) {
         if(name==L"runs on: local" || name==L"執行位置：本機" || name==L"在本機執行") other=true;
     }
     Page mode() const { return other ? Page::Other : chat ? Page::Chat : Page::Unknown; }
 };
+// Claude Desktop shows Dictate, not Send message, in an empty composer after
+// a reply. A Dictate button alone proves nothing; it must be enabled (the
+// caller only records enabled buttons) and sit on the composer's own row,
+// next to the attach button. State::observe treats this like Send: only a
+// chat it saw generating ends, and only after two consecutive observations.
+bool idleComposer(const RECT &dictate, const RECT &attach) {
+    return !IsRectEmpty(&dictate) && !IsRectEmpty(&attach) && abs(dictate.top - attach.top) < 160;
+}
 struct State {
     S id;
     LL start = 0, idle = 0, seen = 0;
-    int who = 0;
+    int who = 0, others = 0;
     template<class Emit> void observe(HWND w,int provider,Page mode,bool composer,bool stop,bool send,LL now,Emit emit) {
         who=provider;
         auto detach=[&] {
@@ -41,10 +50,15 @@ struct State {
             idle=0;
         };
         if(who && mode==Page::Other) {
-            // A tab switch is not a successful chat completion.
-            detach();
+            // A tab switch is not a successful chat completion. Code signals
+            // never start a chat, but a running chat retires only after two
+            // consecutive Code observations, so one stale or flickering marker
+            // cannot split one chat into two companions.
+            idle=0;
+            if(++others>=2) detach();
             return;
         }
+        others=0;
         if((who ? mode!=Page::Chat : !composer) || (!send && !stop)) {
             idle=0;
             if(now-seen>15000) detach();
@@ -206,7 +220,7 @@ void monitor() {
                 continue;
             bool editor = false, working = false, stop = false, send = false;
             ClaudePage page;
-            RECT attach{}, shortStop{};
+            RECT attach{}, shortStop{}, dictate{};
             int n = 0;
             list->get_Length(&n);
             for (int i = 0; i < n; i++) {
@@ -280,6 +294,8 @@ void monitor() {
                     continue;
                 if (match({L"stop", L"停止"}))
                     el->get_CachedBoundingRectangle(&shortStop);
+                if (who && match({L"dictate", L"聽寫", L"听写", L"語音輸入", L"语音输入", L"音声入力", L"받아쓰기"}))
+                    el->get_CachedBoundingRectangle(&dictate);
                 stop |= match({L"stop response", L"stop generating", L"stop generating response",
                                L"stop streaming", L"stop replying", L"stop claude", L"stop generation",
                                L"停止回覆", L"停止回應", L"停止生成", L"停止回答", L"停止回复", L"応答を停止",
@@ -289,7 +305,8 @@ void monitor() {
                 continue;
             stop |= !IsRectEmpty(&shortStop) &&
                     (!who || (!IsRectEmpty(&attach) && abs(shortStop.top - attach.top) < 160));
-            states[w].observe(w,who,page.mode(),editor || (working && stop),stop,send,now,emit);
+            states[w].observe(w,who,page.mode(),editor || (working && stop),stop,
+                              send || (who && idleComposer(dictate,attach)),now,emit);
         }
         Sleep(350);
     }

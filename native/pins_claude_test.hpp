@@ -90,4 +90,41 @@ void testClaudePins() {
           "Create second scope fixture");
     Snapshot ambiguous;
     check(!cache.scan(root, ambiguous) && ambiguous.meta.empty(), "Even a damaged second scope pauses the scan");
+    check(ambiguous.ambiguous && ambiguous.scopes == 2, "Claude reports why two scopes cannot be read");
+
+    // #9: one scope per scan, chosen by live Desktop evidence or the user's choice.
+    const S workspace = "account\\workspace", other = "account\\another";
+    Snapshot proven;
+    check(cache.scan(root, proven, {canonical(a)}) && !proven.ambiguous && proven.scopes == 2 &&
+              proven.meta.size() == 1 && proven.meta[0].local == a && proven.meta[0].scope == workspace,
+          "A live Desktop session selects its own scope among several");
+    Snapshot both;
+    check(!cache.scan(root, both, {canonical(b)}) && both.ambiguous && both.meta.empty(),
+          "Evidence present in two scopes stays ambiguous");
+    Snapshot unrelated;
+    check(!cache.scan(root, unrelated, {"local_33333333-1234-5678-9abc-123456789abc"}) && unrelated.ambiguous,
+          "Evidence for no listed session proves nothing");
+    second["title"] = "Other account";
+    check(saveFile(another / (b + ".json"), second.dump()), "Repair the second scope fixture");
+    Snapshot chosen;
+    check(cache.scan(root, chosen, {}, updates::hash(other)) && chosen.meta.size() == 1 &&
+              chosen.meta[0].scope == other && chosen.meta[0].title == L"Other account",
+          "The user's chosen scope is read without evidence");
+    Snapshot evidenceWins;
+    check(cache.scan(root, evidenceWins, {canonical(a)}, updates::hash(other)) &&
+              evidenceWins.meta.size() == 1 && evidenceWins.meta[0].scope == workspace,
+          "Live evidence outranks an older choice");
+    check(cache.records.size() == 1 && cache.records.begin()->first.parent_path().filename() == L"workspace",
+          "Only the selected scope's metadata stays cached");
+    Snapshot missingChoice;
+    check(!cache.scan(root, missingChoice, {}, updates::hash("account\\gone")) && missingChoice.ambiguous &&
+              cache.records.empty(),
+          "A choice that no longer exists is not a fallback and keeps no metadata");
+    Snapshot switched;
+    check(cache.scan(root, switched, {canonical(b)}, updates::hash(other)) == false && switched.ambiguous,
+          "Ambiguous evidence is not settled by a stored choice");
+    fs::remove_all(root / L"account/workspace");
+    Snapshot single;
+    check(cache.scan(root, single) && single.meta.size() == 1 && single.meta[0].scope == other && single.scopes == 1,
+          "A single remaining scope needs no evidence");
 }

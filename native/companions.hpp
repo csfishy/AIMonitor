@@ -1123,6 +1123,13 @@ void event(Event e) {
             p->dirty = true;
             nextLayout = 0;
         }
+        // A later line of the same final message revises the result. It is
+        // not a second completion: no sound, alarm or notification.
+        if (e.phase == Done && p->e.phase == Done && !e.summary.empty() && e.summary != p->e.summary) {
+            p->e.summary = e.summary;
+            p->dirty = true;
+            nextLayout = 0;
+        }
         return;
     }
     p->activeAt = now;

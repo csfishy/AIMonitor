@@ -118,6 +118,59 @@ void testClaudeQuota(auto &check) {
               merge(interrupted, c, now + 900).missingFiveCount == 1 &&
               merge(second, failed, now + 900).missingFiveCount == 0,
           "Claude 14 three consecutive omissions over fifteen minutes and reset on recovery");
+    // #12-3: a usage response that reports neither period is a success, not a failure.
+    auto silent = claudeQuota(parse(R"({"five_hour":null,"seven_day":null})"));
+    check(!silent.error && silent.period[0].state == LimitState::NotReported && silent.period[0].left == -1 &&
+              silent.period[1].state == LimitState::NotReported && silent.period[1].left == -1 &&
+              claudeQuota(parse(R"({"type":"error"})")).error == 1,
+          "Claude 18 successful response without periods is not an error");
+    auto silentMerge = merge(prior, silent, now);
+    check(!silentMerge.error && silentMerge.period[0].left == -1 && silentMerge.period[1].left == -1,
+          "Claude 18 successful silence never revives an older API value");
+    // #11: Desktop reports one period at a time; neither arrival order erases the other.
+    Quota dFive{}, dWeek{};
+    dFive.period[0] = {30, 0};
+    dWeek.period[1] = {55, now + 86400};
+    for (bool fiveFirst : {true, false}) {
+        auto one = merge(cached, fiveFirst ? dFive : dWeek, now + 10, true);
+        auto both = merge(one, fiveFirst ? dWeek : dFive, now + 30, true);
+        check(both.error == 4 && both.period[0].left == 30 && both.period[0].state == LimitState::Value &&
+                  both.period[0].source == LimitSource::Desktop && both.period[1].left == 55 &&
+                  both.period[1].state == LimitState::Value && both.period[1].source == LimitSource::Desktop,
+              fiveFirst ? "Claude 19 Desktop five-hour then weekly keeps both"
+                        : "Claude 19 Desktop weekly then five-hour keeps both");
+        auto later = merge(both, failed, now + 30 + desktopFresh + 1);
+        check(later.period[0].left == -1 && later.period[1].state == LimitState::Cached && later.period[1].left == 55,
+              "Claude 20 a stale Desktop reading without reset expires, one with reset becomes cache");
+        auto within = merge(both, failed, now + 10 + desktopFresh);
+        check(within.period[0].state == LimitState::Value && within.period[0].at == now + 10 + 20 * !fiveFirst,
+              "Claude 20 a fresh Desktop reading survives a failed API query unchanged");
+    }
+    {
+        // #11: the rail shows a fresh Desktop reading while the API fails; never a cache.
+        auto keep0 = quotas[0], keep1 = quotas[1];
+        const LL t = epoch();
+        Quota live{};
+        live.error = 2;
+        live.at = t;
+        live.period[0] = {41, t + 3600, LimitState::Value, t - 5, LimitSource::Desktop};
+        live.period[1] = {70, t + 86400, LimitState::Cached, t - 900, LimitSource::Api};
+        quotas[1] = live;
+        check(tokenbar::quotaDial(1) == tokenbar::Dial{0, 41}, "Claude 21 rail shows a fresh Desktop fallback");
+        quotas[1].period[0].at = t - desktopFresh - 1;
+        check(tokenbar::quotaDial(1).period < 0, "Claude 21 rail hides a stale Desktop reading and a cache");
+        quotas[1].period[1] = {70, t + 86400, LimitState::Value, t - 5, LimitSource::Desktop};
+        check(tokenbar::quotaDial(1) == tokenbar::Dial{1, 70}, "Claude 21 rail falls back to a fresh weekly reading");
+        quotas[1].period[1] = {70, t + 86400, LimitState::Value, t - 5, LimitSource::Api};
+        check(tokenbar::quotaDial(1).period < 0, "Claude 21 an API value under a failed query is not shown live");
+        Quota codex{};
+        codex.at = t;
+        codex.period[0] = {64, t + 3600, LimitState::Value, t, LimitSource::Api};
+        quotas[0] = codex;
+        check(tokenbar::quotaDial(0) == tokenbar::Dial{0, 64}, "Codex rail unchanged by the Desktop rule");
+        quotas[0] = keep0;
+        quotas[1] = keep1;
+    }
     auto saved = quotas[1];
     auto lang = pref.lang;
     auto render = [](Quota q, const wchar_t *file) {
@@ -346,6 +399,430 @@ void testClaudeDesktopDetection(auto &check) {
         gpt.observe(nullptr,0,Page::Unknown,true,true,false,4000,emit);
         check(events.size()==6 && events.back().target.kind==nav::Kind::ChatGPT,"ChatGPT needs no Claude route");
     }
+    {
+        // #4: one stale or flickering Code marker must not split one chat into two companions.
+        chat::State flicker;
+        vector<Event> events;
+        auto emit=[&](Event e){events.push_back(move(e));};
+        flicker.observe(nullptr,1,Page::Chat,false,true,false,100,emit);
+        flicker.observe(nullptr,1,Page::Other,false,true,false,450,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,true,false,800,emit);
+        flicker.observe(nullptr,1,Page::Other,false,true,false,1150,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,false,true,1500,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,false,true,1850,emit);
+        check(events.size()==2 && events[0].phase==Begin && events[1].phase==ChatEnd && events[1].id==events[0].id &&
+              events[1].duration==1400,"A single Code marker does not retire or restart a Claude chat");
+        chat::State unknown;
+        unknown.observe(nullptr,1,Page::Unknown,false,true,false,100,emit);
+        unknown.observe(nullptr,1,Page::Unknown,false,true,false,450,emit);
+        check(events.size()==2,"Claude waits for a Chat signal before starting a UIA companion");
+        chat::ClaudePage korean, simplified;
+        korean.selected(L"채팅");
+        simplified.selected(L"对话");
+        chat::ClaudePage code;
+        code.selected(L"코드");
+        check(korean.mode()==Page::Chat && simplified.mode()==Page::Chat && code.mode()==Page::Other,
+              "Claude tab names in Korean and Simplified Chinese");
+    }
+}
+// #12-4 and #12-5, synthetic transcripts only.
+void testClaudeReplyText(auto &check) {
+    auto said = [](S uuid, S id, S stop, S text) {
+        J row{{"type", "assistant"}, {"uuid", uuid}, {"sessionId", "t"},
+              {"message", {{"id", id}, {"content", J::array({{{"type", "text"}, {"text", text}}})}}}};
+        row["message"]["stop_reason"] = stop.empty() ? J(nullptr) : J(stop);
+        return row;
+    };
+    auto asked = [](S uuid, J content) {
+        return J{{"type", "user"}, {"uuid", uuid}, {"sessionId", "t"}, {"message", {{"content", content}}}};
+    };
+    auto tool = J{{"type", "assistant"}, {"uuid", "a0"}, {"sessionId", "t"},
+                  {"message", {{"id", "m0"}, {"stop_reason", "tool_use"},
+                               {"content", J::array({{{"type", "text"}, {"text", "Checking files"}},
+                                                     {{"type", "tool_use"}, {"id", "x"}, {"name", "Read"}}})}}}};
+    integrated::Reply split;
+    split.session = "t";
+    for (auto &row : {asked("u1", "Summarize"), tool, said("a1", "m1", "", "Part one."), said("a1", "m1", "", "Part one."),
+                      said("a2", "m1", "", "Part two."), said("a3", "m1", "end_turn", "Part three.")})
+        split.read(row, true, "cl:t:u1");
+    check(split.match && split.body == L"Part one.\nPart two.\nPart three.",
+          "Claude answer keeps every line of the final message once, without tool-loop text");
+    integrated::Reply growing;
+    growing.session = "t";
+    for (auto &row : {asked("u1", "Go"), said("b1", "m2", "", "Hello"), said("b2", "m2", "end_turn", "Hello world")})
+        growing.read(row, true, "cl:t:u1");
+    check(growing.body == L"Hello world", "Claude cumulative message lines are not repeated");
+    check(logs::commandPrompt(L"<command-name>/review</command-name>\n<command-message>review</command-message>\n"
+                              L"<command-args>PR 13</command-args>") == L"/review PR 13" &&
+              logs::commandPrompt(L"<command-message>init</command-message>") == L"/init" &&
+              logs::commandPrompt(L"<command-name></command-name>") == L"/…" &&
+              logs::commandPrompt(L"Plain request") == L"Plain request",
+          "Slash command markup becomes a readable prompt");
+    S command = "<command-name>/review</command-name><command-message>review</command-message><command-args>13</command-args>";
+    integrated::Reply slash;
+    slash.session = "t";
+    for (auto &row : {asked("c1", command), said("d1", "m3", "end_turn", "Reviewed")})
+        slash.read(row, true, "cl:t:c1");
+    check(slash.match && slash.prompt == L"/review 13", "Result window shows the slash command, not its markup");
+    logs::Tasks tasks;
+    logs::Reader history, live;
+    history.claude = true;
+    history.tasks = &tasks;
+    live.claude = live.live = true;
+    vector<Event> events;
+    live.emit = [&](Event e) { events.push_back(move(e)); };
+    for (auto &row : {asked("c1", command), said("d1", "m3", "end_turn", "Reviewed")}) {
+        history.line(row.dump());
+        live.line(row.dump());
+    }
+    check(tasks.size() == 1 && tasks.begin()->second.prompt == L"/review 13" && !events.empty() &&
+              events.front().phase == Begin && events.front().id == "cl:t:c1" && events.front().task == L"/review 13",
+          "History and live companions name a slash command turn the same way");
+}
+// Preview 6.1: final message lines, background agents, Desktop chat completion
+// and mid-turn attach. Synthetic records only; thinking blocks are empty.
+void testClaudePreview61(auto &check) {
+    int second = 0;
+    auto rec = [&](S session, S type, S uuid, S parent, J message, J extra = J::object()) {
+        char at[40];
+        snprintf(at, sizeof at, "2026-12-20T11:%02d:%02dZ", (second / 60) % 60, second % 60);
+        ++second;
+        J r{{"type", type}, {"uuid", uuid}, {"sessionId", session}, {"timestamp", at}, {"message", move(message)}};
+        r["parentUuid"] = parent.empty() ? J(nullptr) : J(parent);
+        for (auto &[k, v] : extra.items())
+            r[k] = v;
+        return r;
+    };
+    auto msg = [](S id, S stop, J content, int in) {
+        J m{{"role", "assistant"}, {"content", move(content)}, {"usage", {{"input_tokens", in}, {"output_tokens", 0}}}};
+        m["stop_reason"] = stop.empty() ? J(nullptr) : J(stop);
+        if (!id.empty())
+            m["id"] = id;
+        return m;
+    };
+    auto text = [](S t) { return J::array({{{"type", "text"}, {"text", t}}}); };
+    auto thinking = J::array({{{"type", "thinking"}, {"thinking", ""}}});
+    auto ask = [&](S s, S uuid, S parent, S t) { return rec(s, "user", uuid, parent, {{"role", "user"}, {"content", t}}); };
+    struct Run {
+        logs::Reader reader;
+        vector<Event> events;
+        Run(const Run &) = delete;
+        Run() {
+            reader.claude = reader.live = true;
+            reader.emit = [this](Event e) { events.push_back(move(e)); };
+        }
+        void feed(const vector<J> &rows) {
+            for (auto &r : rows)
+                reader.line(r.dump());
+        }
+        int count(Phase p) const {
+            return int(count_if(events.begin(), events.end(), [&](auto &e) { return e.phase == p; }));
+        }
+        const Event *last(Phase p) const {
+            for (auto it = events.rbegin(); it != events.rend(); ++it)
+                if (it->phase == p)
+                    return &*it;
+            return nullptr;
+        }
+    };
+    auto reply = [](S session, const vector<J> &rows, S wanted) {
+        integrated::Reply r;
+        r.session = session;
+        for (auto &row : rows)
+            if (integrated::claudeRelevant(row.dump(), session))
+                r.read(row, true, wanted);
+        return r;
+    };
+    auto finalText = [](const Run &run, const wchar_t *want) {
+        auto done = run.last(Done);
+        return done && done->summary == want;
+    };
+
+    // P1-A: one message logged as a thinking line and a text line, both end_turn.
+    {
+        vector<J> b = {ask("B", "uB", "", "Case B"), rec("B", "assistant", "b1", "uB", msg("msgB", "end_turn", thinking, 67113)),
+                       rec("B", "assistant", "b2", "b1", msg("msgB", "end_turn", text("FINAL-B"), 67113))};
+        auto full = reply("B", b, "cl:B:uB");
+        check(full.match && full.body == L"FINAL-B" && full.resultId == "cl:B:uB",
+              "Result keeps the text line after a thinking end_turn line of the same message");
+        auto early = reply("B", {b[0], b[1]}, "cl:B:uB");
+        check(early.match && early.body.empty(), "Result read before the text line arrives is empty, not borrowed");
+        Run live;
+        live.feed({b[0], b[1]});
+        bool firstEmpty = live.count(Done) == 1 && live.last(Done)->summary.empty();
+        live.feed({b[2]});
+        check(firstEmpty && live.count(Begin) == 1 && finalText(live, L"FINAL-B") && live.last(Done)->tokens == 67113 &&
+                  live.last(Done)->id == "cl:B:uB",
+              "Live turn revises its result when the text line arrives in a later notification");
+        live.feed({b[2]});
+        check(live.count(Done) == 2 && live.last(Done)->tokens == 67113, "A replayed line of the final message changes nothing");
+        logs::Tasks tasks;
+        logs::Reader history;
+        history.claude = true;
+        history.tasks = &tasks;
+        for (auto &r : b)
+            history.line(r.dump());
+        check(tasks.size() == 1 && tasks.at("uB").used.total == 67113, "History counts one message's usage once");
+    }
+    {
+        vector<J> s = {ask("S", "u", "", "Stop"), rec("S", "assistant", "s1", "u", msg("ms", "stop_sequence", thinking, 5)),
+                       rec("S", "assistant", "s2", "s1", msg("ms", "stop_sequence", text("Halted"), 5))};
+        Run live;
+        live.feed(s);
+        check(reply("S", s, "cl:S:u").body == L"Halted" && finalText(live, L"Halted"),
+              "stop_sequence lines of one message form one result");
+        vector<J> parts = {ask("P", "u", "", "Parts"), rec("P", "assistant", "p1", "u", msg("mp", "end_turn", text("One"), 2)),
+                           rec("P", "assistant", "p2", "p1", msg("mp", "end_turn", text("Two"), 2))};
+        Run many;
+        many.feed(parts);
+        check(reply("P", parts, "cl:P:u").body == L"One\nTwo" && finalText(many, L"One Two"),
+              "Several text lines of the final message are all kept");
+        vector<J> grow = {ask("G", "u", "", "Grow"), rec("G", "assistant", "g1", "u", msg("mg", "end_turn", text("Hello"), 2)),
+                          rec("G", "assistant", "g2", "g1", msg("mg", "end_turn", text("Hello world"), 2))};
+        Run growing;
+        growing.feed(grow);
+        check(reply("G", grow, "cl:G:u").body == L"Hello world" && finalText(growing, L"Hello world"),
+              "A cumulative line replaces its prefix in live and result views");
+        vector<J> one = {ask("O", "u", "", "One"), rec("O", "assistant", "o1", "u", msg("mo", "end_turn", text("Only"), 2))};
+        Run single;
+        single.feed(one);
+        check(single.count(Done) == 1 && finalText(single, L"Only") && reply("O", one, "cl:O:u").body == L"Only",
+              "A single plain final line still completes once");
+        auto request = J{{"requestId", "req-1"}};
+        vector<J> byRequest = {ask("R", "u", "", "Req"), rec("R", "assistant", "r1", "u", msg("", "end_turn", thinking, 3), request),
+                               rec("R", "assistant", "r2", "r1", msg("", "end_turn", text("Via request"), 3), request)};
+        Run req;
+        req.feed(byRequest);
+        check(reply("R", byRequest, "cl:R:u").body == L"Via request" && finalText(req, L"Via request") &&
+                  req.last(Done)->tokens == 3,
+              "requestId stands in for a missing message ID");
+        vector<J> keyless = {ask("K", "u", "", "Keyless"), rec("K", "assistant", "k1", "u", msg("", "end_turn", thinking, 3)),
+                             rec("K", "assistant", "k2", "k1", msg("", "end_turn", text("Unlinked"), 3))};
+        Run none;
+        none.feed(keyless);
+        check(none.count(Done) == 1 && none.last(Done)->summary.empty() && reply("K", keyless, "cl:K:u").body.empty(),
+              "Without a message or request ID a later line is not attached");
+        vector<J> two = {ask("T", "u1", "", "first"), rec("T", "assistant", "t1", "u1", msg("m1", "end_turn", text("FINAL-1"), 2)),
+                         ask("T", "u2", "t1", "second"), rec("T", "assistant", "t2", "u2", msg("m2", "end_turn", thinking, 2))};
+        Run turns;
+        turns.feed(two);
+        auto later = reply("T", two, "cl:T:u2");
+        check(later.match && later.body.empty() && later.prompt == L"second" && turns.last(Done)->id == "cl:T:u2" &&
+                  turns.last(Done)->summary.empty(),
+              "A turn without a public answer never borrows the previous turn's answer");
+    }
+
+    // P1-B: a background agent reports back through a meta notification.
+    S agent = "abc123def456";
+    auto launch = [&](S s, S call, S id) {
+        return rec(s, "user", "r-" + call, "a-" + call,
+                   {{"role", "user"}, {"content", J::array({{{"type", "tool_result"}, {"tool_use_id", call}}})}},
+                   {{"toolUseResult", {{"isAsync", true}, {"status", "async_launched"}, {"agentId", id}}}});
+    };
+    auto calls = [&](S s, S uuid, S parent, S id, vector<S> tools, int in) {
+        J content = text("PROGRESS");
+        for (auto &t : tools)
+            content.push_back({{"type", "tool_use"}, {"id", t}, {"name", "Agent"}, {"input", J::object()}});
+        return rec(s, "assistant", uuid, parent, msg(id, "tool_use", content, in));
+    };
+    auto notice = [&](S s, S uuid, S parent, S id) {
+        return rec(s, "user", uuid, parent,
+                   {{"role", "user"}, {"content", "<task-notification><task-id>" + id + "</task-id><status>completed</status></task-notification>"}},
+                   {{"isMeta", true}});
+    };
+    vector<J> a = {ask("A", "uA", "", "Case A"),
+                   calls("A", "a-call", "uA", "msg1", {"call"}, 67214),
+                   launch("A", "call", agent),
+                   rec("A", "assistant", "a2", "r-call", msg("msg2", "end_turn", text("WAITING"), 66792)),
+                   notice("A", "n1", "a2", agent),
+                   rec("A", "assistant", "a3", "n1", msg("msg3", "end_turn", thinking, 68012)),
+                   rec("A", "assistant", "a4", "a3", msg("msg3", "end_turn", text("FINAL-A"), 68012))};
+    {
+        Run live;
+        live.feed({a.begin(), a.begin() + 4});
+        bool held = live.count(Done) == 0 && !live.events.empty() && live.events.back().phase == Work &&
+                    live.events.back().summary == L"WAITING";
+        live.feed({a.begin() + 4, a.end()});
+        check(held && live.count(Begin) == 1 && live.count(Fail) == 0 && live.count(Detach) == 0 &&
+                  finalText(live, L"FINAL-A") && live.last(Done)->id == "cl:A:uA" && live.last(Done)->tokens == 202018,
+              "A turn waiting for its background agent finishes with the reply after the agent's notice");
+        auto result = reply("A", a, "cl:A:uA");
+        bool waited = any_of(result.trail.rows.begin(), result.trail.rows.end(),
+                             [](auto &row) { return row.text == L"WAITING"; });
+        check(result.match && result.body == L"FINAL-A" && result.resultId == "cl:A:uA" && waited,
+              "Result window shows the final answer and keeps the interim reply as progress");
+        live.feed({notice("A", "n2", "a4", agent)});
+        check(live.count(Begin) == 1 && live.count(Done) == 2, "A repeated agent notice adds nothing");
+    }
+    {
+        auto plain = a;
+        plain[2].erase("toolUseResult");
+        plain[2]["toolUseResult"] = {{"status", "completed"}};
+        Run live;
+        live.feed(plain);
+        check(live.count(Begin) == 1 && live.count(Done) == 1 && finalText(live, L"WAITING") &&
+                  reply("A", plain, "cl:A:uA").body == L"WAITING",
+              "Without an async launch record the notice and later reply are not attributed");
+        Run other;
+        other.feed({a[0], a[1], a[2], a[3], notice("A", "n9", "a2", "zzz999zzz999")});
+        bool stillHeld = other.count(Done) == 0;
+        other.feed({ask("A", "uC", "n9", "Next request"),
+                    rec("A", "assistant", "c1", "uC", msg("msgC", "end_turn", text("FINAL-C"), 10))});
+        check(stillHeld && other.count(Begin) == 2 && other.events.size() >= 2 &&
+                  any_of(other.events.begin(), other.events.end(),
+                         [](auto &e) { return e.phase == Done && e.id == "cl:A:uA" && e.summary == L"WAITING"; }) &&
+                  other.last(Done)->id == "cl:A:uC" && other.last(Done)->summary == L"FINAL-C",
+              "An unrelated notice keeps waiting; a new request closes the held turn and starts its own");
+        Run late;
+        late.feed({a[0], a[1], a[2], a[3], ask("A", "uC", "a2", "Next request"), notice("A", "n1", "uC", agent),
+                   rec("A", "assistant", "c1", "n1", msg("msgC", "end_turn", text("FINAL-C"), 10))});
+        check(late.count(Begin) == 2 && late.last(Done)->id == "cl:A:uC" &&
+                  any_of(late.events.begin(), late.events.end(),
+                         [](auto &e) { return e.phase == Done && e.id == "cl:A:uA" && e.summary == L"WAITING"; }),
+              "An old agent's notice after a new request never reopens the old turn");
+    }
+    {
+        Run live;
+        live.feed({ask("M", "u", "", "Two agents"), calls("M", "a-x", "u", "m1", {"x", "y"}, 1), launch("M", "x", "agentone111"),
+                   launch("M", "y", "agenttwo222"), rec("M", "assistant", "w1", "r-y", msg("m2", "end_turn", text("WAIT"), 1)),
+                   notice("M", "n2", "w1", "agenttwo222"),
+                   rec("M", "assistant", "w2", "n2", msg("m3", "end_turn", text("ONE LEFT"), 1))});
+        bool partial = live.count(Done) == 0;
+        live.feed({notice("M", "n1", "w2", "agentone111"),
+                   rec("M", "assistant", "w3", "n1", msg("m4", "end_turn", text("BOTH DONE"), 1))});
+        check(partial && live.count(Begin) == 1 && live.count(Done) == 1 && finalText(live, L"BOTH DONE") &&
+                  live.last(Done)->tokens == 4,
+              "Agents finishing out of order keep the turn open until the last reports");
+        Run stalled;
+        stalled.feed({a[0], a[1], a[2], a[3]});
+        stalled.reader.expire(ms(), 0);
+        bool notYet = stalled.count(Done) == 0;
+        stalled.reader.expire(ms() + logs::Reader::holdLimit, 0);
+        check(notYet && stalled.count(Done) == 1 && finalText(stalled, L"WAITING"),
+              "A background agent that never reports ends the turn after the hold limit");
+        Run stopped;
+        stopped.feed({a[0], a[1], a[2], a[3], ask("A", "x", "a2", "[Request interrupted by user]")});
+        check(stopped.count(Abort) == 1 && stopped.count(Done) == 0, "Interrupting a waiting turn stops it");
+    }
+
+    // P1-C: Claude Desktop chat completion with Dictate in the idle composer.
+    {
+        RECT none{}, attachRow{10, 500, 40, 530}, dictateRow{600, 505, 630, 535}, above{600, 100, 630, 130};
+        check(!chat::idleComposer(none, attachRow) && !chat::idleComposer(dictateRow, none) &&
+                  !chat::idleComposer(above, attachRow) && chat::idleComposer(dictateRow, attachRow),
+              "Dictate counts as an idle composer only beside the attach button");
+        using chat::Page;
+        auto play = [](vector<tuple<Page, bool, bool>> steps) {
+            chat::State state;
+            vector<Event> out;
+            LL at = 1000;
+            for (auto [mode, stop, idle] : steps) {
+                state.observe(nullptr, 1, mode, false, stop, idle, at, [&](Event e) { out.push_back(move(e)); });
+                at += 350;
+            }
+            return out;
+        };
+        auto phases = [](const vector<Event> &out) {
+            vector<Phase> p;
+            for (auto &e : out)
+                p.push_back(e.phase);
+            return p;
+        };
+        auto c = play({{Page::Chat, false, true}, {Page::Chat, true, false}, {Page::Chat, true, false},
+                       {Page::Unknown, false, false}, {Page::Chat, false, true}, {Page::Chat, false, true},
+                       {Page::Chat, false, true}});
+        check(phases(c) == vector<Phase>{Begin, ChatEnd} && c[0].id == c[1].id && c[1].duration >= 0,
+              "Desktop chat ends once when the stop button gives way to an idle composer");
+        check(play({{Page::Chat, false, true}, {Page::Chat, false, true}, {Page::Chat, false, false}}).empty(),
+              "A blank new chat with an idle composer starts nothing");
+        auto blink = play({{Page::Chat, true, false}, {Page::Chat, false, true}, {Page::Chat, false, false},
+                           {Page::Chat, true, false}, {Page::Chat, false, true}, {Page::Chat, false, true}});
+        check(phases(blink) == vector<Phase>{Begin, ChatEnd}, "One idle glimpse between stop buttons does not end the chat");
+        check(phases(play({{Page::Chat, true, false}, {Page::Chat, true, true}, {Page::Chat, true, true}})) ==
+                  vector<Phase>{Begin},
+              "An idle control next to a visible stop button does not end the chat");
+        check(phases(play({{Page::Chat, true, false}, {Page::Other, false, true}, {Page::Other, false, true}})) ==
+                  vector<Phase>{Begin, Detach},
+              "Switching to Code still retires the chat without a completion");
+        vector<tuple<Page, bool, bool>> gone = {{Page::Chat, true, false}};
+        for (int i = 0; i < 50; ++i)
+            gone.push_back({Page::Unknown, false, false});
+        check(phases(play(gone)) == vector<Phase>{Begin, Detach}, "A chat that cannot be observed retires without a completion");
+    }
+
+    // P1-D: attach while a turn is running.
+    {
+        auto attach = [&](Run &run, vector<J> before, vector<J> after) {
+            for (auto &r : before)
+                run.reader.primeClaude(r.dump());
+            run.feed(after);
+        };
+        vector<J> seed = {ask("D", "u", "", "Build"),
+                          rec("D", "assistant", "a", "u",
+                              msg("m1", "tool_use", J::array({{{"type", "tool_use"}, {"id", "t1"}, {"name", "Read"}}}), 4))};
+        auto result = rec("D", "user", "r", "a",
+                          {{"role", "user"}, {"content", J::array({{{"type", "tool_result"}, {"tool_use_id", "t1"}}})}},
+                          {{"toolUseResult", {{"stdout", "ok"}}}});
+        Run run;
+        attach(run, seed, {result, rec("D", "assistant", "b", "r", msg("m2", "end_turn", text("Built"), 2))});
+        check(run.count(Begin) == 1 && run.events.front().id == "cl:D:u" && run.events.front().task == L"Build" &&
+                  finalText(run, L"Built") && run.last(Done)->tokens == 6,
+              "First record after attach can be a tool result; the final answer still completes the turn");
+
+        auto dir = fs::temp_directory_path() / ("aim-p61-" + to_string(GetCurrentProcessId()) + "-" + to_string(ms()));
+        fs::create_directories(dir);
+        auto write = [](const fs::path &p, const S &bytes) {
+            ofstream f(p, ios::binary | ios::app);
+            f << bytes;
+        };
+        auto lines = [](const vector<J> &rows) {
+            S out;
+            for (auto &r : rows)
+                out += r.dump() + "\n";
+            return out;
+        };
+        {
+            auto file = dir / "split.jsonl";
+            write(file, lines(seed));
+            logs::Watch watch(dir, true);
+            vector<Event> got;
+            watch.notify = [&](Event e) { got.push_back(move(e)); };
+            watch.since = 0;
+            auto finalLine = rec("D", "assistant", "b", "r", msg("m2", "end_turn", text("Built"), 2)).dump();
+            write(file, result.dump() + "\n" + finalLine.substr(0, finalLine.size() / 2));
+            watch.tail(file);
+            bool begun = got.size() == 2 && got[0].phase == Begin && got[0].id == "cl:D:u";
+            write(file, finalLine.substr(finalLine.size() / 2) + "\n");
+            watch.tail(file);
+            check(begun && !got.empty() && got.back().phase == Done && got.back().id == "cl:D:u" &&
+                      got.back().summary == L"Built",
+                  "Watcher resumes a running turn across split appends and a partial last line");
+        }
+        {
+            auto file = dir / "large.jsonl";
+            vector<J> old = {ask("L", "o", "", S(4200000, 'x')), rec("L", "assistant", "oa", "o", msg("om", "end_turn", text("Old"), 1)),
+                             ask("L", "u", "oa", "Build"),
+                             rec("L", "assistant", "a", "u",
+                                 msg("m1", "tool_use", J::array({{{"type", "tool_use"}, {"id", "t1"}, {"name", "Read"}}}), 4))};
+            write(file, lines(old));
+            logs::Watch watch(dir, true);
+            vector<Event> got;
+            watch.notify = [&](Event e) { got.push_back(move(e)); };
+            watch.since = 0;
+            watch.tail(file);
+            bool quiet = got.empty();
+            write(file, lines({rec("L", "user", "r", "a",
+                                   {{"role", "user"}, {"content", J::array({{{"type", "tool_result"}, {"tool_use_id", "t1"}}})}},
+                                   {{"toolUseResult", {{"stdout", "ok"}}}}),
+                               rec("L", "assistant", "b", "r", msg("m2", "end_turn", text("Built"), 2))}));
+            watch.tail(file);
+            check(quiet && !got.empty() && got.front().id == "cl:L:u" && got.back().phase == Done &&
+                      none_of(got.begin(), got.end(), [](auto &e) { return e.id == "cl:L:o"; }),
+                  "Watcher seeds from the last 4 MB and never replays a turn finished before it started");
+        }
+        error_code ec;
+        fs::remove_all(dir, ec);
+    }
 }
 int selfTest() {
     ofstream report("selftest.txt");
@@ -492,6 +969,8 @@ int selfTest() {
           "Claude metadata");
     check(nav::testClaude(), "Claude routing");
     testClaudeDesktopDetection(check);
+    testClaudeReplyText(check);
+    testClaudePreview61(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
     check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==

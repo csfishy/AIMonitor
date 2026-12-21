@@ -172,6 +172,36 @@ inline bool cliIdle(const W &cli, const S &session) {
     return complete && runningClaude(procs) && resumeClear(procs, entries, cli, session);
 }
 
+// Claude Desktop's own image (MSIX package or per-user install), never the CLI.
+inline bool desktopImage(const W &path) {
+    auto p = lower(path);
+    if (!p.ends_with(L"\\claude.exe")) return false;
+    auto store = p.find(L"\\windowsapps\\claude_");
+    if (store != W::npos) return p.ends_with(L"\\app\\claude.exe");
+    return p.find(L"\\anthropicclaude\\") != W::npos || p.find(L"\\claude\\app-") != W::npos;
+}
+// Windows lets only the foreground process hand focus on. A user's click makes
+// AI Monitor foreground, so pass that right to the running Desktop processes,
+// identified by image path, before asking Desktop to open a session. Never ASFW_ANY.
+inline int allowDesktopForeground() {
+    HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (raw == INVALID_HANDLE_VALUE) return 0;
+    Handle snap(raw);
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    int granted = 0;
+    for (BOOL ok = Process32FirstW(snap.h, &e); ok && granted < 32; ok = Process32NextW(snap.h, &e)) {
+        if (lower(e.szExeFile) != L"claude.exe") continue;
+        Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID));
+        wchar_t path[2048]{};
+        DWORD length = 2048;
+        if (h.h && QueryFullProcessImageNameW(h.h, 0, path, &length) && desktopImage(path) &&
+            AllowSetForegroundWindow(e.th32ProcessID))
+            ++granted;
+    }
+    return granted;
+}
+
 struct Find { DWORD pid; HWND w; int n; };
 inline HWND topWindow(DWORD pid, int &n) {
     Find f{pid, nullptr, 0};
@@ -313,8 +343,8 @@ inline void captureClaude(Target &t) {
 
 inline Result openClaude(const Target &t, bool finished) {
     if (t.kind == Kind::ClaudeChat) {
-        if (uuid(t.session))
-            return launchUri(L"claude://claude.ai/chat/" + wide(t.session));
+        // A chat observed through UI Automation has no verified conversation ID.
+        // Only its original, still-running Claude window can be brought back.
         Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, t.pid));
         wchar_t path[2048]{};
         DWORD length = 2048;
@@ -327,6 +357,8 @@ inline Result openClaude(const Target &t, bool finished) {
     if (cl::hostOk(t.hostSession)) {
         // An unanswered continue request does not show that the Desktop
         // session is idle, so never start a second writer from here.
+        if (!demo && !testing && allowedUri(cl::continueUri(t.hostSession)))
+            cl::allowDesktopForeground();
         return launchUri(cl::continueUri(t.hostSession));
     }
     if (!uuid(t.session))
