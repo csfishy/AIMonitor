@@ -1,8 +1,28 @@
-# AI Monitor 0.9.0 Preview 6 for Windows x64
+# AI Monitor 0.9.0 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
 
-Build 0.9.0.11 separates Claude Desktop Code from ordinary chat. Code tasks use local transcripts. A chat companion requires a recognizable Chat view in its own window. Unidentified views may miss short replies.
+Double-click a desktop companion to open **Task results**. Pin the window with **Ctrl+P**, search with **Ctrl+F** and save a finished reply with **Ctrl+S**. To explore with sample data, extract the ZIP and run **Try-Task-Results.cmd**.
+
+After a connection failure, quota checks can retry after 15, 45 and 120 seconds. Authentication and rate-limit errors skip these extra attempts.
+
+Claude Desktop Code tasks use local transcripts. A chat companion requires a recognizable Chat view in its own window. Unidentified views may miss short replies.
+
+## Use a finished reply
+
+- Drag across the text, including links, then use **Copy selection** or **Ctrl+C**. Shift-click to extend the selection. Drag beyond the top or bottom edge to scroll. Selecting part of a table row copies that row as tab-separated text.
+- Click the text to clear the selection. **Copy reply** copies the original Markdown. Each **Copy code** button copies just the code with its indentation.
+- Click the download arrow or press **Ctrl+S** to save the entire finished reply as UTF-8 Markdown. Prompts and progress are excluded. Image and file references stay as links. Review any local paths before sharing.
+- The folder button reveals the first available local file linked in the reply. After saving, it prioritizes that Markdown file while the result stays open. It never runs the linked file.
+- Closing a long result or switching tasks saves the reading position for up to 80 completed replies in `%LOCALAPPDATA%\AiMonitorNative\result-positions.json`. It stores a hashed identifier, offsets and expansion flags. It never stores the text or search term. Scroll to the top before closing to forget a position. Offline demos do not persist reading positions.
+
+## Find text in a task
+
+Press **Ctrl+F** or click the magnifying glass. Search covers the current reply, including code and table cells, and the available progress messages, even when collapsed. It ignores letter case and excludes the original prompt. Search runs locally.
+
+Use **Enter** or **F3** for the next match and **Shift+Enter** or **Shift+F3** for the previous one. The arrows wrap around. The stronger highlight marks the current match. **Esc** closes search first. Switching results clears the query.
+
+During live work, search pauses automatic scrolling. Close search and select **Latest** or **New messages** to resume following. To try it offline, open a finished result in **Try-Task-Results.cmd** and search for `report`.
 
 ## Try task results
 

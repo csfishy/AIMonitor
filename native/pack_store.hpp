@@ -137,7 +137,9 @@ void storeSnapshot(const fs::path &root, const S &key, const Files &data, Snapsh
         }
     }
     auto suffix = wide(key + "-" + to_string(GetCurrentProcessId()) + "-" + to_string(ms()));
-    auto temp = base / suffix;
+    // Leave room for saveFile's atomic-write suffix under MAX_PATH. Only
+    // the exclusive staging folder is shortened. Published keys stay intact.
+    auto temp = base / (L".stage-" + suffix.substr(48));
     SnapshotWrite local;
     auto &guard = pending ? *pending : local;
     require(guard.dir.empty(), "Snapshot already staged");

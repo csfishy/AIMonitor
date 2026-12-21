@@ -119,6 +119,13 @@ void testClaudePins() {
           "Live evidence outranks an older choice");
     check(cache.records.size() == 1 && cache.records.begin()->first.parent_path().filename() == L"workspace",
           "Only the selected scope's metadata stays cached");
+    for(int i=0;i<32;++i) {
+        Snapshot s;
+        const auto &owner=i%2?workspace:other;
+        check(cache.scan(root,s,{},updates::hash(owner)) && s.selected==updates::hash(owner) &&
+              s.meta.size()==1 && s.meta[0].scope==owner && cache.records.size()==1,
+              "Repeated account changes do not retain previous metadata");
+    }
     Snapshot missingChoice;
     check(!cache.scan(root, missingChoice, {}, updates::hash("account\\gone")) && missingChoice.ambiguous &&
               cache.records.empty(),

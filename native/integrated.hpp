@@ -4,7 +4,8 @@ constexpr wchar_t klass[] = L"AiNative.IntegratedChat";
 constexpr float defaultW=746,defaultH=614,minW=460,minH=380;
 float width=defaultW,height=defaultH;
 float bodyWidth(){return width-84;}
-float viewHeight(){return height-241;}
+bool compactFooter(){return width<640;}
+float viewHeight(){return height-(compactFooter()?266:241);}
 float imageW(){return width-56;}
 float imageH(){return height-124;}
 float midY(){return height/2-5;}
@@ -13,7 +14,7 @@ float continueX(){return width-30-continueW();}
 float copyW(){return width<600?98.f:130.f;}
 float copyX(){return continueX()-14-copyW();}
 float pinX(){return width-112;}
-float pageX(){return width-286;}
+float pageX(){return width-330;}
 constexpr Color ink = 0xf4fbff, muted = 0xb5c9dc, well = 0x13283c;
 HWND window{};
 Surface surface;
@@ -264,6 +265,30 @@ bool codexFile(fs::path file, const S &id) {
     return stem==thread || (stem.starts_with(L"rollout-") && stem.ends_with(L"-"+thread));
 }
 
+// An incomplete first record may contain a large tool payload. Skip its
+// bytes without assembling it and allow cancellation between block reads.
+template<class Check,class Visit>
+bool suffixLines(istream &input,streamoff bytes,bool skip,Check check,Visit visit) {
+    vector<char> buffer(128*1024);
+    S line;
+    while(bytes>0) {
+        check();
+        auto want=min<streamoff>(bytes,buffer.size());
+        if(!input.read(buffer.data(),want)) return false;
+        bytes-=want;
+        string_view block(buffer.data(),size_t(want));
+        while(!block.empty()) {
+            auto end=block.find('\n');
+            if(!skip) line.append(block.substr(0,end));
+            if(end==string_view::npos) break;
+            if(!skip) visit(line);
+            skip=false;line.clear();
+            block.remove_prefix(end+1);
+        }
+    }
+    if(!line.empty()) visit(line);
+    return true;
+}
 // Read the header and a progressively larger suffix on the same file handle.
 // Do not parse the old tool output in a several-hundred-MB thread on each recall.
 bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned job) {
@@ -299,10 +324,11 @@ bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned jo
         Reply pass=result;
         auto from=max(begin,end-span);
         file.clear();
-        if (!file.seekg(from)) return false;
-        if (from>begin) getline(file,line); // incomplete first record
-        while (getline(file,line)) accept(line,pass);
-        if (file.bad()) return false;
+        // Include the preceding byte so a suffix starting exactly on a
+        // record boundary does not drop its first complete line.
+        auto start=from>begin?from-1:from;
+        if (!file.seekg(start) || !suffixLines(file,end-start,from>begin,check,
+                [&](const S &record){accept(record,pass);})) return false;
         if (from==begin || (pass.match && (!pass.prompt.empty() || span>=16*1024*1024))) {
             result=move(pass);
             return true;
@@ -400,14 +426,15 @@ Reply fetch(Event e, set<S> sessions, unsigned job) {
         }
     }
     if (!e.who) {
-        ifstream file(codexRoot/L"session_index.jsonl");
-        S line;
-        while (getline(file,line)) {
+        // The last matching rename wins. Avoid allocating JSON objects for
+        // unrelated threads, but allow escaped UUIDs through to the parser.
+        logs::visitLines(codexRoot/L"session_index.jsonl",[&](const S &line) {
             check();
+            if(line.find(e.conversation)==S::npos && line.find("\\u")==S::npos) return;
             auto row = parse(line);
             if (str(row,"id")==e.conversation && !str(row,"thread_name").empty())
                 best.name = wide(str(row,"thread_name"));
-        }
+        });
     }
     return best;
 }
@@ -820,6 +847,7 @@ float textY(UINT32 pos) {
     layout->HitTestTextPosition(pos,FALSE,&x,&y,&r);
     return y;
 }
+#include "result_search.hpp"
 void drawBlocks(Color color) {
     for(auto &r:document.grids) {
         float y=contentY-offset+r.y;
@@ -867,6 +895,8 @@ int contentHit(float x,float y) {
     return 6;
 }
 void prepare() {
+    search::updates.clear();
+    search::state.matches.clear();
     viewer={};pressed=hover=0;copied=0;
     offset=limit=0;
     anchor=caret=0;
@@ -882,17 +912,19 @@ void prepare() {
     }
     pulseY=-1;
     UINT32 pulsePos=UINT32_MAX;
-    if((streaming() || showTrail) && !reply.trail.rows.empty()) {
+    if((streaming() || showTrail || search::state.open) && !reply.trail.rows.empty()) {
         if(reply.trail.clipped) document.append(tr(L"Earlier updates omitted\n",L"已省略較早的進度訊息\n"),L'd');
         for(const auto &entry:reply.trail.rows) {
             bool latest=streaming() && &entry==&reply.trail.rows.back();
             if(latest) pulsePos=UINT32(document.text.size());
             document.append((latest?W(L"      "):W(L"✓   "))+date(entry.at,L"%H:%M:%S")+L"\n",latest?L'n':L't');
+            if(search::state.open) search::updates.push_back({UINT32(document.text.size()),UINT32(entry.text.size())});
             document.append(entry.text,latest?0:L'd');
             document.append(latest?L"\n":L"\n\n");
         }
         if(!streaming()) document.append(waiting?tr(L"Request\n",L"詢問內容\n"):tr(L"Task result\n",L"任務成果\n"),L'b');
     }
+    search::bodyStart=UINT32(document.text.size());
     document.markdown(reply.body);
     if(document.text.empty()) return;
     ComPtr<IDWriteTextFormat> format;
@@ -932,6 +964,7 @@ void prepare() {
     layout->GetMetrics(&metrics);
     limit=max(0.f,metrics.height-viewHeight());
     thumb=max(35.f,viewHeight()*viewHeight()/(viewHeight()+limit));
+    if(search::state.open) search::indexText();
 }
 float top(){return contentY+(limit?offset/limit*(viewHeight()-thumb):0);}
 
@@ -955,6 +988,7 @@ void buildPages(const Event &e,const set<S> &ids) {
     }
 }
 constexpr int pinButton=18, trailButton=19;
+#include "result_actions.hpp"
 bool trailVisible(){return !reply.trail.rows.empty();}
 float trailX(){return width-198;}
 void windowTools(Color color) {
@@ -981,7 +1015,7 @@ void draw(float scale) {
     tokenbar::glass(width,height,27,false,true);
     if(viewer.active()) {viewer.draw(color);windowTools(color);surface.finish();return;}
     label(who?L"Claude Code":L"Codex",30,17,102,21,color,13,true);
-    if(live || width>=560 || pages.size()<2) label(waiting?tr(L"Needs your input",L"等待你回覆"):live?L"Live":tr(L"Task result",L"任務成果"),130,17,live || pages.size()<2?width-248:width-420,21,muted,13,true);
+    if(live || width>=560 || pages.size()<2) label(waiting?tr(L"Needs your input",L"等待你回覆"):live?L"Live":tr(L"Task result",L"任務成果"),130,17,live || pages.size()<2?width-296:width-464,21,muted,13,true);
     label(title,29,44,width-60,51,ink,title.size()>size_t((width-60)/15)?15.f:20.f,true,0,true);
     auto chip=[&](int id,float x,float y,float w,W s,bool enabled=true) {
         rect(x,y,w,34,12,hover==id?color:ink,hover==id?.21f:enabled?.075f:.025f);
@@ -994,13 +1028,14 @@ void draw(float scale) {
     }
     chip(1,width-64,12,38,L"×");
     line(28,96,width-28,96,ink,1,.15f);
-    if(!reply.prompt.empty()){
+    if(search::state.open) search::bar(color);
+    else if(!reply.prompt.empty()){
         if(hover==4) rect(24,100,width-50-(trailVisible()?180:0),36,10,color,.08f);
         label(expanded?L"⌄":L"›",31,100,19,36,color,19,true);
         label(tr(L"Prompt",L"提示詞"),56,100,90,36,color,13,true);
         if(!trailVisible() || width>=510) label(expanded?tr(L"Collapse",L"收合"):tr(L"Show original",L"展開原文"),150,100,width-193-(trailVisible()?180:0),36,muted,13);
     }else label(loading?tr(L"Reading task…",L"正在讀取任務…"):waiting?tr(L"Request",L"詢問內容"):tr(L"Reply",L"回覆內容"),32,100,width-65,36,muted,13,true);
-    if(trailVisible()){
+    if(!search::state.open && trailVisible()){
         bool jump=streaming() && !following;
         rect(trailX(),102,170,32,12,color,hover==trailButton?.24f:jump?.18f:.09f);
         W caption=jump?(unread?tr(L"↓  New messages",L"↓  新訊息"):tr(L"↓  Latest",L"↓  回到最新")):
@@ -1010,6 +1045,7 @@ void draw(float scale) {
     if(layout) {
         rt->PushAxisAlignedClip(box(28,contentY,width-70,viewHeight()),D2D1_ANTIALIAS_MODE_ALIASED);
         drawBlocks(color);
+        search::highlights();
         if(anchor!=caret) {
             UINT32 count=0;
             auto first=min(anchor,caret),len=max(anchor,caret)-first;
@@ -1032,18 +1068,23 @@ void draw(float scale) {
             rect(width-34,top(),6,thumb,3,color,.72f);
         }
     }else label(loading?L"…":live?tr(L"Working…",L"正在處理…"):tr(L"Reply unavailable. Check the original conversation.",L"找不到回覆，請查看原始對話。"),32,contentY+(viewHeight()-100)/2,width-71,100,muted,16,false,1);
-    line(28,height-76,width-28,height-76,ink,1,.15f);
-    if(copied==-1) label(tr(L"Could not open link",L"無法開啟連結"),30,height-66,copyX()-37,23,0xffbc92,13,true);
-    else if(hover>=linkBase && hover<photoBase && hover-linkBase<int(document.links.size()))
-        label(document.links[hover-linkBase].web?tr(L"Open in browser",L"在瀏覽器中開啟"):tr(L"Show in File Explorer",L"在檔案總管中顯示"),30,height-66,copyX()-37,23,color,13,true);
-    else if(hover>=photoBase) label(tr(L"Click to enlarge",L"點一下放大圖片"),30,height-66,copyX()-37,23,color,13,true);
-    else label(subtitle,30,height-66,copyX()-37,23,ink,13,true);
-    label(context.model,30,height-43,copyX()-37,21,muted,12);
-    if(!reply.body.empty()) chip(3,copyX(),height-60,copyW(),tr(L"Copy reply",L"複製回覆"));
+    bool narrow=compactFooter();
+    float divider=height-(narrow?101:76);
+    line(28,divider,width-28,divider,ink,1,.15f);
+    auto hint=actions::hint();
+    float space=narrow?width-60:actions::exportX()-38;
+    label(hint.empty()?subtitle:hint,30,divider+(narrow?6:10),narrow && hint.empty()?space-160:space,23,
+          hint.empty()?ink:copied<0 && copied!=actions::saved?Color(0xffbc92):color,13,true);
+    if(!narrow) label(context.model,30,height-43,space,21,muted,12);
+    else if(hint.empty()) label(context.model,width-185,divider+6,155,23,muted,12,false,2);
+    actions::buttons(color);
+    if(!reply.body.empty() || actions::selected()) chip(3,copyX(),height-60,copyW(),
+        actions::selected()?tr(L"Copy selection",L"複製選取範圍"):tr(L"Copy reply",L"複製回覆"));
     if(external){
         rect(continueX(),height-63,continueW(),40,16,color,hover==2?1.f:.88f);
         label(waiting?tr(L"Reply in app  ↗",L"前往回覆  ↗"):tr(L"Continue chat  ↗",L"繼續對話  ↗"),continueX(),height-63,continueW(),40,well,14,true,1);
     }
+    search::icon(color);
     windowTools(color);
     surface.finish();
 }
@@ -1062,11 +1103,111 @@ void paint() {
         KillTimer(window,1);
     }
 }
+namespace search {
+void fitEditor() {
+    auto &s=state;
+    if(!s.edit) return;
+    int size=int(lround(15*dpi));
+    if(size!=s.fontSize) {
+        HFONT font=CreateFontW(-size,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");
+        if(font) {
+            SendMessageW(s.edit,WM_SETFONT,WPARAM(font),FALSE);
+            if(s.font) DeleteObject(s.font);
+            s.font=font;s.fontSize=size;
+        }
+    }
+    SetWindowPos(s.edit,HWND_TOP,lround(41*dpi),lround(108*dpi),lround((countX()-45)*dpi),
+                 lround(21*dpi),SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    InvalidateRect(s.edit,nullptr,TRUE);
+}
+void clear() {
+    auto edit=state.edit;
+    auto font=state.font;
+    state={};
+    updates.clear();
+    if(edit && IsWindow(edit)) DestroyWindow(edit);
+    if(font) DeleteObject(font);
+}
+void hide() {
+    if(!state.open) return;
+    // Keep the visible position, collapsing an automatically revealed trail
+    // only when the reader is already below it.
+    bool collapse=false;
+    float bodyOffset=0;
+    if(!showTrail && !streaming() && !reply.trail.rows.empty() && layout) {
+        bodyOffset=offset-textY(bodyStart);
+        collapse=bodyOffset>=0;
+        showTrail=!collapse;
+    }
+    if(streaming() && state.wasFollowing && state.query.empty() && offset>=limit-1)
+        following=true;
+    clear();
+    if(collapse) {prepare();offset=clamp(bodyOffset+(layout?textY(bodyStart):0),0.f,limit);}
+    if(window) SetFocus(window);
+    paint();
+}
+void step(int delta) {
+    jump(delta);
+    if(state.edit) SetFocus(state.edit);
+    paint();
+}
+void changed() {
+    wchar_t text[maxLength+1]{};
+    GetWindowTextW(state.edit,text,maxLength+1);
+    if(state.query==text) return;
+    state.query=text;
+    state.current=0;
+    indexText();
+    jump();
+    paint();
+}
+LRESULT CALLBACK editProc(HWND w,UINT m,WPARAM a,LPARAM b,UINT_PTR,DWORD_PTR) {
+    if(m==WM_IME_STARTCOMPOSITION) state.composing=true;
+    if(m==WM_IME_ENDCOMPOSITION) state.composing=false;
+    if(m==WM_KEYDOWN && !state.composing) {
+        if(a==VK_ESCAPE) {PostMessageW(GetParent(w),WM_APP+99,WPARAM(w),0);return 0;}
+        if(a==VK_RETURN || a==VK_F3) {step(GetKeyState(VK_SHIFT)<0?-1:1);return 0;}
+        if(GetKeyState(VK_CONTROL)<0) {
+            if(a=='S') {if(!(b&(1LL<<30))) PostMessageW(GetParent(w),WM_APP+100,WPARAM(w),0);return 0;}
+            if(a=='F' || a=='A') {SendMessageW(w,EM_SETSEL,0,-1);return 0;}
+            if(a=='P') return SendMessageW(GetParent(w),m,a,b);
+        }
+    }
+    if(m==WM_CHAR && !state.composing && (a==VK_RETURN || a==VK_ESCAPE || a==6 || a==1 || a==16 || a==19)) return 0;
+    return DefSubclassProc(w,m,a,b);
+}
+void show() {
+    if(!window || closing || viewer.active()) return;
+    if(!state.open) {
+        auto edit=CreateWindowExW(WS_EX_LAYERED,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,1,1,
+                                  window,HMENU(751),inst,nullptr);
+        if(!edit) return;
+        if(!SetWindowSubclass(edit,editProc,1,0) || !SetLayeredWindowAttributes(edit,0,255,LWA_ALPHA)) {
+            DestroyWindow(edit);return;
+        }
+        state.edit=edit;state.open=true;
+        SendMessageW(edit,EM_SETLIMITTEXT,maxLength,0);
+        SendMessageW(edit,EM_SETCUEBANNER,TRUE,LPARAM(tr(L"Find text",L"搜尋回覆與作業過程").c_str()));
+        state.wasFollowing=following;
+        following=easing=false;
+        float before=offset;
+        bool reveal=!showTrail && !streaming() && !reply.trail.rows.empty();
+        float originalBody=layout?textY(bodyStart):0;
+        prepare();
+        offset=min(limit,before+(reveal && layout?textY(bodyStart)-originalBody:0));
+        paint();fitEditor();
+    }
+    SetFocus(state.edit);
+    SendMessageW(state.edit,EM_SETSEL,0,-1);
+}
+}
 void close() {
     if (window) DestroyWindow(window);
 }
 void fold() {
     if (closing || !window) return;
+    if(search::state.edit) ShowWindow(search::state.edit,SW_HIDE);
     ++ticket;
     closing=true;
     animation=ms();
@@ -1081,10 +1222,13 @@ int hit(float x,float y) {
         if(!live && x>=pageX() && x<=pageX()+36 && indexNow+1<int(pages.size())) return 8;
         if(!live && x>=pageX()+119 && x<=pageX()+155 && indexNow>0) return 9;
     }
+    if(y>=12 && y<=46 && x>=search::buttonX() && x<=search::buttonX()+38) return search::toggle;
+    if(search::state.open && y>=100 && y<=136) return search::hitBar(x);
     if(trailVisible() && y>=102 && y<=134 && x>=trailX() && x<=trailX()+170) return trailButton;
     if(y>=100 && y<=136 && !reply.prompt.empty() && x>=24 && x<=width-26) return 4;
     if(y>=height-63 && y<=height-23 && external && x>=continueX() && x<=width-30) return 2;
-    if(y>=height-60 && y<=height-26 && !reply.body.empty() && x>=copyX() && x<=copyX()+copyW()) return 3;
+    if(int action=actions::hit(x,y)) return action;
+    if(y>=height-60 && y<=height-26 && (!reply.body.empty() || actions::selected()) && x>=copyX() && x<=copyX()+copyW()) return 3;
     if(layout && y>=contentY && y<=contentY+viewHeight() && x>=28 && x<=width-22) return x>=width-41 && limit?5:contentHit(x,y);
     return 0;
 }
@@ -1094,11 +1238,21 @@ UINT32 position(float x,float y) {
     layout->HitTestPoint(x-32,y-contentY+offset,&trailing,&inside,&r);
     return r.textPosition+(trailing?r.length:0);
 }
+POINT selectionStart{};
+void extendSelection(float x,float y) {
+    const float bottom=contentY+viewHeight();
+    if(y<contentY || y>bottom) {
+        offset=clamp(offset+(y<contentY?-14:14),0.f,limit);
+        if(window) SetTimer(window,6,40,nullptr);
+    } else if(window) KillTimer(window,6);
+    caret=position(x,clamp(y,contentY,bottom-1));
+    paint();
+}
 void scroll(float value) {
     offset=clamp(value,0.f,limit);
     if(streaming()) {
         easing=false;
-        following=offset>=limit-1;
+        following=!search::state.open && offset>=limit-1;
         if(following) unread=false;
     }
     paint();
@@ -1117,7 +1271,7 @@ void appendUpdate(const Event &e) {
     auto oldOffset=offset;
     auto oldAnchor=anchor,oldCaret=caret;
     bool keepSelection=selecting,keepDrag=dragging;
-    if(keepSelection || keepDrag || oldAnchor!=oldCaret) following=false;
+    if(search::state.open || keepSelection || keepDrag || oldAnchor!=oldCaret) following=false;
     prepare();
     selecting=keepSelection;dragging=keepDrag;
     anchor=min(oldAnchor,UINT32(document.text.size()));
@@ -1165,20 +1319,25 @@ RECT resizeRect(Sizing s,float scale) {
 }
 void fitWorkArea(POINT monitor,float desiredW,float desiredH,bool recenter) {
     auto a=workArea(monitor);
-    float availableW=float(a.right-a.left-8),availableH=float(a.bottom-a.top-8);
+    float availableW=max(1.f,float(a.right-a.left-8)),availableH=max(1.f,float(a.bottom-a.top-8));
     dpi=min({dpiAt(monitor),availableW/minW,availableH/minH});
     width=clamp(desiredW,minW,max(minW,floor(availableW/dpi)));
     height=clamp(desiredH,minH,max(minH,floor(availableH/dpi)));
     if(recenter) center={(a.left+a.right)/2,(a.top+a.bottom)/2};
     LONG dx=LONG(ceil(width*dpi/2)),dy=LONG(ceil(height*dpi/2));
-    center.x=clamp(center.x,a.left+dx,a.right-dx);
-    center.y=clamp(center.y,a.top+dy,a.bottom-dy);
+    center.x=clamp(center.x,a.left+dx,max(a.left+dx,a.right-dx));
+    center.y=clamp(center.y,a.top+dy,max(a.top+dy,a.bottom-dy));
 }
 void reflow() {
-    float fraction=limit>0?offset/limit:0;
+    auto mark=reading::capture();
     Viewer old=viewer;
     prepare();
-    offset=streaming() && following?limit:clamp(fraction*limit,0.f,limit);
+    if(streaming() && following) offset=limit;
+    else reading::position(mark);
+    if(search::state.open) {
+        search::jump();
+        if(!old.active()) search::fitEditor();
+    }
     if(old.active()) {
         viewer=old;
         viewer.pan=false;
@@ -1214,8 +1373,27 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     float x=GET_X_LPARAM(b)/dpi,y=GET_Y_LPARAM(b)/dpi;
     int id=hit(x,y);
     switch (m) {
+    case WM_APP+100:
+        if(search::state.edit==HWND(a) && !closing) {actions::saveMarkdown();paint();}
+        return 0;
+    case WM_APP+99:
+        if(search::state.edit==HWND(a)) search::hide();
+        return 0;
+    case WM_COMMAND:
+        if(search::state.edit && HWND(b)==search::state.edit && HIWORD(a)==EN_CHANGE) search::changed();
+        return 0;
+    case WM_CTLCOLOREDIT:
+        if(HWND(b)==search::state.edit) {
+            SetTextColor(HDC(a),RGB(244,251,255));
+            SetBkColor(HDC(a),RGB(19,40,60));
+            SetDCBrushColor(HDC(a),RGB(19,40,60));
+            return LRESULT(GetStockObject(DC_BRUSH));
+        }
+        break;
     case WM_CLOSE: fold();return 0;
     case WM_DESTROY:
+        reading::leave();
+        search::clear();
         sizing={};moving=dragging=selecting=false;
         ++ticket;
         window=nullptr;key.clear();turn.clear();source={};
@@ -1233,6 +1411,12 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         return 0;
     case WM_TIMER:
+        if(a==6) {
+            if(!selecting || closing || GetCapture()!=w) {KillTimer(w,6);return 0;}
+            POINT pt=cursor();ScreenToClient(w,&pt);
+            extendSelection(pt.x/dpi,pt.y/dpi);
+            return 0;
+        }
         if(a==4) {
             if(!streaming() || closing || !following || !easing) {KillTimer(w,4);return 0;}
             offset+=(limit-offset)*.32f;
@@ -1257,13 +1441,24 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             return 0;
         }
         if(viewer.active()) {
-            if(a==VK_ESCAPE) viewer={};
+            if(a==VK_ESCAPE) {viewer={};search::fitEditor();}
             else if(a==VK_LEFT || a==VK_RIGHT) viewer.show(viewer.index+(a==VK_LEFT?-1:1));
             else if(a==VK_ADD || a==VK_OEM_PLUS) viewer.magnify(1.25f);
             else if(a==VK_SUBTRACT || a==VK_OEM_MINUS) viewer.magnify(.8f);
             else if(a=='0' || a==VK_HOME) viewer.show(viewer.index);
             hover=0;paint();return 0;
         }
+        if(a=='F' && GetKeyState(VK_CONTROL)<0) {search::show();return 0;}
+        if(a=='S' && GetKeyState(VK_CONTROL)<0) {
+            if(!(b&(1LL<<30))) {actions::saveMarkdown();paint();}
+            return 0;
+        }
+        if(a==VK_F3) {
+            if(!search::state.open) search::show();
+            else search::step(GetKeyState(VK_SHIFT)<0?-1:1);
+            return 0;
+        }
+        if(a==VK_ESCAPE && search::state.open) {search::hide();return 0;}
         if(!live && (a==VK_LEFT || a==VK_RIGHT)) {selectPage(indexNow+(a==VK_LEFT?1:-1));return 0;}
         if (a==VK_ESCAPE) fold();
         else if (a==VK_NEXT || a==VK_DOWN) scroll(offset+(a==VK_NEXT?viewHeight()*.85f:32));
@@ -1271,8 +1466,9 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if (a==VK_HOME) scroll(0);
         else if (a==VK_END) scroll(limit);
         else if (a=='A' && GetKeyState(VK_CONTROL)<0) {anchor=0;caret=UINT32(document.text.size());paint();}
-        else if (a=='C' && GetKeyState(VK_CONTROL)<0 && anchor!=caret)
-            copyText(document.selection(min(anchor,caret),max(anchor,caret)));
+        else if (a=='C' && GetKeyState(VK_CONTROL)<0 && actions::selected()) {
+            actions::copy(3,actions::copyValue());paint();
+        }
         return 0;
     case WM_MOUSEWHEEL:
         if(viewer.active()) {
@@ -1303,7 +1499,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             moving=true;dragStart=cursor();startCenter=center;SetCapture(w);return 0;
         }
         if(viewer.active()) {
-            if(id==11) viewer={};
+            if(id==11) {viewer={};search::fitEditor();}
             else if(id==12 || id==13) viewer.show(viewer.index+(id==12?-1:1));
             else if(id==14 || id==15) viewer.magnify(id==14?.8f:1.25f);
             else if(id==16) viewer.show(viewer.index);
@@ -1312,7 +1508,18 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             }
             paint();return 0;
         }
-        if(id>=copyBase) {pressed=id;SetCapture(w);return 0;}
+        if(id==search::toggle || id==search::dismiss) {
+            if(search::state.open) search::hide();else search::show();
+            return 0;
+        }
+        if(id==search::fieldId) {SetFocus(search::state.edit);return 0;}
+        if(id==search::previous || id==search::next) {search::step(id==search::next?1:-1);return 0;}
+        if(id==actions::exportButton) {actions::saveMarkdown();paint();return 0;}
+        if(id==actions::folderButton) {actions::reveal();paint();return 0;}
+        if(id>=copyBase) {
+            if(id>=linkBase && id<photoBase) selectionStart={GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+            pressed=id;SetCapture(w);return 0;
+        }
         if (id==1) {fold();return 0;}
 
         if(!id && y<96){
@@ -1327,7 +1534,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             }
             return 0;
         }
-        if(id==3) {copyText(reply.body);copied=id;SetTimer(w,2,1400,nullptr);paint();return 0;}
+        if(id==3) {actions::copy(3,actions::copyValue());paint();return 0;}
         if(id==trailButton) {
             if(streaming()) {if(expanded){expanded=false;prepare();}followLatest();}
             else {showTrail=!showTrail;prepare();}
@@ -1345,10 +1552,12 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             scroll((y-contentY-grab)*limit/(viewHeight()-thumb));
         }
         if (id==6) {
+            copied=0;
             SetFocus(w); SetCapture(w);
             if(streaming()) easing=false;
             selecting=true;
-            anchor=caret=position(x,y);
+            caret=position(x,y);
+            if(GetKeyState(VK_SHIFT)>=0) anchor=caret;
             paint();
         }
         return 0;
@@ -1358,19 +1567,22 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             pressed=0;
             if(GetCapture()==w) ReleaseCapture();
             if(!accept) return 0;
-            if(id>=photoBase) viewer.show(id-photoBase);
+            if(id>=photoBase) {
+                if(search::state.edit) {SetFocus(w);ShowWindow(search::state.edit,SW_HIDE);}
+                viewer.show(id-photoBase);
+            }
             else if(id>=linkBase) {
                 auto link=document.links[id-linkBase];
                 if(!link.open()) {copied=-1;SetTimer(w,2,2400,nullptr);}
             }else {
-                copyText(document.blocks[id-copyBase].source);
-                copied=id;SetTimer(w,2,1400,nullptr);
+                actions::copy(id,document.blocks[id-copyBase].source);
             }
             hover=0;paint();return 0;
         }
         [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
+        KillTimer(w,6);
         if(sizing.edges) {
             KillTimer(w,3);
             applyResize();
@@ -1419,10 +1631,16 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             SetWindowPos(w,nullptr,left,topY,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
             return 0;
         }
+        if(pressed>=linkBase && pressed<photoBase && layout &&
+           (abs(GET_X_LPARAM(b)-selectionStart.x)>4*dpi || abs(GET_Y_LPARAM(b)-selectionStart.y)>4*dpi)) {
+            pressed=0;selecting=true;copied=0;
+            SetFocus(w);
+            if(streaming()) following=easing=false;
+            anchor=position(selectionStart.x/dpi,selectionStart.y/dpi);
+        }
         if (dragging && limit) scroll((y-contentY-grab)*limit/(viewHeight()-thumb));
         else if (selecting && layout) {
-            if (y<contentY || y>contentY+viewHeight()) offset=clamp(offset+(y<contentY?-14:14),0.f,limit);
-            caret=position(x,y);paint();
+            extendSelection(x,y);
         } else if (hover!=id) { hover=id; paint(); }
         return 0;
     }
@@ -1465,6 +1683,15 @@ void example() {
     pages={{"latest","",reply.prompt,L"9 s   ·   2,800 tokens"},{"older","",tr(L"Check the build.",L"請檢查建置結果。"),L"4 s   ·   950 tokens"}};
     indexNow=0;
 }
+void locatePage(const Reply &result) {
+    if(result.resultId.empty()) return;
+    auto it=find_if(pages.begin(),pages.end(),[&](auto &p){return p.id==result.resultId;});
+    if(it!=pages.end()) indexNow=int(it-pages.begin());
+    else {
+        pages.insert(pages.begin(),{result.resultId,result.session,result.prompt,subtitle});
+        indexNow=0;
+    }
+}
 void applyPage(Reply result,vector<Photo> pics,bool initial) {
     loading=false;
     if(initial && !(source.who && result.match) && result.trail.rows.empty() && (result.resultId.empty() || result.resultId==turn))
@@ -1487,27 +1714,49 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
     if(initial && !reply.match && source.id.starts_with("rest:")) {
         // Do not label another task's prompt as the latest reply on read failure.
         pages.insert(pages.begin(),{source.id,source.conversation,{},{}});
+        indexNow=0;
     }
-    if(initial && !reply.resultId.empty()) {
-        auto it=find_if(pages.begin(),pages.end(),[](auto &p){return p.id==reply.resultId;});
-        if(it!=pages.end()) indexNow=int(it-pages.begin());
-        else pages.insert(pages.begin(),{reply.resultId,reply.session,reply.prompt,subtitle});
-    }
+    if(initial) locatePage(reply);
     if(indexNow<int(pages.size()) && !live) {
         auto &p=pages[indexNow];
         if(reply.prompt.empty()) reply.prompt=p.prompt;
         if(!p.stats.empty()) subtitle=p.stats;
     }
     if(!reply.context.model.empty()) context=reply.context;
-    if(reply.match && initial && reply.resultId.empty() && !pages.empty()) pages.clear();
+    if(reply.match && initial && reply.resultId.empty()) {pages.clear();indexNow=0;}
     if(window) SetWindowTextW(window,title.c_str());
-    prepare();paint();
+    prepare();reading::restore();search::jump();search::fitEditor();paint();
 }
+// Only the UI submits. Keep one reader and replace unstarted requests while
+// the current reader checks its ticket or finishes decoding a local image.
+struct PageReads {
+    mutex guard;
+    function<void()> pending;
+    bool active=false;
+    bool enqueue(function<void()> read) {
+        lock_guard lock(guard);
+        pending=move(read);
+        if(active) return false;
+        return active=true;
+    }
+    void drain() {
+        for(;;) {
+            function<void()> read;
+            {
+                lock_guard lock(guard);
+                if(!pending) {active=false;return;}
+                read.swap(pending);
+            }
+            read();
+        }
+    }
+} pageReads;
 void requestPage(Event e,set<S> ids,bool initial) {
     auto job=++ticket;
     loading=true;reply={};photos.clear();expanded=false;copied=0;
     prepare();
-    thread([e=move(e),ids=move(ids),job,initial] {
+    if(!pageReads.enqueue([e=move(e),ids=move(ids),job,initial] {
+        if(ticket!=job || !running) return;
         Reply result;
         vector<Photo> pics;
         try {
@@ -1518,10 +1767,17 @@ void requestPage(Event e,set<S> ids,bool initial) {
         post([result=move(result),pics=move(pics),job,initial]() mutable {
             if(window && ticket==job) applyPage(move(result),move(pics),initial);
         });
-    }).detach();
+    })) return;
+    try {thread([] {pageReads.drain();}).detach();}
+    catch(const system_error &) {
+        {lock_guard lock(pageReads.guard);pageReads.pending={};pageReads.active=false;}
+        applyPage({}, {}, initial);
+    }
 }
 void selectPage(int next) {
     if(live || next<0 || next>=int(pages.size()) || next==indexNow || closing) return;
+    reading::leave();
+    search::clear();
     resetTrail();
     reply.trail={};
     indexNow=next;photos.clear();
@@ -1544,7 +1800,9 @@ void selectPage(int next) {
     requestPage(e,{page.session},false);paint();
 }
 void load(pets::Pet &p) {
+    reading::leave();
     ++ticket;
+    if(p.e.id!=turn || p.e.conversation!=session || p.e.who!=who) search::clear();
     resetTrail();
     if(window) KillTimer(window,5);
     source=p.e;
@@ -1571,7 +1829,8 @@ void load(pets::Pet &p) {
         reply.body=p.e.summary;
         if(waiting && reply.body.empty()) reply.body=tr(L"Review this request in the original conversation.",L"請前往原始對話確認這次的要求。");
         prepare();
-        if(streaming()) offset=limit;
+        if(search::state.open) {following=false;search::jump();search::fitEditor();}
+        else if(streaming()) offset=limit;
         return;
     }
     if(demo || testing || turn.starts_with("sample-")) {
@@ -1637,7 +1896,10 @@ void change(const Event &e) {
         if(live && turn==e.id) {
             if(e.tokens>=0) liveTokens=e.tokens;
             subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
-            if(!e.summary.empty() && reply.body!=e.summary) {reply.body=e.summary;prepare();}
+            if(!e.summary.empty() && reply.body!=e.summary) {
+                float oldOffset=offset;reply.body=e.summary;prepare();
+                if(search::state.open) offset=min(oldOffset,limit);
+            }
             paint();
         }
         return;
@@ -1651,7 +1913,7 @@ void change(const Event &e) {
         if (!pages.empty() && (indexNow >= int(pages.size()) || pages[indexNow].id != turn)) return;
         subtitle = stats(source.duration,source.tokens);
         // Incrementing ticket also supersedes a first read still in flight.
-        if (!demo && !testing) requestPage(source, {session}, true);
+        if (!demo && !testing) {reading::remember();requestPage(source, {session}, true);}
         return;
     }
     if (auto p=pets::findId(e.id);p && !p->mini && (p->pinKey()==pins::store.canonical(key) || p->e.id==key)) {
@@ -1671,4 +1933,3 @@ void dismiss(S id, unsigned long long generation) {
     }
 }
 } // namespace integrated
-

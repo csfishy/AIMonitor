@@ -113,10 +113,12 @@ HWND window(Pet *p) {
                            WS_POPUP, 0, 0, 0, 0, host, nullptr, inst, p);
 }
 void boundTo(Pet &p, POINT q, RECT r, float scale) {
+    if(p.z!=scale) {p.dirty=true;p.last=0;}
     p.z = scale;
     int w = p.px(p.mini ? 36.f : p.lift.held ? 89.f : 62.f);
     int h = p.px(p.mini ? 75.f : p.lift.held ? 146.f : 140.f);
-    p.at = {clamp(q.x, r.left + w, r.right - w), clamp(q.y, r.top + h, r.bottom - 4)};
+    p.at = {r.right-r.left<2*w?r.left+(r.right-r.left)/2:clamp(q.x, r.left + w, r.right - w),
+            clamp(q.y, min(r.top + h,r.bottom - 4), r.bottom - 4)};
 }
 void bound(Pet &p, POINT q) {
     boundTo(p, q, tokenbar::reserve(workArea(q)), dpiAt(q));
@@ -257,8 +259,24 @@ void result(Pet &p) {
     if (!glassui::contrast) tokenbar::shadow.apply(i, p.z, 0);
     p.dirty = false;
 }
+// Placement depends on the ordered geometry, not the contents of a card.
+// Reuse coordinates only; still repaint dirty cards and restore hidden HWNDs.
+struct NoteLayout {
+    vector<RECT> scene, positions;
+    bool same(const vector<RECT> &other) const {
+        return scene.size()==other.size() && equal(scene.begin(),scene.end(),other.begin(),
+            [](const RECT &a,const RECT &b){return EqualRect(&a,&b);});
+    }
+};
+NoteLayout noteCache;
+bool showsNote(const Pet &p) {return p.finished && !p.exitAt && !p.mini && !p.sleeping();}
 void notes() {
+    if(none_of(pool.begin(),pool.end(),[](auto &p){return showsNote(*p);})) {
+        noteCache.scene.clear();noteCache.positions.clear();
+        return;
+    }
     vector<RECT> used;
+    used.reserve(2*pool.size()+1);
     for (auto &o : pool)
         if (!o->exitAt)
             used.push_back(o->bounds(o->at));
@@ -267,27 +285,39 @@ void notes() {
         GetWindowRect(panel, &r);
         used.push_back(r);
     }
+    vector<RECT> scene=used;
+    const auto base=scene.size();
+    for(auto &o:pool) if(showsNote(*o)) {
+        auto &p=*o;
+        scene.push_back(tokenbar::reserve(workArea(p.at)));
+        scene.push_back({p.at.x,p.at.y-p.px(132),p.px(244),p.px(113)});
+    }
+    bool reuse=noteCache.same(scene) && noteCache.positions.size()==(scene.size()-base)/2;
+    if(!reuse) noteCache.positions.clear();
+    size_t index=0;
     for (auto &o : pool) {
         auto &p = *o;
-        if (!p.finished || p.exitAt || p.mini || p.sleeping())
+        if (!showsNote(p))
             continue;
         bool changed = p.dirty;
         if (changed)
             result(p);
-        auto r = tokenbar::reserve(workArea(p.at));
+        auto r = scene[base+2*index];
         int w = p.note.w, h = p.note.h;
         RECT best{};
         long long score = LLONG_MAX;
-        for (int k = 0; k <= 8; k++)
+        if(reuse) best=noteCache.positions[index];
+        else for (int k = 0; k <= 8; k++)
             for (int i = -k; i <= k; i++)
                 for (int j = -k; j <= k; j++) {
                     if (max(abs(i), abs(j)) != k)
                         continue;
-                    long x = clamp(p.at.x - w / 2 + i * w / 2, r.left, r.right - w),
-                         y = clamp(p.at.y - p.px(132) - h + j * h, r.top, r.bottom - h);
+                    long x = clamp(p.at.x - w / 2 + i * w / 2, r.left, max(r.left,r.right - w)),
+                         y = clamp(p.at.y - p.px(132) - h + j * h, r.top, max(r.top,r.bottom - h));
                     RECT b{x, y, x + w, y + h};
                     LL cost = abs(i) + 2 * abs(j);
                     for (auto &u : used) {
+                        if(cost>=score) break;
                         RECT overlap;
                         if (IntersectRect(&overlap, &u, &b))
                             cost += 100LL * (overlap.right - overlap.left) * (overlap.bottom - overlap.top);
@@ -300,6 +330,8 @@ void notes() {
                         goto chosen;
                 }
     chosen:
+        if(!reuse) noteCache.positions.push_back(best);
+        ++index;
         used.push_back(best);
         if (!testing) {
             RECT wr;
@@ -311,6 +343,7 @@ void notes() {
                 p.note.present(p.card, best.left, best.top);
         }
     }
+    if(!reuse) noteCache.scene=move(scene);
 }
 POINT between(POINT a, POINT b, float t, float arc = 0) {
     t = clamp(t, 0.f, 1.f);
@@ -696,12 +729,18 @@ void putDown(Pet &p) {
 void tick(LL now) {
     if (pool.empty())
         return;
-    QUERY_USER_NOTIFICATION_STATE state{};
-    if (!testing && SUCCEEDED(SHQueryUserNotificationState(&state)) &&
-        (state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)) {
+    static LL nextVisibility=0;
+    static bool hidden=false;
+    if(!testing && now>=nextVisibility) {
+        QUERY_USER_NOTIFICATION_STATE state{};
+        hidden=SUCCEEDED(SHQueryUserNotificationState(&state)) &&
+            (state==QUNS_RUNNING_D3D_FULL_SCREEN || state==QUNS_PRESENTATION_MODE);
+        nextVisibility=now+200;
+    }
+    if (!testing && hidden) {
         for (auto &o : pool) {
-            ShowWindow(o->body, SW_HIDE);
-            if (o->card)
+            if(IsWindowVisible(o->body)) ShowWindow(o->body, SW_HIDE);
+            if (o->card && IsWindowVisible(o->card))
                 ShowWindow(o->card, SW_HIDE);
         }
         nextLayout = 0;

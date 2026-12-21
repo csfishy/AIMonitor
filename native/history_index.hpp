@@ -30,6 +30,8 @@ struct Cached {
     FileStamp stamp;
     Tasks tasks;
     Billing billing;
+    S indexKey; // Process-only, derived from this enumeration's provider and path.
+    int provider=-1;
 };
 J encodeTokens(const Tokens &t) {
     return J::array({t.in, t.cache, t.out, t.reason, t.total, t.write});
@@ -180,7 +182,10 @@ struct HistoryIndex {
     }
     template <class Parse> Cached *get(const fs::path &file, int who, Parse parse) {
         seen.insert(file);
-        const S key = path.empty() ? S{} : updates::hash((who ? "cl:" : "cx:") + utf(file.wstring()));
+        auto it=memory.find(file);
+        const S key = path.empty() ? S{} :
+            it!=memory.end() && it->second.provider==who && !it->second.indexKey.empty()
+            ? it->second.indexKey : updates::hash((who ? "cl:" : "cx:") + utf(file.wstring()));
         if (!key.empty())
             keys.insert(key);
         FileStamp stamp;
@@ -192,8 +197,7 @@ struct HistoryIndex {
                 return nullptr;
             return &memory.insert_or_assign(file, move(uncached)).first->second;
         }
-        auto it = memory.find(file);
-        if (it != memory.end() && it->second.stamp == stamp) {
+        if (it != memory.end() && it->second.provider==who && it->second.stamp == stamp) {
             ++stats[who].memory;
             return &it->second;
         }
@@ -201,6 +205,7 @@ struct HistoryIndex {
         if (!key.empty() && records.contains(key)) {
             try {
                 if (decodeFile(records.at(key), file, who != 0, next)) {
+                    next.indexKey=key;next.provider=who;
                     ++stats[who].disk;
                     return &memory.insert_or_assign(file, move(next)).first->second;
                 }
@@ -211,6 +216,7 @@ struct HistoryIndex {
         ++stats[who].parsed;
         if (!parse(next))
             return nullptr;
+        next.indexKey=key;next.provider=who;
         // Never certify an incomplete read if a writer appended during parsing.
         FileStamp after;
         if (!key.empty() && fileStamp(file, after) && after == stamp) {

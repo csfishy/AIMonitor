@@ -1647,7 +1647,9 @@ uintmax_t completePrefix(ifstream &file, uintmax_t offset) {
     }
     return limit ? offset : 0;
 }
+inline atomic<unsigned> resumeGeneration{};
 struct Watch {
+    unsigned observedResume=resumeGeneration.load();
     fs::path dir;
     bool cl;
     Handle folder, event;
@@ -1674,13 +1676,16 @@ struct Watch {
             }
         });
     }
-    ~Watch() {
+    void disarm() {
         if (armed) {
             CancelIoEx(folder.h, &ov);
             DWORD n;
             GetOverlappedResult(folder.h, &ov, &n, TRUE);
+            armed=false;
         }
+        folder.close();
     }
+    ~Watch() {disarm();}
     void arm() {
         // A provider may be installed or start logging after AI Monitor.
         // Resume change notifications once its directory becomes available.
@@ -1827,6 +1832,13 @@ struct Watch {
         }
     }
     void poll() {
+        auto resume=resumeGeneration.load();
+        if(resume!=observedResume) {
+            observedResume=resume;
+            // Reopen directory handles while retaining offsets and active turns.
+            disarm();
+            recheck=0;
+        }
         if (armed && WaitForSingleObject(event.h, 0) == WAIT_OBJECT_0) {
             DWORD bytes = 0;
             set<fs::path> pending;

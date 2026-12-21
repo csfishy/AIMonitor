@@ -6,7 +6,7 @@ Keep coding while Codex and Claude Code work. Pin a conversation to see how many
 
 **[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[New in v0.8.2](#cloud-submissions)** · Get private review feedback, revise your pack and celebrate when it goes live.
+**[New in v0.9.0 · Task results](#task-results)** · Follow a task as it runs, search the reply and save it as Markdown.
 
 ## Meet Luna
 
@@ -36,6 +36,26 @@ Open **Settings → Companions → Explore → Official** and select Luna. Choos
 4. Dismiss any existing companion and start a new task. Under **Settings → General**, enable **Show companions** and **Companion sounds** to see and hear her.
 
 <br clear="both">
+
+## Task results
+
+Double-click a companion while Codex or Claude Code works to read its latest progress. After the task finishes, click the result card to open the full local reply. Pin the window with **Ctrl+P** to keep it beside your editor.
+
+![A finished task with a build comparison, a Python snippet and a link to build notes](docs/screenshots/v090-result.png)
+
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.0) for validation results.*
+
+| Follow progress | Find an answer |
+| --- | --- |
+| ![A Claude Code companion reporting progress on a build comparison](docs/screenshots/v090-progress.png) | ![Search highlighting matching text in a completed task](docs/screenshots/v090-search.png) |
+| Scroll up to pause. Choose **New messages** to catch up. Expand **Progress** after completion to revisit earlier updates. | Press **Ctrl+F** to search the reply and available progress. Use **F3** and **Shift+F3** to move between matches, including table cells and code. |
+
+- Use the header arrows to revisit earlier tasks in the same conversation. AI Monitor remembers where you stopped reading long replies.
+- Select text and press **Ctrl+C**, copy an individual code block, or press **Ctrl+S** to export the finished reply as Markdown. The export omits the prompt and progress. Check local file paths before sharing it.
+- Click a local image to zoom in. Use the folder button to locate an output file or your latest export in Explorer.
+- To send another prompt or answer a question, choose **Continue chat** or **Reply in app** with **Open original chat** enabled. Approvals and messages stay in the original app.
+
+The reader uses available local records. General ChatGPT and Claude chats show timing only. **[Try it offline](native/START-HERE.md#try-task-results)** by extracting the portable ZIP and running **Try-Task-Results.cmd**.
 
 ## Companion Gallery
 
@@ -93,7 +113,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.8.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.8.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.9.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.0) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -168,7 +188,7 @@ Open **Settings → Create & share** to design a character. To try an existing p
 
 <img src="docs/screenshots/tray-icon.png" width="112" height="112" alt="Enlarged AI Monitor tray icon with an upper teal usage bar and a lower orange usage bar">
 
-The **upper teal bar is Codex** and the **lower orange bar is Claude**. Each shows the percentage remaining in the weekly quota window, or the five-hour window if the weekly one is unavailable. A gray dashed bar indicates an unavailable reading. Hover over the icon for each visible window's remaining percentage and local reset time.
+The **upper teal bar is Codex** and the **lower orange bar is Claude**. Each bar shows the remaining five-hour quota and falls back to the weekly quota only when the five-hour reading is unavailable. An exhausted five-hour quota leaves the bar empty. Gray dashes mean neither reading is available. Hover over the icon for each visible window's remaining percentage and local reset time.
 
 ## Popup panel
 
@@ -176,7 +196,7 @@ The panel opens at the bottom-right of the tray monitor’s work area with an 8-
 
 Click **Codex** or **Claude**, then expand **Tasks** or **History**. Both sections start collapsed. Click the active section again or press **Esc** to collapse it.
 
-![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v050-usage-compact.png)
+![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v090-usage.png)
 
 If Codex reports only a weekly quota, the panel shows a single larger ring. Claude keeps both slots. A missing reading is marked **—**. Zero usage with no reset time shows **100%** and **Timer not started**. Cached readings include the time they were obtained.
 
@@ -237,7 +257,7 @@ A new Codex or Claude Code turn with the same conversation ID reuses the compani
 
 At the end of a task, a card stays on top with an excerpt of the final response, elapsed time and available token counts. Click the card or double-click a companion to read its latest local reply. Use **×** on the card to put the companion to sleep. Right-click and choose **Put companion away** to return it to the bar or tray.
 
-**Task results** opens a read-only viewer for Codex and Claude Code. Double-click a companion or click its reply to read the latest result. Pin the reader above other windows with **Ctrl+P** and drag any edge or corner to resize it. Double-click the empty header to reset its size. Expand the original prompt, browse earlier tasks with the arrows, copy code, read tables, reveal linked files in Explorer and zoom in on local images. With **Open original chat** enabled, choose **Continue chat** or **Reply in app** to return to the original conversation. Prompts, model changes and approvals stay in the original app. [Try the offline demo](native/START-HERE.md#try-task-results). Click once to wave. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up without opening a chat.
+Click once to wave. Helpers link to the parent task. Hold the main companion for about a quarter second or drag it to pick it up. In [Task results](#task-results), drag an edge or corner to resize the window. Double-click the empty header to reset its size.
 
 Codex and Claude Code desktop sessions use conversation IDs when available. ChatGPT and Claude general chat can only restore the original window. A running Claude CLI session can focus its terminal, while an ended session may resume in a new terminal. The app cannot always verify which conversation is displayed.
 
@@ -286,7 +306,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.8.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one.
+The v0.9.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.9.0 preview or release candidate, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 

@@ -276,7 +276,8 @@ struct Quota {
         return missingFiveCount >= 3 && at - missingFiveSince >= 15 * 60;
     }
     const Limit &trayPeriod() const {
-        return period[period[1].left >= 0 ? 1 : 0];
+        // A depleted five-hour window still takes precedence over the week.
+        return period[0].left >= 0 ? period[0] : period[1];
     }
 };
 Quota quotas[2];
@@ -487,20 +488,18 @@ Resource res(int id) {
         throw runtime_error("resource");
     return {(BYTE *)LockResource(LoadResource(inst, r)), SizeofResource(inst, r)};
 }
-void copyText(W text) {
-    if (!OpenClipboard(panel))
-        return;
-    EmptyClipboard();
+bool copyText(const W &text) {
+    if (text.empty()) return false;
     size_t n = (text.size() + 1) * sizeof(wchar_t);
     auto mem = GlobalAlloc(GMEM_MOVEABLE, n);
-    if (mem) {
-        if (void *p = GlobalLock(mem)) {
-            memcpy(p, text.c_str(), n);
-            GlobalUnlock(mem);
-            if (!SetClipboardData(CF_UNICODETEXT, mem))
-                GlobalFree(mem);
-        } else
-            GlobalFree(mem);
-    }
+    if (!mem) return false;
+    void *p = GlobalLock(mem);
+    if (!p) { GlobalFree(mem);return false; }
+    memcpy(p, text.c_str(), n);
+    GlobalUnlock(mem);
+    if (!OpenClipboard(panel)) { GlobalFree(mem);return false; }
+    bool ok=EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,mem);
+    if(!ok) GlobalFree(mem);
     CloseClipboard();
+    return ok;
 }

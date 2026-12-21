@@ -542,6 +542,26 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         SendMessageW(p->body, WM_LBUTTONDBLCLK, MK_LBUTTON, 0);
                         SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
                         test(integrated::window && !p->exitAt, "Double click opens integrated chat for sleeper");
+                        if(auto reader=integrated::window) {
+                            auto &find=integrated::search::state;
+                            SendMessageW(reader,WM_KEYDOWN,VK_F3,0);
+                            test(find.open && find.edit && IsWindowVisible(find.edit),"Find opens a native text field");
+                            if(find.edit) {
+                                SetWindowTextW(find.edit,L"report");
+                                test(find.matches.size()>=2 && find.current==0,"Find receives typed changes");
+                                SendMessageW(find.edit,WM_KEYDOWN,VK_RETURN,0);
+                                test(find.current==1,"Enter selects next match");
+                                SendMessageW(find.edit,WM_IME_STARTCOMPOSITION,0,0);
+                                SendMessageW(find.edit,WM_KEYDOWN,VK_RETURN,0);
+                                test(find.current==1,"IME composition does not advance the search");
+                                SendMessageW(find.edit,WM_IME_ENDCOMPOSITION,0,0);
+                                SetWindowTextW(find.edit,L"找不到這個字串");
+                                test(find.matches.empty() && !find.query.empty(),"Find clears stale matches on Unicode input");
+                            }
+                            SendMessageW(reader,WM_KEYDOWN,VK_ESCAPE,0);
+                            test(!find.open && !find.edit && find.query.empty() && !integrated::closing,
+                                 "Escape dismisses search before the reader");
+                        }
                         integrated::close();
                         SendMessageW(p->body,WM_RBUTTONUP,0,0);
                         test(petMenu::window && IsWindowVisible(petMenu::window) && tokenbar::view.popup,
@@ -1278,6 +1298,23 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             }
             return 0;
         }
+        if(a==12) {
+            KillTimer(w,12);
+            if(!demo && !testing) {
+                ++logs::resumeGeneration;
+                for(auto &retry:quotaRetry) retry={};
+                pollData();
+                if(pref.tokenBar){pins::fetch(0);pins::fetch(1);}
+                PostMessageW(w,WM_DISPLAYCHANGE,0,0);
+            }
+            return 0;
+        }
+        if(a==13) {
+            LL now=ms();
+            for(int i=0;i<2;++i) if(quotaRetry[i].ready(now)) refresh(i);
+            if(!quotaRetry[0].due && !quotaRetry[1].due) KillTimer(w,13);
+            return 0;
+        }
         if(a==11){manager::portal::checkUpdates();return 0;}
         if (a == 9) {
             pins::tick();
@@ -1301,9 +1338,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
         else if (a == 6 && !installed)
             refreshTray();
         return 0;
+    case WM_POWERBROADCAST:
+        if(!demo && !testing && (a==PBT_APMRESUMEAUTOMATIC || a==PBT_APMRESUMESUSPEND))
+            SetTimer(w,12,2000,nullptr);
+        return TRUE;
     case WM_SETTINGCHANGE:
     case WM_DISPLAYCHANGE:
         tokenbar::refresh();
+        if(integrated::window) PostMessageW(integrated::window,WM_APP+98,0,0);
+        pets::nextLayout=pets::nextCheck=0;
         if (panel && IsWindowVisible(panel)) {
             auto p = anchor();
             ui::layout(workArea(p), dpiAt(p));

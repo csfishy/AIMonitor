@@ -1,5 +1,15 @@
 # AI Monitor
 
+## v0.9.0 · Task results and live progress
+
+- Double-click a Codex or Claude Code companion to follow progress. Click its finished card for a resizable, pinnable reader with task history, tables, code, local file links and zoomable images.
+- Search replies and progress with **Ctrl+F**. Copy selections or code, export a finished reply with **Ctrl+S** and resume reading where you left off.
+- Right-click a companion to put it away. Finished companions can rest in place and wake for the next turn. The token bar distinguishes Live, Done and Idle.
+- The tray and token bar prioritize five-hour quota readings and fall back to weekly readings. Claude Desktop pin following uses one workspace at a time.
+- Improve Claude background task tracking, recovery after sleep, long conversation loading and card placement across displays. Retry temporary connection failures with bounded delays.
+- Shorten temporary pack installation paths so an update can finish in deeply nested Windows libraries. Installed snapshots retain their full SHA-256 keys.
+- Extract the portable ZIP and run **Try-Task-Results.cmd** to explore sample tasks offline. Users of a v0.9.0 preview or RC should replace the executable manually.
+
 ## v0.8.2 · Creator feedback and publication notifications
 
 - Track submission progress and wait times, read private reviewer feedback and resubmit a corrected pack with fresh validation and consent.

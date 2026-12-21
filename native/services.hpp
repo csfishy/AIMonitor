@@ -14,7 +14,7 @@ struct Reply {
 };
 Reply get(W server, W url, W extra = L"", size_t maxBytes = 2000000) {
     Reply result;
-    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.0-preview.6", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session)
         return {};
     WinHttpSetTimeouts(session, 8000, 8000, 12000, 20000);
@@ -282,9 +282,23 @@ Quota query(int who) {
     return q;
 }
 bool busy[2]{};
+// Authentication failures and rate limits keep their normal recovery paths.
+struct QuotaRetry {
+    LL due{};
+    int attempt{};
+    void result(int error,LL now) {
+        constexpr LL delays[]={15000,45000,120000};
+        due=0;
+        if(error!=4) {attempt=0;return;}
+        if(attempt<3) due=now+delays[attempt++];
+    }
+    bool ready(LL now) const {return due && now>=due;}
+};
+QuotaRetry quotaRetry[2];
 void refresh(int who) {
-    if (demo || busy[who])
+    if (demo || testing || busy[who])
         return;
+    quotaRetry[who].due=0;
     busy[who] = true;
     thread([who] {
         Quota q;
@@ -295,7 +309,9 @@ void refresh(int who) {
         }
         post([who, q] {
             busy[who] = false;
+            quotaRetry[who].result(q.error,ms());
             onQuota(who, q);
+            if(quotaRetry[who].due && host) SetTimer(host,13,1000,nullptr);
         });
     }).detach();
 }

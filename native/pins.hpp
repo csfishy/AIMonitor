@@ -554,10 +554,12 @@ void apply(claudePins::Snapshot s) {
     };
     // A skipped file must not carry a previous workspace's pin into this one.
     set<S> seen = s.skipped;
-    if ((!s.meta.empty() && tag.empty()) || any_of(s.skipped.begin(), s.skipped.end(), foreign) ||
+    if ((!s.meta.empty() && (tag.empty() || (!s.selected.empty() && s.selected!=tag))) ||
+        any_of(s.skipped.begin(), s.skipped.end(), foreign) ||
         any_of(s.meta.begin(), s.meta.end(), [&](const auto &m) {
             return m.scope != scope || !seen.insert(m.local).second || foreign(m.local);
         })) {
+        if(pref.syncClaudeCodePins) store.scopePending=store.dirty=true;
         state[1] = pref.syncClaudeCodePins ? State::Paused : State::Off;
         return;
     }

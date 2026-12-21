@@ -180,6 +180,8 @@ struct Cache {
             auto tail=[](W s){return s.size()>6 ? L"…"+s.substr(s.size()-6) : s;};
             out.options.push_back({tag,tail(path.parent_path().filename().wstring())+L" / "+tail(path.filename().wstring())});
         }
+        // An interrupted scan must not leave an old workspace in the
+        // metadata cache once the new scope has been selected.
         S scope;
         if (scopes.size() == 1)
             scope = scopes.begin()->first;
@@ -203,6 +205,7 @@ struct Cache {
             }
         }
         if(!scope.empty()) out.selected=updates::hash(scope);
+        erase_if(records,[&](const auto &row){return row.second.meta.scope!=scope;});
         set<fs::path> found;
         size_t budget = 128 * 1024 * 1024;
         vector<Meta> meta;

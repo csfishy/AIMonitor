@@ -66,6 +66,12 @@ void testClaudeQuota(auto &check) {
     check(!shortOnly.error && shortOnly.period[1].state == LimitState::NotReported &&
               shortOnly.period[1].left == -1 && shortOnly.trayPeriod().left == 70,
           "Claude 08 tray uses five-hour value when weekly is absent");
+    check(a.trayPeriod().left == 52 && b.trayPeriod().left == 100,
+          "Claude tray prefers the five-hour window including idle");
+    check(c.trayPeriod().left == c.period[1].left && c.trayPeriod().left >= 0,
+          "Claude tray falls back to weekly when five-hour is not reported");
+    check(numeric(100).trayPeriod().left == 0, "Claude tray keeps an exhausted five-hour window");
+    check(Quota{}.trayPeriod().left == -1, "Tray stays unavailable without either reading");
     const LL now = isoTime("2026-12-19T15:00:00+00:00");
     auto observed = [](Quota q, LL at) {
         q.at = at;
@@ -883,6 +889,23 @@ void testClaudePreview61(auto &check) {
                   "Watcher resumes a running turn across split appends and a partial last line");
         }
         {
+            auto sub=dir/"resume";
+            fs::create_directory(sub);
+            logs::Watch watch(sub,true);
+            vector<Event> got;
+            watch.notify=[&](Event e){got.push_back(move(e));};
+            watch.since=0;
+            auto path=sub/"wake.jsonl";
+            write(path,lines({ask("W","u","","Wake")}));
+            watch.poll();
+            ++logs::resumeGeneration;
+            write(path,lines({rec("W","assistant","m","u",msg("wm","end_turn",text("Finished"),5))}));
+            watch.poll();
+            for(int i=0;i<12;++i){++logs::resumeGeneration;watch.poll();}
+            check(got.size()==2 && got[0].phase==Begin && got[1].phase==Done && got[0].id==got[1].id &&
+                  got[1].tokens==5 && watch.armed,"Resume re-arms watchers without duplicate turns or token loss");
+        }
+        {
             auto file = dir / "large.jsonl";
             vector<J> old = {ask("L", "o", "", S(4200000, 'x')), rec("L", "assistant", "oa", "o", msg("om", "end_turn", text("Old"), 1)),
                              ask("L", "u", "oa", "Build"),
@@ -916,6 +939,48 @@ int selfTest() {
             throw runtime_error(test);
     };
     cloud::testClient(check);
+    {
+        QuotaRetry retry;
+        retry.result(4,100);
+        check(!retry.ready(15099) && retry.ready(15100),"Transport retry waits for initial backoff");
+        retry.result(4,15100);bool second=retry.due==60100;
+        retry.result(4,60100);bool third=retry.due==180100;
+        retry.result(4,180100);
+        check(second && third && !retry.due,"Transport retries are bounded");
+        for(int error:{0,1,2,3}){
+            retry.result(4,1);retry.result(error,2);
+            check(!retry.due && !retry.attempt,"No network retry on success, missing setup, login or rate limit");
+        }
+        S input=S(180000,'x')+"\n中間\n"+S(134000,'y')+"\nlast";
+        istringstream stream(input);
+        vector<S> lines;
+        bool ok=integrated::suffixLines(stream,input.size(),true,[]{},[&](const S &s){lines.push_back(s);});
+        check(ok && lines==vector<S>{"中間",S(134000,'y'),"last"},"Block reader skips partial prefix and keeps split and unterminated lines");
+        istringstream shortRead("short");
+        check(!integrated::suffixLines(shortRead,100,false,[]{},[](const S &){}),"Block reader detects a file truncated while reading");
+        int chunks=0;
+        istringstream interrupted(input);
+        try {integrated::suffixLines(interrupted,input.size(),false,[&]{if(++chunks==2)throw 1;},[](const S &){});}
+        catch(int){}
+        check(chunks==2,"Superseded reads stop between blocks");
+        auto old=codexRoot;
+        codexRoot=fs::absolute(L"title-fixture");
+        fs::create_directories(codexRoot);
+        Event e{};e.conversation="aaaa0000-1111-2222-3333-444444444444";e.id="rest:sample";
+        S row=J{{"id",e.conversation},{"thread_name","one"}}.dump();
+        S rename=J{{"id",e.conversation},{"thread_name","renamed"}}.dump();
+        rename.replace(rename.find("aaaa"),4,"\\u0061\\u0061\\u0061\\u0061");
+        check(saveFile(codexRoot/"session_index.jsonl",row+"\n"+rename+"\n"+
+              J{{"id","other"},{"thread_name",e.conversation}}.dump()) &&
+              integrated::fetch(e,{e.conversation},integrated::ticket.load()).name==L"renamed",
+              "Index lookup keeps the last rename and verifies escaped and unrelated IDs");
+        codexRoot=old;
+        pets::Pet tinyPet;
+        tinyPet.dirty=false;tinyPet.last=200;
+        pets::boundTo(tinyPet,{-350,320},{-200,-100,-30,40},2);
+        check(tinyPet.at.x==-115 && tinyPet.at.y<=36 && tinyPet.dirty && tinyPet.last==0,
+              "Tiny negative-origin work area and DPI transition invalidate the card");
+    }
     check(packs::displaySize(0) == L"0 B" && packs::displaySize(1023) == L"1023 B", "Byte-sized files");
     check(packs::displaySize(1024) == L"1.0 KiB" && packs::displaySize(packs::MiB - 1).ends_with(L" KiB"),
           "KiB display boundaries");
@@ -1162,6 +1227,11 @@ int selfTest() {
     };
     auto dual = quotas[0];
     auto weekly = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":27}}})"));
+    auto trayBoth = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":27},"secondary":{"windowDurationMins":300,"usedPercent":82}}})"));
+    check(trayBoth.trayPeriod().left == 18 && weekly.trayPeriod().left == 73,
+          "Codex tray prefers five hours regardless of API order and falls back to weekly");
+    trayBoth.period[0].left = 0;
+    check(trayBoth.trayPeriod().left == 0, "Codex tray keeps an exhausted five-hour window");
     check(ui::singleWeek(0, weekly) && !ui::singleWeek(1, weekly) && !ui::singleWeek(0, dual),
           "Only weekly Codex data triggers the single gauge");
     weekly.period[1].reset = epoch() + 274000;
@@ -1502,6 +1572,27 @@ int selfTest() {
             integrated::buildPages(Event{0},{"alpha"});
             check(integrated::pages.size()==2 && integrated::pages[0].id=="cx:1" &&
                   integrated::pages[1].id=="cx:2","History isolates the thread and deduplicates turns");
+            integrated::Reply incoming;
+            incoming.session="alpha";incoming.resultId="cx:2";
+            integrated::locatePage(incoming);
+            check(integrated::indexNow==1 && integrated::pages.size()==2,"Existing reply keeps its history position");
+            incoming.resultId="cx:4";
+            integrated::locatePage(incoming);
+            check(integrated::indexNow==0 && integrated::pages.front().id=="cx:4","New reply selects its own prompt and statistics");
+            integrated::pages.erase(integrated::pages.begin());
+            integrated::PageReads queue;
+            vector<int> seen;
+            bool one=true;
+            queue.enqueue([&]{
+                seen.push_back(0);
+                for(int i=1;i<=10000;++i)
+                    if(queue.enqueue([&,i]{seen.push_back(i);})) one=false;
+            });
+            thread([&]{queue.drain();}).join();
+            check(one && seen==vector<int>{0,10000},"Ten thousand rapid page changes keep only the last pending read");
+            bool restarted=queue.enqueue([&]{seen.push_back(10001);});
+            queue.drain();
+            check(restarted && seen.back()==10001 && !queue.active,"Idle page reader restarts without losing work");
             rows[0]=move(saved);
         }
         integrated::external=false;
@@ -1510,6 +1601,120 @@ int selfTest() {
         integrated::reply.body=W(6000,L'文');
         integrated::prepare();
         check(integrated::limit>0,"Long replies scroll");
+        {
+            namespace findUI = integrated::search;
+            auto &s=findUI::state;
+            auto &r=integrated::reply;
+            integrated::resetTrail();
+            integrated::live=integrated::waiting=false;
+            r={};r.prompt=L"Build prompt";
+            r.trail.add(1797813280,L"Build started · 建置開始");
+            r.body=L"## Build report\n| Step | Result |\n|---|---|\n| Build | Passed |\n"
+                   L"```cpp\nvoid BUILD() {}\n```\n建置成功。\n";
+            integrated::expanded=true;
+            integrated::prepare();
+            check(integrated::hit(findUI::buttonX()+19,30)==findUI::toggle,"Find button opens separately from page tools");
+            s.open=true;s.query=L"build";
+            integrated::prepare();
+            check(s.matches.size()==4 && s.matches.front().pos<findUI::bodyStart &&
+                  s.matches[2].row==1 && s.matches[2].cell==0,
+                  "Find indexes collapsed progress, reply, table and code in order without prompt");
+            findUI::jump(2);
+            integrated::draw(1);
+            glassTest::example(integrated::surface,L"result-find.png");
+            check(integrated::hit(findUI::controlsX()+15,116)==findUI::previous &&
+                  integrated::hit(findUI::controlsX()+52,116)==findUI::next &&
+                  integrated::hit(findUI::controlsX()+95,116)==findUI::dismiss,"Find bar controls");
+            s.query=L"建置";s.current=0;findUI::indexText();
+            check(s.matches.size()==2,"Chinese search spans progress and reply");
+            findUI::jump(-1);
+            check(s.current==1,"Previous match wraps to last");
+            findUI::jump(1);
+            check(s.current==0,"Next match wraps to first");
+            r.body=L"first 建置\n"+W(6000,L'文')+L"\nlast 建置";
+            integrated::prepare();findUI::jump(-1);
+            check(s.current==2 && integrated::offset>0 && integrated::offset==integrated::limit,"Find scrolls to last line");
+            integrated::width=integrated::minW;integrated::height=integrated::minH;
+            integrated::reflow();integrated::draw(1.25f);
+            glassTest::example(integrated::surface,L"result-find-compact.png",1);
+            check(s.current==2 && integrated::offset==integrated::limit && findUI::countX()>180,
+                  "Find keeps current match on compact reflow");
+            integrated::width=integrated::defaultW;integrated::height=integrated::defaultH;
+            s.query=L"absent";findUI::indexText();findUI::jump(-1);
+            check(s.matches.empty() && !s.current,"No match safely ignores navigation");
+            s.query.clear();findUI::indexText();
+            check(s.matches.empty(),"Empty search clears hits");
+            integrated::live=true;
+            s.query=L"建置";integrated::prepare();findUI::jump();
+            Event update{};update.update=L"建置進度";update.updateAt=1797813290;
+            integrated::appendUpdate(update);
+            check(!integrated::following && integrated::offset==0 && s.matches.size()==4,"New progress updates search without jumping");
+            findUI::clear();
+            integrated::live=integrated::expanded=false;integrated::resetTrail();
+        }
+        {
+            namespace result=integrated;
+            namespace act=integrated::actions;
+            namespace book=integrated::reading;
+            auto &r=result::reply;
+            r={};
+            r.body=L"## 成果報告\n已完成 **資料整理**，共 32 筆。\n```cpp\n  int n = 32;\n```\n"
+                   L"[報告](C:/Example/report.md)\n";
+            result::prepare();
+            check(act::copyValue()==r.body,"Unselected copy preserves original Markdown");
+            auto start=UINT32(result::document.text.find(L"資料整理"));
+            result::anchor=start+4;result::caret=start;
+            check(act::copyValue()==L"資料整理","Reverse selection copies only selected Unicode text");
+            check(result::document.blocks.size()==1 && result::document.blocks.front().source==L"  int n = 32;\n",
+                  "Code copy keeps indentation independent of selection");
+            result::hover=act::exportButton;
+            result::draw(1);
+            glassTest::example(result::surface,L"result-actions.png");
+            check(result::hit(act::folderX()+18,result::height-42)==act::folderButton &&
+                  result::hit(act::exportX()+18,result::height-42)==act::exportButton,
+                  "Export and reveal actions are distinct");
+            result::width=result::minW;result::height=result::minH;
+            result::prepare();result::draw(1.25f);
+            glassTest::example(result::surface,L"result-actions-compact.png",1);
+            check(result::hit(act::exportX()+18,result::height-42)==act::exportButton &&
+                  result::hit(result::copyX()+18,result::height-42)==3,"Compact footer preserves copy and export");
+            result::live=true;
+            check(!act::canExport(),"No partial reply export during live work");
+            result::live=false;
+            auto folder=fs::temp_directory_path()/("reader-"+to_string(GetCurrentProcessId())+"-"+to_string(ms()));
+            fs::create_directory(folder);
+            auto output=folder/L"output.md",marks=folder/L"positions.json";
+            check(act::writeMarkdown(output,r.body) && readFile(output)==utf(r.body),
+                  "UTF-8 Markdown export contains only the reply");
+            check(!act::writeMarkdown(folder/L"file.exe",r.body) && !act::writeMarkdown(output,L"") &&
+                  readFile(output)==utf(r.body),"Invalid export leaves existing file untouched");
+            r.body=L"[web](https://example.com/)\n[missing](C:/missing-aip8/no.md)\n[output]("+output.wstring()+L")";
+            result::prepare();
+            check(act::firstFile()==output.wstring(),"Reveal skips URLs and missing files");
+            r.body=L"[web](https://example.com/)";result::prepare();
+            check(!act::hasFiles() && act::firstFile().empty(),"No local folder for web-only reply");
+            act::exported=output.wstring();
+            check(act::hasFiles() && act::firstFile()==output.wstring(),"Saved Markdown can be located");
+            act::exported.clear();
+            r.body=W(3000,L'甲')+L"\n閱讀標記\n"+W(3000,L'乙');
+            result::prepare();
+            result::offset=result::textY(UINT32(result::document.text.find(L"閱讀標記")))+4;
+            auto mark=book::capture();
+            result::width=result::defaultW;result::height=result::defaultH;
+            result::reflow();
+            check(abs(result::offset-result::textY(3001)-4)<1,"Reading position tracks text after reflow");
+            auto id=book::identity(1,"private-conversation","task-a");
+            check(!id.empty() && id!=book::identity(0,"private-conversation","task-a") &&
+                  id!=book::identity(1,"private-conversation","task-b") && book::identity(1,"foo","rest:bar").empty(),
+                  "Reading positions isolate providers and turns");
+            check(book::store(marks,id,&mark) && book::loadMarks(marks).size()==1 &&
+                  readFile(marks).find("private-conversation")==S::npos && readFile(marks).find("task-a")==S::npos,
+                  "Saved position omits raw identifiers");
+            check(book::store(marks,id,nullptr) && book::loadMarks(marks).empty(),"Back at top forgets saved position");
+            saveFile(marks,"broken");
+            check(book::loadMarks(marks).empty(),"Invalid reading cache is ignored");
+            fs::remove(output);fs::remove(marks);fs::remove(folder);
+        }
         integrated::reply={};integrated::pages.clear();
         integrated::prepare();
     }
@@ -1545,6 +1750,10 @@ int selfTest() {
     quotas[0] = dual;
     ui::draw();
     glassTest::example(ui::screen, L"usage-compact.png");
+    pref.lang=1;
+    ui::draw();
+    glassTest::example(ui::screen,L"usage-compact-en.png");
+    pref.lang=2;
     ui::act(ui::Tasks);
     ui::draw();
     check(visible(ui::TaskList) && visible(ui::Scroll) && !visible(ui::Copy), "Opening tasks enables its list");
@@ -2400,6 +2609,14 @@ int selfTest() {
             check(&a->resolve(key) == &a->resolve("idle"), "Idle-only fallback");
         check(a->supports(0) && !a->supports(1), "Provider compatibility");
         auto scratch = fs::current_path() / (L"test-" + to_wstring(ms()));
+        {
+            auto deep=scratch;
+            while(deep.native().size()<145) deep/=L"depth";
+            auto key=packs::fingerprint(files);
+            packs::storeSnapshot(deep,key,files);
+            check(packs::collect(deep/L"Packs"/wide(key))==files,
+                  "Deep library stages atomic writes and preserves the full snapshot digest");
+        }
         packs::restore(scratch);
         auto next = packs::library;
         next.add(files, a);
@@ -2693,6 +2910,58 @@ int selfTest() {
             frames++;
         } while (ms() - start < 600);
         report << n << " companions offscreen ms/frame " << double(ms() - start) / frames << endl;
+        if(n==30) {
+            auto handles=[] {return GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);};
+            auto before=handles();
+            for(int i=0;i<120;++i)
+                for(auto &v:group) pets::frame(*v,start+i*50);
+            check(before && handles()<=before+2,"GDI objects stay bounded over 3600 companion renders");
+            for(auto &v:group) {
+                v->finished=start;v->dirty=false;v->note.w=244;v->note.h=113;
+            }
+            group.swap(pets::pool);
+            pets::notes();
+            auto scene=pets::noteCache.scene,coords=pets::noteCache.positions;
+            for(int i=0;i<300;++i)pets::notes();
+            auto &pos=pets::noteCache.positions;
+            check(coords.size()==30 && pets::noteCache.same(scene) && equal(coords.begin(),coords.end(),
+                  pos.begin(),pos.end(),[](auto a,auto b){return EqualRect(&a,&b);}),"Repeated placement keeps all 30 cards stable");
+            pets::pool.front()->at.x+=20;
+            pets::notes();
+            check(!pets::noteCache.same(scene),"Moving one companion invalidates the layout");
+            group.swap(pets::pool);
+            pets::noteCache={};
+        }
+    }
+    // English release screenshots use only the synthetic reader and local fixtures.
+    {
+        namespace r=integrated;
+        pref.lang=1;
+        pref.resultPinned=true;
+        r::width=790;r::height=680;
+        r::who=0;r::external=true;r::waiting=r::loading=r::expanded=r::live=false;
+        r::resetTrail();r::search::clear();
+        r::reply={};r::example();
+        r::title=L"Release readiness";
+        r::subtitle=L"43 s   ·   2,460 tokens";
+        r::context={L"GPT-6.3 Astra",24776,258400};
+        r::reply.body=L"## Build report\nAll checks passed on Windows x64.\n"
+            L"| Build | Checks | Result |\n|---|---|---|\n| Preview 9 | 927 | Passed |\n| RC1 | 931 | Passed |\n"
+            L"```python\ndef report(count):\n    return f\"{count} checks passed\"\n\nprint(report(931))\n```\n"
+            L"[Build notes](C:/Example/notes.md)";
+        auto &trail=r::reply.trail;
+        trail.add(1797813240,L"I compared the two Windows builds. Both passed every check.");
+        trail.add(1797813256,L"The new build includes four more checks. I’m reviewing the results by category.");
+        trail.add(1797813280,L"I’m preparing a comparison table and the reporting script.");
+        r::prepare();r::draw(1.25f);
+        glassTest::example(r::surface,L"result-actions-en.png");
+        r::search::state.open=true;r::search::state.query=L"passed";
+        r::prepare();r::search::jump(1);r::draw(1.25f);
+        glassTest::example(r::surface,L"result-find-en.png");
+        r::search::clear();r::resetTrail();
+        r::live=true;r::who=1;r::context={};r::height=515;
+        r::reply.body.clear();r::prepare();r::draw(1.25f);
+        glassTest::example(r::surface,L"result-live-en.png");
     }
     report << "PASS" << endl;
     return 0;
