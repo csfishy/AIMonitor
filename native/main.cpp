@@ -1057,6 +1057,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     SendMessageW(integrated::window,WM_KEYDOWN,VK_HOME,0);
                     sampleProgress(false,L"Another update");
                     test(integrated::unread && integrated::offset==0 && integrated::reply.trail.rows.size()==count+2,"Manual scroll pauses auto follow");
+                    integrated::animation=ms()-500; integrated::paint();
                     SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(int((integrated::width-110)*integrated::dpi),int(115*integrated::dpi)));
                     for(int n=0;n<30;++n) SendMessageW(integrated::window,WM_TIMER,4,0);
                     test(!integrated::unread && integrated::following && integrated::limit>0 && integrated::offset==integrated::limit,"Jump to latest");
@@ -1076,12 +1077,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             if (step == 9) {
                 test(pets::pool.size() == 3, "Helper");
                 KillTimer(host, 5);
-                if(auto pet=pets::findId("sample-A")) integrated::open(*pet);
+                if(auto pet=pets::findId("sample-A")) {
+                    integrated::open(*pet);
                     activity({0,Done,"sample-A",{},"demo-codex",L"OK",100,1200});
                     test(!integrated::live && !integrated::showTrail && integrated::document.text.find(L"Another update")==W::npos,"Completion collapses narration");
+                    integrated::animation=ms()-500; integrated::paint();
                     SendMessageW(integrated::window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(int((integrated::width-110)*integrated::dpi),int(115*integrated::dpi)));
                     test(integrated::showTrail && integrated::document.text.find(L"Another update")!=W::npos,"Expand completed timeline");
-                integrated::close();
+                    integrated::close();
+                }
                 activity({1, Done, "sample-B", {}, {}, L"OK", 100, 1200});
             }
             if (step == 11) {

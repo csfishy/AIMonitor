@@ -1,9 +1,75 @@
 #pragma once
 namespace chat {
+// Only the ordinary chat composer belongs to this observer. Desktop Code
+// publishes its own transcript, often from a different child process.
+enum class Page { Unknown, Chat, Other };
+Page documentPage(W url) {
+    constexpr wstring_view origin=L"https://claude.ai/";
+    if(!url.starts_with(origin)) return Page::Unknown;
+    url.erase(0,origin.size());
+    auto end=url.find_first_of(L"/?#");
+    auto path=url.substr(0,end);
+    if(path==L"epitaxy" || path==L"code" || path==L"cowork") return Page::Other;
+    if(path==L"chat" || path==L"new") return Page::Chat;
+    return Page::Unknown;
+}
+struct ClaudePage {
+    bool chat{}, other{};
+    void observe(Page p) {
+        chat |= p==Page::Chat;
+        other |= p==Page::Other;
+    }
+    void selected(const W &name) {
+        if(name==L"chat" || name==L"聊天" || name==L"對話" || name==L"チャット") chat=true;
+        if(name==L"code" || name==L"claude code" || name==L"cowork" ||
+           name==L"程式碼" || name==L"代码" || name==L"コード") other=true;
+    }
+    void button(const W &name) {
+        if(name==L"runs on: local" || name==L"執行位置：本機" || name==L"在本機執行") other=true;
+    }
+    Page mode() const { return other ? Page::Other : chat ? Page::Chat : Page::Unknown; }
+};
 struct State {
     S id;
     LL start = 0, idle = 0, seen = 0;
     int who = 0;
+    template<class Emit> void observe(HWND w,int provider,Page mode,bool composer,bool stop,bool send,LL now,Emit emit) {
+        who=provider;
+        auto detach=[&] {
+            if(!id.empty()) emit(Event{who,Detach,id});
+            id.clear();
+            idle=0;
+        };
+        if(who && mode==Page::Other) {
+            // A tab switch is not a successful chat completion.
+            detach();
+            return;
+        }
+        if((who ? mode!=Page::Chat : !composer) || (!send && !stop)) {
+            idle=0;
+            if(now-seen>15000) detach();
+            return;
+        }
+        seen=now;
+        if(stop) {
+            idle=0;
+            if(id.empty()) {
+                start=now;
+                id="chat:"+to_string((uintptr_t)w)+":"+to_string(now);
+                Event e{who,Begin,id};
+                e.target.kind=who ? nav::Kind::ClaudeChat : nav::Kind::ChatGPT;
+                e.target.window=w;
+                emit(move(e));
+            }
+        } else if(!id.empty()) {
+            if(!idle) idle=now;
+            else {
+                emit(Event{who,ChatEnd,id,{}, {}, {},-1,idle-start});
+                id.clear();
+                idle=0;
+            }
+        }
+    }
 };
 struct Window {
     HWND win;
@@ -78,7 +144,7 @@ void monitor() {
     if (!cache)
         return;
     for (int k : {UIA_NamePropertyId, UIA_ControlTypePropertyId, UIA_IsEnabledPropertyId,
-                  UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId})
+                  UIA_IsOffscreenPropertyId, UIA_BoundingRectanglePropertyId, UIA_SelectionItemIsSelectedPropertyId})
         cache->AddProperty(k);
     auto type = [&](int k) {
         VARIANT v{};
@@ -89,13 +155,20 @@ void monitor() {
         return a;
     };
     auto a = type(UIA_ButtonControlTypeId), b = type(UIA_EditControlTypeId), c = type(UIA_TextControlTypeId);
-    ComPtr<IUIAutomationCondition> controls, usage;
+    auto doc=type(UIA_DocumentControlTypeId), tab=type(UIA_TabItemControlTypeId);
+    ComPtr<IUIAutomationCondition> controls, modes, claudeControls, usage;
     ui->CreateOrCondition(a.Get(), b.Get(), &controls);
-    ui->CreateOrCondition(controls.Get(), c.Get(), &usage);
+    ui->CreateOrCondition(doc.Get(),tab.Get(),&modes);
+    ui->CreateOrCondition(controls.Get(),modes.Get(),&claudeControls);
+    ui->CreateOrCondition(claudeControls.Get(), c.Get(), &usage);
     map<HWND, State> states;
     vector<Window> windows;
     LL discoverAt = 0, usageAt = 0;
     auto emit = [](Event e) {
+        if(e.phase==Begin) {
+            GetWindowThreadProcessId(e.target.window,&e.target.pid);
+            e.target.created=nav::processStart(e.target.pid);
+        }
         post([e] {
             if (watching)
                 activity(e);
@@ -128,10 +201,11 @@ void monitor() {
             ComPtr<IUIAutomationElementArray> list;
             if (FAILED(ui->ElementFromHandle(w, &root)) || !root ||
                 FAILED(root->FindAllBuildCache(
-                    TreeScope_Descendants, who && readUsage ? usage.Get() : controls.Get(), cache.Get(), &list)) ||
+                    TreeScope_Descendants, who ? (readUsage ? usage.Get() : claudeControls.Get()) : controls.Get(), cache.Get(), &list)) ||
                 !list)
                 continue;
             bool editor = false, working = false, stop = false, send = false;
+            ClaudePage page;
             RECT attach{}, shortStop{};
             int n = 0;
             list->get_Length(&n);
@@ -144,14 +218,31 @@ void monitor() {
                 el->get_CachedIsOffscreen(&off);
                 if (off)
                     continue;
+                CONTROLTYPEID kind = 0;
+                el->get_CachedControlType(&kind);
+                if(kind==UIA_DocumentControlTypeId) {
+                    // Never request Value on edits. Discard the route immediately.
+                    VARIANT v{};
+                    if(SUCCEEDED(el->GetCurrentPropertyValue(UIA_ValueValuePropertyId,&v)) &&
+                       v.vt==VT_BSTR && v.bstrVal)
+                        page.observe(documentPage(lower(v.bstrVal)));
+                    VariantClear(&v);
+                    continue;
+                }
                 BSTR raw = nullptr;
                 el->get_CachedName(&raw);
                 if (!raw)
                     continue;
                 W name = lower(raw);
                 SysFreeString(raw);
-                CONTROLTYPEID kind = 0;
-                el->get_CachedControlType(&kind);
+                if(kind==UIA_TabItemControlTypeId) {
+                    VARIANT v{};
+                    if(SUCCEEDED(el->GetCachedPropertyValue(UIA_SelectionItemIsSelectedPropertyId,&v)) &&
+                       v.vt==VT_BOOL && v.boolVal==VARIANT_TRUE)
+                        page.selected(name);
+                    VariantClear(&v);
+                    continue;
+                }
                 el->get_CachedIsEnabled(&enabled);
                 if (who && readUsage && name.starts_with(L"usage:") && name.find(L'%') != W::npos) {
                     bool week = name.find(L"weekly") != W::npos;
@@ -178,6 +269,7 @@ void monitor() {
                 }
                 if (kind != UIA_ButtonControlTypeId)
                     continue;
+                if(who) page.button(name);
                 send |= match({L"send message", L"傳送訊息", L"發送訊息", L"发送消息", L"メッセージを送信"}) ||
                         (!who && match({L"send", L"start voice mode", L"use voice mode", L"傳送", L"送出", L"發送",
                                         L"啟動語音模式", L"使用語音模式", L"发送", L"送信"}));
@@ -197,39 +289,7 @@ void monitor() {
                 continue;
             stop |= !IsRectEmpty(&shortStop) &&
                     (!who || (!IsRectEmpty(&attach) && abs(shortStop.top - attach.top) < 160));
-            State &s = states[w];
-            s.who = who;
-            if ((!who && !(editor || (working && stop))) || (!send && !stop)) {
-                s.idle = 0;
-                if (!s.id.empty() && now - s.seen > 15000) {
-                    emit({who, Detach, s.id});
-                    s.id.clear();
-                }
-                continue;
-            }
-            s.seen = now;
-            if (stop) {
-                s.idle = 0;
-                if (s.id.empty()) {
-                    s.start = now;
-                    s.id = "chat:" + to_string((uintptr_t)w) + ":" + to_string(now);
-                    Event start{who, Begin, s.id};
-                    auto &target = start.target;
-                    target.kind = who ? nav::Kind::ClaudeChat : nav::Kind::ChatGPT;
-                    target.window = w;
-                    GetWindowThreadProcessId(w, &target.pid);
-                    target.created = nav::processStart(target.pid);
-                    emit(move(start));
-                }
-            } else if (!s.id.empty()) {
-                if (!s.idle)
-                    s.idle = now;
-                else {
-                    emit({who, ChatEnd, s.id, {}, {}, {}, -1, s.idle - s.start});
-                    s.id.clear();
-                    s.idle = 0;
-                }
-            }
+            states[w].observe(w,who,page.mode(),editor || (working && stop),stop,send,now,emit);
         }
         Sleep(350);
     }

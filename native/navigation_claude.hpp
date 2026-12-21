@@ -116,6 +116,62 @@ inline bool otherActive(const S &session) {
     return !ok || active;
 }
 
+// A running claude.exe. image is its full path, empty when it cannot be read.
+struct Running { DWORD pid; ULONGLONG created; W image; };
+// Resuming starts a second writer for the transcript. Allow it only when every
+// running copy of this CLI has its own current registry entry and none of them
+// holds the session. A CLI without an entry proves nothing, so it blocks.
+inline bool resumeClear(const vector<Running> &procs, const map<DWORD, J> &entries, const W &cli,
+                        const S &session) {
+    if (cli.empty() || !uuid(session)) return false;
+    for (auto &p : procs) {
+        if (p.image.empty()) return false;
+        if (lower(plain(p.image)) != lower(plain(cli))) continue;
+        auto it = entries.find(p.pid);
+        if (it == entries.end() || !it->second.is_object() || val(it->second, "pid") != LL(p.pid)) return false;
+        const auto id = str(it->second, "sessionId");
+        if (!uuid(id) || sameId(id, session)) return false;
+        if (!startMatches(p.created, val(it->second, "startedAt"))) return false;
+    }
+    return true;
+}
+inline bool runningClaude(vector<Running> &out) {
+    HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (raw == INVALID_HANDLE_VALUE) return false;
+    Handle snap(raw);
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32FirstW(snap.h, &e); ok; ok = Process32NextW(snap.h, &e)) {
+        if (lower(e.szExeFile) != L"claude.exe") continue;
+        Running r{e.th32ProcessID, 0, {}};
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, r.pid);
+        if (!h) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER) continue; // already gone
+            out.push_back(move(r));
+            continue;
+        }
+        Handle process(h);
+        if (WaitForSingleObject(process.h, 0) == WAIT_OBJECT_0) continue;
+        FILETIME start{}, stop{}, kernel{}, user{};
+        wchar_t path[2048]{};
+        DWORD length = 2048;
+        if (GetProcessTimes(process.h, &start, &stop, &kernel, &user) &&
+            QueryFullProcessImageNameW(process.h, 0, path, &length)) {
+            r.created = (ULONGLONG(start.dwHighDateTime) << 32) | start.dwLowDateTime;
+            r.image = path;
+        }
+        out.push_back(move(r));
+    }
+    // A partial process snapshot cannot establish that a session is idle.
+    return GetLastError() == ERROR_NO_MORE_FILES;
+}
+inline bool cliIdle(const W &cli, const S &session) {
+    map<DWORD, J> entries;
+    bool complete = scan([&](DWORD pid, const J &j) { entries[pid] = j; });
+    vector<Running> procs;
+    return complete && runningClaude(procs) && resumeClear(procs, entries, cli, session);
+}
+
 struct Find { DWORD pid; HWND w; int n; };
 inline HWND topWindow(DWORD pid, int &n) {
     Find f{pid, nullptr, 0};
@@ -179,7 +235,7 @@ inline Result focusTerminal(const Target &t) {
 }
 // The new CLI may take several seconds to create its registry entry. Retain a real
 // process handle across clicks from different companions, independent of PID reuse.
-inline Result resume(const Target &t, bool desktop = false) {
+inline Result resume(const Target &t) {
     static mutex resumeLock;
     static map<W, unique_ptr<Handle>> spawned;
     lock_guard guard(resumeLock);
@@ -199,7 +255,8 @@ inline Result resume(const Target &t, bool desktop = false) {
     if (bs.back() != L'\\') bs += L'\\';
     if (!fixedDrive(es) || lower(es).rfind(bs, 0) != 0 || lower(exe.extension().wstring()) != L".exe")
         return Result::Failed;
-    W cmd = desktop ? L"\"" + es + L"\" --desktop --resume " + wide(t.session) : resumeCmd(es, wide(t.session));
+    if (!cliIdle(es, t.session)) return Result::Failed;
+    W cmd = resumeCmd(es, wide(t.session));
     STARTUPINFOW si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
@@ -268,12 +325,9 @@ inline Result openClaude(const Target &t, bool finished) {
     if (t.kind != Kind::ClaudeCode)
         return Result::Failed;
     if (cl::hostOk(t.hostSession)) {
-        Result r = launchUri(cl::continueUri(t.hostSession));
-        if (r == Result::Requested)
-            return r;
-        if (finished && uuid(t.session) && cl::fixedDrive(t.cwd))
-            return cl::resume(t, true);
-        return Result::Failed;
+        // An unanswered continue request does not show that the Desktop
+        // session is idle, so never start a second writer from here.
+        return launchUri(cl::continueUri(t.hostSession));
     }
     if (!uuid(t.session))
         return Result::Failed;
@@ -315,6 +369,23 @@ inline bool testClaude() {
     check(cl::continueUri("local_" + u) == L"claude://code/continue?session=local_" + wide(u));
     check(cl::clamp(Result::Confirmed) == Result::Focused && cl::clamp(Result::Failed) == Result::Failed);
     check(cl::probe(0, 0, 0) == cl::Life::Unknown);
+    {
+        // Resume gate: synthetic processes and registry entries only.
+        const W cli = L"C:\\Users\\demo\\.local\\bin\\claude.exe";
+        const ULONGLONG born = ep + 10000ULL * 1000000;
+        vector<cl::Running> procs{{11, born, L"C:\\Apps\\Claude\\claude.exe"}, {12, born, cli}};
+        map<DWORD, J> entries{{12, J{{"pid", 12}, {"sessionId", u2}, {"startedAt", 1000500}}}};
+        check(cl::resumeClear(procs, entries, cli, u));
+        check(cl::resumeClear({{12, born, L"c:\\users\\DEMO\\.local\\bin\\CLAUDE.EXE"}}, entries, cli, u));
+        check(!cl::resumeClear(procs, {}, cli, u));            // running CLI without an entry
+        check(!cl::resumeClear(procs, entries, cli, u2));      // the CLI already holds the session
+        check(!cl::resumeClear(procs, {{12, J{{"pid", 12}, {"sessionId", u2}, {"startedAt", 500}}}}, cli, u)); // stale PID
+        check(!cl::resumeClear(procs, {{12, J{{"pid", 12}, {"startedAt", 1000500}}}}, cli, u)); // no session
+        check(!cl::resumeClear(procs, {{12, J("broken")}}, cli, u));
+        check(!cl::resumeClear({{13, 0, L""}}, entries, cli, u)); // unreadable claude.exe
+        check(!cl::resumeClear({}, entries, L"", u) && !cl::resumeClear({}, entries, cli, "bad"));
+        check(cl::resumeClear({}, {}, cli, u));
+    }
     Target t;
     check(openClaude(t, true) == Result::Failed);
     t.kind = Kind::ClaudeCode; t.session = "not-a-uuid";

@@ -1181,8 +1181,9 @@ void openChat(const Item &item, S turn) {
                 nav::captureClaude(t);
                 if (!t.cliPid && t.hostSession.empty() && t.entry == "cli" && finished && nav::uuid(t.session) &&
                     nav::cl::fixedDrive(t.cwd)) {
-                    // A historical CLI task has no live PID. resume() rechecks the entire
-                    // session registry under its own lock and fails closed on ambiguity.
+                    // A historical CLI task has no live PID. resume() requires every running
+                    // CLI to have its own registry entry for another session, and fails
+                    // closed when any of them is missing, stale or unreadable.
                     result = nav::cl::resume(t);
                 } else
                     result = nav::open(t, finished);

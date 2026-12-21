@@ -2,7 +2,11 @@
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
 
+Build 0.9.0.11 separates Claude Desktop Code from ordinary chat. Code tasks use local transcripts. A chat companion requires a recognizable Chat view in its own window. Unidentified views may miss short replies.
+
 ## Try task results
+
+Double-click the mint companion while it works to follow public progress messages. Scroll up to pause following. Click **New messages** to catch up. After completion, expand **Progress** above the reply. The timeline depends on messages written by Codex or Claude Code. Thinking, tool calls and raw tool outputs are excluded. It retains the latest 512 entries or 262,144 UTF-16 units per task, with up to 32,768 units per message.
 
 Extract the ZIP and launch **Try-Task-Results.cmd** for an offline demo. Double-click the orange companion during the first few seconds to see a sample question. After completion, double-click a companion or click its result card. Use the arrows to compare two sample results. The demo never opens a real conversation.
 

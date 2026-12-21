@@ -247,7 +247,7 @@ The feature follows local JSONL updates while enabled. Timing, steering, waiting
 
 For regular chats in the Windows ChatGPT and Claude desktop apps, AI Monitor watches the visible chat composer's send and stop buttons through Windows accessibility. The companion appears during generation. The card shows when the reply ended and the observed duration. Keep the chat visible while sending a message. Very short replies may finish between checks.
 
-Claude Desktop's Chat and Code tabs can both show a button named **Stop**. AI Monitor treats that short label as a chat signal only when it appears near the visible chat attachment button. Claude Code tasks are tracked separately through local transcripts.
+Claude Desktop's Chat and Code tabs can both show a stop button. AI Monitor checks the visible document route or selected tab in each window before starting a chat companion. Code and Cowork indicators take precedence. If the view cannot be identified, chat detection waits for a recognizable Chat view. A short **Stop** label must also appear near the chat attachment button. Claude Code uses its local transcript, so a regular chat in another window can still have its own companion.
 
 ## Recover Claude quota readings
 

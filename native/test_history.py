@@ -71,9 +71,27 @@ def check_history(app=APP):
         helper = claude('assistant', 'child', 'a', id='extra', usage={'input_tokens': 6, 'output_tokens': 2})
         write_log(cl / session / 'subagents' / 'agent-test.jsonl', [answer, helper, helper])
 
+        # A user message inside a tool loop steers the existing turn. Its
+        # answer and both requests' costs must survive the full history scan.
+        session = str(UUID(int=2))
+        loop = [
+            claude('user', 'original', content='Build'),
+            claude('assistant', 'work', 'original', id='tool-msg', stop_reason='tool_use',
+                   content=[{'type': 'tool_use', 'id': 'call', 'name': 'Read'}],
+                   usage={'input_tokens': 10, 'output_tokens': 1}),
+            claude('user', 'result', 'work', content=[{'type': 'tool_result', 'tool_use_id': 'call'}]),
+            claude('user', 'guide', 'result', content='Also test'),
+            claude('assistant', 'done', 'guide', id='final-msg', stop_reason='end_turn',
+                   content='Built', usage={'input_tokens': 20, 'output_tokens': 1}),
+        ]
+        for i, record in enumerate(loop):
+            record['timestamp'] = f'2026-01-01T00:00:{10+i:02}Z'
+        write_log(cl / f'{session}.jsonl', loop)
+
         subprocess.run([app, '--scan-check'], cwd=root, env=env, timeout=45, check=True)
         results = (root / 'scan.txt').read_text().splitlines()
-        expected = [{now + 11: 29, now + 21: -1, now + 31: 4, now + 41: 5, now + 61: 12}, {now + 5: 23}]
+        expected = [{now + 11: 29, now + 21: -1, now + 31: 4, now + 41: 5, now + 61: 12},
+                    {now + 5: 23, now + 14: 32}]
         for index, turns in enumerate(expected):
             actual = (root / f'scan{index}.txt').read_text().splitlines()
             want = sorted(f'{at} {amount}' for at, amount in turns.items())
