@@ -154,6 +154,135 @@ void testClaudeQuota(auto &check) {
 #include "gallery_catalog_test.hpp"
 #include "gallery_update_test.hpp"
 #include "updater_test.hpp"
+// Synthetic Claude transcripts only. Covers reply ownership, guidance and mid-turn attach.
+void testClaudeTurns(auto &check) {
+    auto row = [](S type, S uuid, S parent, S body, S extra = "") {
+        static int second = 0;
+        char at[40];
+        snprintf(at, sizeof at, "2026-12-20T10:%02d:%02dZ", (second / 60) % 60, second % 60);
+        ++second;
+        return R"({"type":")" + type + R"(","uuid":")" + uuid + R"(","parentUuid":)" +
+               (parent.empty() ? S("null") : "\"" + parent + "\"") + R"(,"sessionId":"s","timestamp":")" + at +
+               R"(","message":)" + body + extra + "}";
+    };
+    auto user = [&](S uuid, S parent, S text) { return row("user", uuid, parent, R"({"content":")" + text + R"("})"); };
+    auto said = [&](S uuid, S parent, S id, S stop, S text, int in) {
+        return row("assistant", uuid, parent,
+                   R"({"id":")" + id + R"(","stop_reason":")" + stop + R"(","usage":{"input_tokens":)" + to_string(in) +
+                       R"(,"output_tokens":1},"content":[{"type":"text","text":")" + text + R"("}]})");
+    };
+    auto tool = [&](S uuid, S parent, S id, int in) {
+        return row("assistant", uuid, parent,
+                   R"({"id":")" + id + R"(","stop_reason":"tool_use","usage":{"input_tokens":)" + to_string(in) +
+                       R"(,"output_tokens":1},"content":[{"type":"tool_use","id":"t-)" + uuid + R"(","name":"Read","input":{}}]})");
+    };
+    auto result = [&](S uuid, S parent) {
+        return row("user", uuid, parent, R"({"content":[{"type":"tool_result","tool_use_id":"t-x","content":"ok"}]})",
+                   R"(,"toolUseResult":{"stdout":"ok"})");
+    };
+    // P1-1, P2-2: a failed or stopped turn never shows a neighbour's reply.
+    {
+        vector<S> log = {user("u1", "", "first"),           said("a1", "u1", "m1", "end_turn", "Answer one", 3),
+                         user("u2", "a1", "second"),        said("a2", "u2", "m2", "max_tokens", "cut", 3),
+                         user("u3", "a2", "third"),         said("a3", "u3", "m3", "end_turn", "Answer three", 3),
+                         user("u4", "a3", "fourth"),
+                         row("assistant", "a4", "u4", R"({"content":[{"type":"text","text":"API Error"}]})",
+                             R"(,"isApiErrorMessage":true)"),
+                         user("u5", "a4", "<local-command-stdout>ok</local-command-stdout>"),
+                         said("a5", "u5", "m5", "end_turn", "No response requested.", 0)};
+        auto read = [&](S wanted) {
+            integrated::Reply reply;
+            reply.session = "s";
+            for (auto &line : log)
+                reply.read(parse(line), true, wanted);
+            return reply;
+        };
+        auto cut = read("cl:s:u2"), failed = read("cl:s:u4"), third = read("cl:s:u3"), latest = read("");
+        check(!cut.match && cut.body.empty(), "Claude max_tokens turn does not borrow the next reply");
+        check(!failed.match && failed.body.empty(), "Claude API error turn does not borrow another reply");
+        check(third.match && third.body == L"Answer three" && third.prompt == L"third", "Claude turn keeps its own reply");
+        check(latest.resultId.empty() && latest.prompt.empty(),
+              "Local command output never becomes a Claude prompt or result");
+        check(integrated::claudeRelevant(user("u9", "", "hello"), "s") &&
+                  !integrated::claudeRelevant(result("r9", "a9"), "s") &&
+                  !integrated::claudeRelevant(user("u9", "", "hello"), "other-session"),
+              "Claude reader skips tool results and foreign sessions before parsing");
+    }
+    // P1-2: guidance typed during a tool loop stays inside the running turn.
+    {
+        vector<S> log = {user("g-u1", "", "Build"),       tool("g-a1", "g-u1", "gm1", 10),
+                         result("g-r1", "g-a1"),          user("g-g1", "g-r1", "Also add tests"),
+                         said("g-a2", "g-g1", "gm2", "end_turn", "Built", 20),
+                         user("g-u3", "g-a2", "Next"),    said("g-a3", "g-u3", "gm3", "end_turn", "Next done", 5)};
+        logs::Tasks tasks;
+        logs::Reader history;
+        history.claude = true;
+        history.tasks = &tasks;
+        logs::Reader live;
+        live.claude = live.live = true;
+        vector<Event> events;
+        live.emit = [&](Event e) { events.push_back(move(e)); };
+        for (auto &line : log) {
+            history.line(line);
+            live.line(line);
+        }
+        check(tasks.size() == 2 && tasks.contains("g-u1") && tasks.contains("g-u3") && !tasks.contains("g-g1"),
+              "Claude guidance does not split the history turn");
+        check(tasks.at("g-u1").used.total == 32 && tasks.at("g-u1").end > 0 && tasks.at("g-u3").used.total == 6,
+              "Claude guidance usage stays with its turn");
+        int begins = 0, guides = 0;
+        vector<S> done;
+        for (auto &e : events) {
+            begins += e.phase == Begin;
+            guides += e.phase == Guide;
+            if (e.phase == Done)
+                done.push_back(e.id);
+        }
+        check(begins == 2 && guides == 1 && done == vector<S>{"cl:s:g-u1", "cl:s:g-u3"},
+              "Live and history agree on Claude guidance boundaries");
+    }
+    // P2-2: a refused turn clears the live turn too.
+    {
+        logs::Tasks tasks;
+        logs::Reader history;
+        history.claude = true;
+        history.tasks = &tasks;
+        for (auto &line : {user("f-u1", "", "Explain"), said("f-a1", "f-u1", "fm1", "refusal", "no", 2),
+                           user("f-u2", "f-a1", "Other")})
+            history.line(line);
+        check(tasks.size() == 2 && tasks.at("f-u1").failed && tasks.at("f-u1").end > 0,
+              "Refusal ends the Claude history turn");
+    }
+    // P2-1: attaching to a running turn keeps the prompt's turn ID.
+    {
+        auto attach = [&](vector<S> before, vector<S> after) {
+            logs::Reader live;
+            live.claude = live.live = true;
+            vector<Event> events;
+            live.emit = [&](Event e) { events.push_back(move(e)); };
+            for (auto &line : before)
+                live.primeClaude(line);
+            for (auto &line : after)
+                live.line(line);
+            return events;
+        };
+        auto seeded = attach({user("m-u1", "", "Refactor"), tool("m-a1", "m-u1", "mm1", 4), result("m-r1", "m-a1")},
+                             {tool("m-a2", "m-r1", "mm2", 6), result("m-r2", "m-a2"),
+                              said("m-a3", "m-r2", "mm3", "end_turn", "Refactored", 2)});
+        check(!seeded.empty() && seeded.front().phase == Begin && seeded.front().id == "cl:s:m-u1" &&
+                  seeded.front().task == L"Refactor" && seeded.back().phase == Done &&
+                  seeded.back().id == "cl:s:m-u1",
+              "Mid-turn attach keeps the Claude prompt ID");
+        check(seeded.back().reported.total == 15, "Mid-turn attach keeps the turn's earlier usage");
+        auto unseen = attach({tool("n-a1", "n-u1", "nm1", 4), result("n-r1", "n-a1")},
+                             {tool("n-a2", "n-r1", "nm2", 6)});
+        check(!unseen.empty() && unseen.front().id == "cl:s:n-a2",
+              "Mid-turn attach without the prompt in the tail keeps the fallback ID");
+        auto ended = attach({user("e-u1", "", "Done task"), said("e-a1", "e-u1", "em1", "end_turn", "ok", 1)},
+                            {user("e-u2", "e-a1", "New task"), said("e-a2", "e-u2", "em2", "end_turn", "fine", 1)});
+        check(!ended.empty() && ended.front().id == "cl:s:e-u2", "A finished seeded turn never resumes");
+    }
+}
 int selfTest() {
     ofstream report("selftest.txt");
     auto check = [&](bool valid, const char *test) {
@@ -579,6 +708,7 @@ int selfTest() {
             check(timeline.rows.size()==1 && timeline.rows.front().text==L"Visible","Claude public progress excludes thinking, tools, children and result");
             check(history.trail.rows.size()==1 && history.trail.rows.front().text==L"Visible" && history.body==L"Result","Claude replay matches live narration");
         }
+        testClaudeTurns(check);
         integrated::Reply r;
         r.session="one";
         r.read(parse(R"({"type":"session_meta","payload":{"id":"one"}})"),false,"cx:a");

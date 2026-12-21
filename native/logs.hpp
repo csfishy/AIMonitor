@@ -135,6 +135,24 @@ bool has(const J &arr, const S &type) {
             return true;
     return false;
 }
+// One rule for the live reader, the history scan and the result reader: a
+// typed request, never a tool result, metadata, compact summary or system prompt.
+bool typedRecord(const J &r, const J &content, bool child = false) {
+    return !flag(r, "isMeta") && !flag(r, "isCompactSummary") && !r.contains("toolUseResult") &&
+           !has(content, "tool_result") && str(r, "promptSource") != "system" &&
+           (child || str(field(r, "origin"), "kind", "human") == "human");
+}
+bool interruption(const W &text) {
+    return text.starts_with(L"[Request interrupted by user");
+}
+// Local command output and injected notices never start or name a turn.
+bool injected(const W &text) {
+    return text.starts_with(L"<local-command-") || text.starts_with(L"<task-notification") ||
+           text.starts_with(L"<system-reminder");
+}
+bool claudeFailure(const J &r, const S &stop) {
+    return flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
+}
 using Tasks = map<S, TaskRow>;
 map<S, S> parents;
 // Complete scans only. The panel also publishes a partial preview while loading.
@@ -316,7 +334,12 @@ struct Reader {
     TaskRow turn;
     map<S, Tokens> costs;
     map<S, S> ancestry;
+    set<S> looping; // History only: records after which the current turn continues.
     Tasks *tasks = nullptr;
+    // A live Claude reader attached to an existing file replays its recent tail
+    // through a history reader, so a turn already in progress keeps its real ID.
+    shared_ptr<Tasks> seedTasks;
+    shared_ptr<Reader> seed;
     fs::path transcript;
     bool waiting = false, approval = false;
     W promptQuestion;
@@ -386,7 +409,44 @@ struct Reader {
             ++changeId;
         emit(move(e));
     }
+    // Replay the tail before the attach point through a history reader once.
+    void primeClaude(const S &line) {
+        if (line.find("\"uuid\"") == S::npos)
+            return;
+        if (!seed) {
+            seedTasks = make_shared<Tasks>();
+            seed = make_shared<Reader>();
+            seed->claude = true;
+            seed->tasks = seedTasks.get();
+        }
+        try {
+            seed->line(line);
+        } catch (...) {
+        }
+    }
+    // A turn that began before the attach point keeps its prompt UUID, so the
+    // pet, the result reader and the history ledger all name the same turn.
+    // Only a turn whose prompt lies inside the replayed tail qualifies.
+    bool resumeSeeded(const S &parent, const S &root, LL at) {
+        if (!seed || !pending.empty() || child || !live)
+            return false;
+        auto found = seed->ancestry.find(parent);
+        if (found == seed->ancestry.end() || found->second.empty())
+            return false;
+        auto it = seedTasks->find(found->second);
+        if (it == seedTasks->end() || it->second.end || it->second.prompt.empty())
+            return false;
+        auto prior = it->second; // start() releases the seed
+        auto spent = seed->costs;
+        start("cl:" + threadId + ":" + prior.id, root, prior.began ? prior.began : at, false, prior.prompt);
+        turn.used = prior.used;
+        turn.known = prior.known;
+        costs = move(spent);
+        return true;
+    }
     void start(S id, S parent, LL at, bool mid = false, W prompt = {}) {
+        seed.reset();
+        seedTasks.reset();
         if (!id.empty() && turn.id == id)
             return;
         // Only explicit interruption events produce a Stopped card.
@@ -659,6 +719,8 @@ struct Reader {
         S uuid = str(r, "uuid");
         if (uuid.empty() || (!child && flag(r, "isSidechain")))
             return;
+        if (seed && !active && !tasks)
+            seed->anthropic(r, type, at); // keep the replayed lineage current until a turn starts
         threadId = str(r, "sessionId", threadId);
         if (live && !child) {
             if (originalDirectory.empty())
@@ -704,21 +766,27 @@ struct Reader {
         if (tasks) {
             if (!ancestry.count(parent))
                 group = turn.id;
-            if (type == "user" && !flag(r, "isMeta") && !flag(r, "isCompactSummary") &&
-                !r.contains("toolUseResult") && !has(c, "tool_result") && str(r, "promptSource") != "system" &&
-                str(field(r, "origin"), "kind", "human") == "human") {
+            // The live reader treats a request typed during a tool loop as
+            // guidance for the running turn. History must keep the same boundary.
+            const bool inLoop = looping.contains(parent);
+            bool prompt = false;
+            if (type == "user" && typedRecord(r, c)) {
                 W text = excerpt(c);
                 if (text.empty() && c.is_array() && !c.empty())
                     text = L"Attachment";
-                if (text.starts_with(L"[Request interrupted by user")) {
+                if (interruption(text)) {
                     if (!group.empty()) {
                         auto &t = (*tasks)[group];
                         t.failed = true;
                         t.end = at;
                         t.waiting = false;
                     }
-                } else if (!text.empty() && !text.starts_with(L"<local-command-") &&
-                           !text.starts_with(L"<task-notification") && !text.starts_with(L"<system-reminder")) {
+                } else if (!text.empty() && !injected(text) && inLoop && !group.empty() &&
+                           tasks->contains(group) && !tasks->at(group).end) {
+                    prompt = true;
+                    looping.insert(uuid);
+                } else if (!text.empty() && !injected(text)) {
+                    prompt = true;
                     group = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
@@ -750,12 +818,17 @@ struct Reader {
                     t.waiting = has(c, "tool_use") && any_of(c.begin(), c.end(), [](auto &b) {
                                     return str(b, "name") == "AskUserQuestion";
                                 });
-                    t.failed = flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" ||
-                               stop == "error";
+                    t.failed = claudeFailure(r, stop);
                     if (t.failed || stop == "end_turn" || stop == "stop_sequence")
                         t.end = at;
+                    else
+                        looping.insert(uuid); // a non-terminal assistant record continues the turn
                 }
+            } else if (type == "user" && (has(c, "tool_result") || r.contains("toolUseResult"))) {
+                looping.insert(uuid);
             }
+            if (!prompt && inLoop && type != "assistant")
+                looping.insert(uuid); // attachments and progress records inside the loop
             if (type == "user" && !group.empty() && has(c, "tool_result"))
                 (*tasks)[group].waiting = false;
             if (bill && !group.empty()) {
@@ -819,7 +892,7 @@ struct Reader {
             return;
         auto stop = str(m, "stop_reason");
         bool end = stop == "end_turn" || stop == "stop_sequence";
-        bool error = flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
+        bool error = claudeFailure(r, stop);
         if (!active) {
             if (pending.empty() && (end || error || costs.contains(claudeMessageId(r, m, uuid))))
                 return;
@@ -828,8 +901,10 @@ struct Reader {
             S root = child ? parents[threadId] : "";
             if (child && root.empty())
                 return;
-            start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty());
-            pending.clear();
+            if (!resumeSeeded(parent, root, at)) {
+                start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty());
+                pending.clear();
+            }
         }
         if (tasks && !group.empty() && group != turn.id)
             return;
@@ -1442,6 +1517,17 @@ struct Watch {
                     if (f.eof() || uintmax_t(f.tellg()) > t.offset)
                         break;
                     r.primeCodex(line);
+                }
+                f.clear();
+            }
+            if (cl && !r.child && t.offset) {
+                f.seekg(t.offset > 4000000 ? t.offset - 4000000 : 0);
+                if (t.offset > 4000000)
+                    getline(f, line); // incomplete first record
+                while (f.tellg() >= 0 && uintmax_t(f.tellg()) < t.offset && getline(f, line)) {
+                    if (f.eof() || uintmax_t(f.tellg()) > t.offset)
+                        break;
+                    r.primeClaude(line);
                 }
                 f.clear();
             }

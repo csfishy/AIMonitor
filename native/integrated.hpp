@@ -68,13 +68,12 @@ struct Reply {
             if (type == "custom-title") name = wide(str(row,"customTitle"));
             auto &m = field(row,"message");
             auto &content = field(m,"content");
-            if (type == "user" && !flag(row,"isMeta") && !flag(row,"isCompactSummary") &&
-                !logs::has(content,"tool_result") && !row.contains("toolUseResult") &&
-                str(row,"promptSource") != "system" && str(field(row,"origin"),"kind","human") == "human") {
+            if (type == "user" && logs::typedRecord(row,content)) {
                 auto text = logs::excerpt(content);
                 auto id = "cl:" + session + ":" + str(row,"uuid");
-                if (text.starts_with(L"[Request interrupted by user")) active.clear();
-                else if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image"))))
+                if (logs::interruption(text)) active.clear();
+                else if (!logs::injected(text) &&
+                         (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))))
                 {
                     if(active!=id) building={};
                     active = id;
@@ -82,8 +81,10 @@ struct Reply {
                 }
             }
             if (type != "assistant") return;
-            if (flag(row,"isApiErrorMessage")) { active.clear(); return; }
             auto stop = str(m,"stop_reason");
+            // A failed turn has no final answer. Never let its error close
+            // with the reply of the next request.
+            if (logs::claudeFailure(row,stop)) { active.clear(); building={}; return; }
             if (stop != "end_turn" && stop != "stop_sequence") {
                 if(!active.empty() && (wanted.empty() || active==wanted))
                     building.add(isoTime(str(row,"timestamp")),logs::narration(row,true));
@@ -91,7 +92,7 @@ struct Reply {
             }
             if (wanted.empty() || active == wanted) {
                 body = textOnly(field(m,"content"));
-                prompt = pendingPrompt;
+                prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 trail=move(building);
                 building={};
                 resultId = active;
@@ -219,9 +220,18 @@ bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned jo
         }
     }
 }
+// Tool results carry most of a Claude transcript's bytes, and Reply::read
+// ignores them. Skip them, and records of other sessions, before parsing.
+// An escaped quote inside typed text cannot form the bare key.
+bool claudeRelevant(const S &line, const S &session) {
+    return !line.empty() && line.find("\"toolUseResult\"") == S::npos &&
+           (session.empty() || line.find(session) != S::npos);
+}
 Reply fetch(Event e, set<S> sessions, unsigned job) {
     auto check = [&] { if (!running || ticket != job) throw 0; };
-    auto wanted = e.phase == Done && !e.id.starts_with("rest:") ? e.id : S{};
+    // Every finished turn reads its own reply. A failed or stopped turn has
+    // none, and must never borrow the previous turn's answer.
+    auto wanted = !e.id.starts_with("rest:") ? e.id : S{};
     if (!e.conversation.empty() && !e.conversation.starts_with("local_") && !e.id.starts_with("rest:")) sessions = {e.conversation};
     Reply best;
     if (!e.who) {
@@ -274,7 +284,8 @@ Reply fetch(Event e, set<S> sessions, unsigned job) {
             result.session = id;
             if (!logs::visitLines(path,[&](const S &s) {
                 check();
-                if (!s.empty()) result.read(parse(s),e.who,wanted);
+                if (!claudeRelevant(s,id)) return;
+                result.read(parse(s),e.who,wanted);
             })) return;
             if (result.match || (!best.match && (!result.name.empty() || !result.context.model.empty()))) {
                 best = move(result);
@@ -1372,6 +1383,13 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
         vector<DWORD>().swap(p.image.pixels);
     }
     if(initial && !reply.name.empty()) title=reply.name;
+    if(initial && !reply.match && !source.id.starts_with("rest:") && reply.body.empty()) {
+        // A failed or stopped turn has no final reply of its own. Show what the
+        // companion reported, never the answer of a neighbouring turn.
+        reply.body=source.summary.empty()?
+            tr(L"This task ended without a reply.",L"這項任務沒有留下回覆。"):source.summary;
+        if(reply.prompt.empty()) reply.prompt=source.task;
+    }
     if(initial && !reply.match && source.id.starts_with("rest:")) {
         // Do not label another task's prompt as the latest reply on read failure.
         pages.insert(pages.begin(),{source.id,source.conversation,{},{}});
@@ -1465,7 +1483,7 @@ void load(pets::Pet &p) {
     auto ids=store.sessions(key);
     if(!session.empty() && !session.starts_with("local_")) ids.insert(session);
     buildPages(source,ids);
-    if(!turn.starts_with("rest:") && source.phase==Done) {
+    if(!turn.starts_with("rest:")) {
         auto it=find_if(pages.begin(),pages.end(),[](auto &page){return page.id==turn;});
         if(it==pages.end()) pages.insert(pages.begin(),{turn,session,p.e.task,subtitle});
         else indexNow=int(it-pages.begin());
