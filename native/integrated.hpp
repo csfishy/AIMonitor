@@ -61,6 +61,34 @@ struct Reply {
     S session, active, delegated;
     W candidate;
     bool header{}, headerSeen{}, match{};
+    // Claude can log one assistant message (one message.id) as several lines,
+    // one per content block. The final answer is all public text of the last
+    // message, in order. A replayed line replaces itself; a cumulative line
+    // replaces its prefix. Earlier messages of the tool loop never join it.
+    S answerId;
+    vector<pair<S, W>> parts;
+    void collect(const J &row, const J &m) {
+        auto id = str(m,"id");
+        if (id.empty()) id = str(row,"requestId");
+        auto uuid = str(row,"uuid");
+        if (id.empty() || id != answerId) { parts.clear(); answerId = id; }
+        auto text = textOnly(field(m,"content"));
+        if (text.empty()) return;
+        for (auto &p : parts)
+            if (!uuid.empty() && p.first == uuid) { p.second = move(text); return; }
+        auto joined = answer();
+        if (!joined.empty() && text.starts_with(joined)) { parts = {{uuid, move(text)}}; return; }
+        if (!parts.empty() && parts.back().second == text) return;
+        parts.emplace_back(uuid, move(text));
+    }
+    W answer() const {
+        W out;
+        for (auto &p : parts) {
+            if (!out.empty()) out += L"\n";
+            out += p.second;
+        }
+        return out;
+    }
     void read(const J &row, bool claude, const S &wanted) {
         auto type = str(row,"type");
         if (claude) {
@@ -75,12 +103,13 @@ struct Reply {
                 else if (!logs::injected(text) &&
                          (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))))
                 {
-                    if(active!=id) building={};
+                    if(active!=id) { building={}; parts.clear(); answerId.clear(); }
                     active = id;
-                    pendingPrompt = textOnly(content);
+                    pendingPrompt = logs::commandPrompt(textOnly(content));
                 }
             }
             if (type != "assistant") return;
+            collect(row,m);
             auto stop = str(m,"stop_reason");
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
@@ -91,7 +120,8 @@ struct Reply {
                 return;
             }
             if (wanted.empty() || active == wanted) {
-                body = textOnly(field(m,"content"));
+                body = answer();
+                if (body.empty()) body = textOnly(field(m,"content"));
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 trail=move(building);
                 building={};

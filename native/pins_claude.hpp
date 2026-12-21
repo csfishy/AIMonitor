@@ -17,6 +17,9 @@ struct Snapshot {
     vector<S> ordered;
     set<S> skipped; // Unreadable files can neither add nor remove their own pin.
     bool valid = false, online = false;
+    // More than one account/workspace folder and no unique evidence for one.
+    bool ambiguous = false;
+    int scopes = 0;
     S version;
 };
 
@@ -123,16 +126,21 @@ struct Cache {
         Meta meta;
     };
     map<fs::path, Entry> records;
-    bool scan(const fs::path &dir, Snapshot &out) {
+    // Desktop keeps one account/workspace folder per signed-in scope, and an
+    // old folder may remain after signing out. Only one scope is read per scan:
+    // the only one present, the one a verified live Desktop session (hosts)
+    // belongs to, or the one the user chose (prefer, a hashed tag). Folder
+    // times, names and titles are never evidence. Without a unique answer the
+    // scan fails (ambiguous), so no other account's pins or aliases are mixed in.
+    bool scan(const fs::path &dir, Snapshot &out, const set<S> &hosts = {}, const S &prefer = {}) {
         out.meta.clear();
         out.skipped.clear();
         out.ordered.clear();
         out.valid = false;
-        set<fs::path> found;
-        size_t budget = 128 * 1024 * 1024;
-        S scope;
-        vector<Meta> meta;
-        set<S> skipped;
+        out.ambiguous = false;
+        out.scopes = 0;
+        map<S, vector<pair<fs::path, S>>> scopes;
+        size_t files = 0;
         for (const auto &a : fs::directory_iterator(dir)) {
             if (!directory(a.path(), true))
                 continue;
@@ -147,11 +155,44 @@ struct Cache {
                     auto id = utf(file.stem().wstring());
                     if (!localId(id))
                         continue;
-                    // Check scope before opening the file. Even a malformed file in another
-                    // workspace must not let aliases or pins from two owners get mixed.
-                    if (owner.empty() || (!scope.empty() && scope != owner) || found.size() >= 16384)
+                    if (owner.empty() || ++files > 16384)
                         return false;
-                    scope = owner;
+                    scopes[owner].emplace_back(file, id);
+                }
+            }
+        }
+        out.scopes = int(scopes.size());
+        S scope;
+        if (scopes.size() == 1)
+            scope = scopes.begin()->first;
+        else if (scopes.size() > 1) {
+            set<S> proven;
+            for (const auto &[owner, list] : scopes)
+                for (const auto &item : list)
+                    if (hosts.contains(canonical(item.second)))
+                        proven.insert(owner);
+            if (proven.size() == 1)
+                scope = *proven.begin();
+            else if (proven.empty() && !prefer.empty()) {
+                for (const auto &[owner, list] : scopes)
+                    if (updates::hash(owner) == prefer)
+                        scope = owner;
+            }
+            if (scope.empty()) {
+                out.ambiguous = true;
+                records.clear(); // never keep another scope's parsed metadata
+                return false;
+            }
+        }
+        set<fs::path> found;
+        size_t budget = 128 * 1024 * 1024;
+        vector<Meta> meta;
+        set<S> skipped;
+        for (const auto &[owner, list] : scopes) {
+            if (owner != scope)
+                continue;
+            for (const auto &[file, id] : list) {
+                {
                     found.insert(file);
                     try {
                         // A replace can preserve both file length and timestamp.
@@ -258,8 +299,22 @@ inline bool desktop(S &version, Handle *lifetime = nullptr) {
     return false;
 }
 
+// Desktop sessions that are running now, from the Claude Code session
+// registry: a Desktop entrypoint, a well-formed host ID, and a live process
+// whose start time matches the entry. A reused PID or a stale file proves nothing.
+inline set<S> liveHosts() {
+    set<S> hosts;
+    nav::cl::scan([&](DWORD pid, const J &j) {
+        if (!j.is_object() || val(j, "pid") != LL(pid) || !nav::cl::desktopEntry(str(j, "entrypoint")))
+            return;
+        auto host = nav::cl::hostFrom(j);
+        if (!host.empty() && nav::cl::probe(pid, 0, val(j, "startedAt")) == nav::cl::Life::Alive)
+            hosts.insert(canonical(host));
+    });
+    return hosts;
+}
 inline atomic<LL> verifyAt{0};
-inline Snapshot read(bool includePins, const set<S> &cached = {}) {
+inline Snapshot read(bool includePins, const set<S> &cached = {}, const S &prefer = {}) {
     static mutex access;
     static Validation validation;
     static Cache cache;
@@ -268,7 +323,8 @@ inline Snapshot read(bool includePins, const set<S> &cached = {}) {
     try {
         s.online = desktop(s.version);
         auto root = dataPath();
-        if (!root.empty() && cache.scan(root / L"claude-code-sessions", s) && includePins && s.online) {
+        if (!root.empty() && cache.scan(root / L"claude-code-sessions", s, s.online ? liveHosts() : set<S>{}, prefer) &&
+            includePins && s.online) {
             s.valid = validation.validate(s, ms(), cached);
             verifyAt = !s.valid && validation.firstEmpty >= 0 ? validation.firstEmpty + 10000 : 0;
             return s;

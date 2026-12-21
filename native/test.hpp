@@ -118,6 +118,59 @@ void testClaudeQuota(auto &check) {
               merge(interrupted, c, now + 900).missingFiveCount == 1 &&
               merge(second, failed, now + 900).missingFiveCount == 0,
           "Claude 14 three consecutive omissions over fifteen minutes and reset on recovery");
+    // #12-3: a usage response that reports neither period is a success, not a failure.
+    auto silent = claudeQuota(parse(R"({"five_hour":null,"seven_day":null})"));
+    check(!silent.error && silent.period[0].state == LimitState::NotReported && silent.period[0].left == -1 &&
+              silent.period[1].state == LimitState::NotReported && silent.period[1].left == -1 &&
+              claudeQuota(parse(R"({"type":"error"})")).error == 1,
+          "Claude 18 successful response without periods is not an error");
+    auto silentMerge = merge(prior, silent, now);
+    check(!silentMerge.error && silentMerge.period[0].left == -1 && silentMerge.period[1].left == -1,
+          "Claude 18 successful silence never revives an older API value");
+    // #11: Desktop reports one period at a time; neither arrival order erases the other.
+    Quota dFive{}, dWeek{};
+    dFive.period[0] = {30, 0};
+    dWeek.period[1] = {55, now + 86400};
+    for (bool fiveFirst : {true, false}) {
+        auto one = merge(cached, fiveFirst ? dFive : dWeek, now + 10, true);
+        auto both = merge(one, fiveFirst ? dWeek : dFive, now + 30, true);
+        check(both.error == 4 && both.period[0].left == 30 && both.period[0].state == LimitState::Value &&
+                  both.period[0].source == LimitSource::Desktop && both.period[1].left == 55 &&
+                  both.period[1].state == LimitState::Value && both.period[1].source == LimitSource::Desktop,
+              fiveFirst ? "Claude 19 Desktop five-hour then weekly keeps both"
+                        : "Claude 19 Desktop weekly then five-hour keeps both");
+        auto later = merge(both, failed, now + 30 + desktopFresh + 1);
+        check(later.period[0].left == -1 && later.period[1].state == LimitState::Cached && later.period[1].left == 55,
+              "Claude 20 a stale Desktop reading without reset expires, one with reset becomes cache");
+        auto within = merge(both, failed, now + 10 + desktopFresh);
+        check(within.period[0].state == LimitState::Value && within.period[0].at == now + 10 + 20 * !fiveFirst,
+              "Claude 20 a fresh Desktop reading survives a failed API query unchanged");
+    }
+    {
+        // #11: the rail shows a fresh Desktop reading while the API fails; never a cache.
+        auto keep0 = quotas[0], keep1 = quotas[1];
+        const LL t = epoch();
+        Quota live{};
+        live.error = 2;
+        live.at = t;
+        live.period[0] = {41, t + 3600, LimitState::Value, t - 5, LimitSource::Desktop};
+        live.period[1] = {70, t + 86400, LimitState::Cached, t - 900, LimitSource::Api};
+        quotas[1] = live;
+        check(tokenbar::quotaDial(1) == tokenbar::Dial{0, 41}, "Claude 21 rail shows a fresh Desktop fallback");
+        quotas[1].period[0].at = t - desktopFresh - 1;
+        check(tokenbar::quotaDial(1).period < 0, "Claude 21 rail hides a stale Desktop reading and a cache");
+        quotas[1].period[1] = {70, t + 86400, LimitState::Value, t - 5, LimitSource::Desktop};
+        check(tokenbar::quotaDial(1) == tokenbar::Dial{1, 70}, "Claude 21 rail falls back to a fresh weekly reading");
+        quotas[1].period[1] = {70, t + 86400, LimitState::Value, t - 5, LimitSource::Api};
+        check(tokenbar::quotaDial(1).period < 0, "Claude 21 an API value under a failed query is not shown live");
+        Quota codex{};
+        codex.at = t;
+        codex.period[0] = {64, t + 3600, LimitState::Value, t, LimitSource::Api};
+        quotas[0] = codex;
+        check(tokenbar::quotaDial(0) == tokenbar::Dial{0, 64}, "Codex rail unchanged by the Desktop rule");
+        quotas[0] = keep0;
+        quotas[1] = keep1;
+    }
     auto saved = quotas[1];
     auto lang = pref.lang;
     auto render = [](Quota q, const wchar_t *file) {
@@ -346,6 +399,85 @@ void testClaudeDesktopDetection(auto &check) {
         gpt.observe(nullptr,0,Page::Unknown,true,true,false,4000,emit);
         check(events.size()==6 && events.back().target.kind==nav::Kind::ChatGPT,"ChatGPT needs no Claude route");
     }
+    {
+        // #4: one stale or flickering Code marker must not split one chat into two companions.
+        chat::State flicker;
+        vector<Event> events;
+        auto emit=[&](Event e){events.push_back(move(e));};
+        flicker.observe(nullptr,1,Page::Chat,false,true,false,100,emit);
+        flicker.observe(nullptr,1,Page::Other,false,true,false,450,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,true,false,800,emit);
+        flicker.observe(nullptr,1,Page::Other,false,true,false,1150,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,false,true,1500,emit);
+        flicker.observe(nullptr,1,Page::Chat,false,false,true,1850,emit);
+        check(events.size()==2 && events[0].phase==Begin && events[1].phase==ChatEnd && events[1].id==events[0].id &&
+              events[1].duration==1400,"A single Code marker does not retire or restart a Claude chat");
+        chat::State unknown;
+        unknown.observe(nullptr,1,Page::Unknown,false,true,false,100,emit);
+        unknown.observe(nullptr,1,Page::Unknown,false,true,false,450,emit);
+        check(events.size()==2,"Claude waits for a Chat signal before starting a UIA companion");
+        chat::ClaudePage korean, simplified;
+        korean.selected(L"채팅");
+        simplified.selected(L"对话");
+        chat::ClaudePage code;
+        code.selected(L"코드");
+        check(korean.mode()==Page::Chat && simplified.mode()==Page::Chat && code.mode()==Page::Other,
+              "Claude tab names in Korean and Simplified Chinese");
+    }
+}
+// #12-4 and #12-5, synthetic transcripts only.
+void testClaudeReplyText(auto &check) {
+    auto said = [](S uuid, S id, S stop, S text) {
+        J row{{"type", "assistant"}, {"uuid", uuid}, {"sessionId", "t"},
+              {"message", {{"id", id}, {"content", J::array({{{"type", "text"}, {"text", text}}})}}}};
+        row["message"]["stop_reason"] = stop.empty() ? J(nullptr) : J(stop);
+        return row;
+    };
+    auto asked = [](S uuid, J content) {
+        return J{{"type", "user"}, {"uuid", uuid}, {"sessionId", "t"}, {"message", {{"content", content}}}};
+    };
+    auto tool = J{{"type", "assistant"}, {"uuid", "a0"}, {"sessionId", "t"},
+                  {"message", {{"id", "m0"}, {"stop_reason", "tool_use"},
+                               {"content", J::array({{{"type", "text"}, {"text", "Checking files"}},
+                                                     {{"type", "tool_use"}, {"id", "x"}, {"name", "Read"}}})}}}};
+    integrated::Reply split;
+    split.session = "t";
+    for (auto &row : {asked("u1", "Summarize"), tool, said("a1", "m1", "", "Part one."), said("a1", "m1", "", "Part one."),
+                      said("a2", "m1", "", "Part two."), said("a3", "m1", "end_turn", "Part three.")})
+        split.read(row, true, "cl:t:u1");
+    check(split.match && split.body == L"Part one.\nPart two.\nPart three.",
+          "Claude answer keeps every line of the final message once, without tool-loop text");
+    integrated::Reply growing;
+    growing.session = "t";
+    for (auto &row : {asked("u1", "Go"), said("b1", "m2", "", "Hello"), said("b2", "m2", "end_turn", "Hello world")})
+        growing.read(row, true, "cl:t:u1");
+    check(growing.body == L"Hello world", "Claude cumulative message lines are not repeated");
+    check(logs::commandPrompt(L"<command-name>/review</command-name>\n<command-message>review</command-message>\n"
+                              L"<command-args>PR 13</command-args>") == L"/review PR 13" &&
+              logs::commandPrompt(L"<command-message>init</command-message>") == L"/init" &&
+              logs::commandPrompt(L"<command-name></command-name>") == L"/…" &&
+              logs::commandPrompt(L"Plain request") == L"Plain request",
+          "Slash command markup becomes a readable prompt");
+    S command = "<command-name>/review</command-name><command-message>review</command-message><command-args>13</command-args>";
+    integrated::Reply slash;
+    slash.session = "t";
+    for (auto &row : {asked("c1", command), said("d1", "m3", "end_turn", "Reviewed")})
+        slash.read(row, true, "cl:t:c1");
+    check(slash.match && slash.prompt == L"/review 13", "Result window shows the slash command, not its markup");
+    logs::Tasks tasks;
+    logs::Reader history, live;
+    history.claude = true;
+    history.tasks = &tasks;
+    live.claude = live.live = true;
+    vector<Event> events;
+    live.emit = [&](Event e) { events.push_back(move(e)); };
+    for (auto &row : {asked("c1", command), said("d1", "m3", "end_turn", "Reviewed")}) {
+        history.line(row.dump());
+        live.line(row.dump());
+    }
+    check(tasks.size() == 1 && tasks.begin()->second.prompt == L"/review 13" && !events.empty() &&
+              events.front().phase == Begin && events.front().id == "cl:t:c1" && events.front().task == L"/review 13",
+          "History and live companions name a slash command turn the same way");
 }
 int selfTest() {
     ofstream report("selftest.txt");
@@ -492,6 +624,7 @@ int selfTest() {
           "Claude metadata");
     check(nav::testClaude(), "Claude routing");
     testClaudeDesktopDetection(check);
+    testClaudeReplyText(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
     check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==

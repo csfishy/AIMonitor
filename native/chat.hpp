@@ -20,9 +20,10 @@ struct ClaudePage {
         other |= p==Page::Other;
     }
     void selected(const W &name) {
-        if(name==L"chat" || name==L"聊天" || name==L"對話" || name==L"チャット") chat=true;
+        if(name==L"chat" || name==L"聊天" || name==L"對話" || name==L"对话" || name==L"チャット" ||
+           name==L"채팅") chat=true;
         if(name==L"code" || name==L"claude code" || name==L"cowork" ||
-           name==L"程式碼" || name==L"代码" || name==L"コード") other=true;
+           name==L"程式碼" || name==L"代码" || name==L"コード" || name==L"코드") other=true;
     }
     void button(const W &name) {
         if(name==L"runs on: local" || name==L"執行位置：本機" || name==L"在本機執行") other=true;
@@ -32,7 +33,7 @@ struct ClaudePage {
 struct State {
     S id;
     LL start = 0, idle = 0, seen = 0;
-    int who = 0;
+    int who = 0, others = 0;
     template<class Emit> void observe(HWND w,int provider,Page mode,bool composer,bool stop,bool send,LL now,Emit emit) {
         who=provider;
         auto detach=[&] {
@@ -41,10 +42,15 @@ struct State {
             idle=0;
         };
         if(who && mode==Page::Other) {
-            // A tab switch is not a successful chat completion.
-            detach();
+            // A tab switch is not a successful chat completion. Code signals
+            // never start a chat, but a running chat retires only after two
+            // consecutive Code observations, so one stale or flickering marker
+            // cannot split one chat into two companions.
+            idle=0;
+            if(++others>=2) detach();
             return;
         }
+        others=0;
         if((who ? mode!=Page::Chat : !composer) || (!send && !stop)) {
             idle=0;
             if(now-seen>15000) detach();

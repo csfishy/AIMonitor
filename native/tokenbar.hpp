@@ -15,15 +15,16 @@ struct Dial {
     int period = -1, left = -1;
     bool operator==(const Dial &) const = default;
 };
-// Prefer the current five-hour window, including idle and exhausted readings.
+// Prefer the current five-hour window, including idle and exhausted readings,
+// then the weekly one. A fresh Desktop reading counts even while the API query
+// fails: the panel shows the same value with its source. Cached values do not.
 Dial quotaDial(int who) {
     const auto &q = quotas[who];
-    if (!q.error) {
-        for (int i : {0, 1}) {
-            const auto &v = q.period[i];
-            if (v.left >= 0 && v.state != LimitState::Cached)
-                return {i, min(v.left, 100)};
-        }
+    const LL now = epoch();
+    for (int i : {0, 1}) {
+        const auto &v = q.period[i];
+        if (freshPeriod(v, now) && (!q.error || v.source == LimitSource::Desktop))
+            return {i, min(v.left, 100)};
     }
     return {};
 }

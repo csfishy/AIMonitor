@@ -150,6 +150,35 @@ bool injected(const W &text) {
     return text.starts_with(L"<local-command-") || text.starts_with(L"<task-notification") ||
            text.starts_with(L"<system-reminder");
 }
+// A slash command is logged as <command-name>/x</command-name>
+// <command-message>…</command-message><command-args>…</command-args>.
+// Show it as "/x args". Other text is returned unchanged.
+W commandPrompt(const W &text) {
+    if (!text.starts_with(L"<command-"))
+        return text;
+    auto tag = [&](wstring_view name) -> W {
+        W open = L"<" + W(name) + L">", close = L"</" + W(name) + L">";
+        auto a = text.find(open);
+        if (a == W::npos)
+            return {};
+        a += open.size();
+        auto b = text.find(close, a);
+        if (b == W::npos)
+            return {};
+        auto v = text.substr(a, b - a);
+        auto first = v.find_first_not_of(L" \t\r\n"), last = v.find_last_not_of(L" \t\r\n");
+        return first == W::npos ? W{} : v.substr(first, last - first + 1);
+    };
+    W name = tag(L"command-name");
+    if (name.empty())
+        name = tag(L"command-message");
+    if (name.empty() || name.find(L'<') != W::npos)
+        return L"/…";
+    if (!name.starts_with(L"/"))
+        name = L"/" + name;
+    W args = tag(L"command-args");
+    return args.empty() || args.find(L'<') != W::npos ? name : name + L" " + args;
+}
 bool claudeFailure(const J &r, const S &stop) {
     return flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
 }
@@ -327,6 +356,7 @@ struct Reader {
     bool copying = false;
     set<S> inheritedTurns;
     S threadId, shape, msg, pending, counterTurn;
+    W pendingPrompt; // The readable form of the slash command in pending.
     W result, originalDirectory;
     S entrypoint;
     LL started = 0;
@@ -793,7 +823,7 @@ struct Reader {
                     group = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
-                    t.prompt = text;
+                    t.prompt = commandPrompt(text);
                     t.promptOffset = lineOffset;
                     t.session = threadId;
                     t.began = at;
@@ -869,6 +899,7 @@ struct Reader {
             }
             if (text.starts_with(L"<command-")) {
                 pending = uuid;
+                pendingPrompt = commandPrompt(text);
                 return;
             }
             if (text.starts_with(L"<task-notification") || text.starts_with(L"<system-reminder") ||
@@ -906,7 +937,8 @@ struct Reader {
             if (!resumeSeeded(parent, root, at)) {
                 if (pending.empty() && (end || error || costs.contains(claudeMessageId(r, m, uuid))))
                     return;
-                start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty());
+                start("cl:" + threadId + ":" + (pending.empty() ? uuid : pending), root, at, pending.empty(),
+                      pending.empty() ? W{} : pendingPrompt);
                 pending.clear();
             }
         }

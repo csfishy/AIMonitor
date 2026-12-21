@@ -202,8 +202,12 @@ Quota claudeQuota(const J &j) {
     Quota q;
     q.at = epoch();
     q.error = 1;
-    if (!j.is_object() || j.empty())
+    // A response without either period is not a usage response. A usage
+    // response that lists both periods as absent or null is a success that
+    // reports nothing, and must not bring back an older API value.
+    if (!j.is_object() || (!j.contains("five_hour") && !j.contains("seven_day")))
         return q;
+    q.error = 0;
     for (int i = 0; i < 2; ++i) {
         auto &u = field(j, i ? "seven_day" : "five_hour");
         auto &used = field(u, "utilization");
@@ -220,7 +224,6 @@ Quota claudeQuota(const J &j) {
         v.state = raw == 0 && emptyReset ? LimitState::Idle : LimitState::Value;
         v.left = int(floor(100 - clamp(raw, 0., 100.)));
         v.reset = isoTime(str(u, "resets_at"));
-        q.error = 0;
     }
     return q;
 }
@@ -296,6 +299,17 @@ void refresh(int who) {
         });
     }).detach();
 }
+// Desktop is read about every 20 seconds while its usage text is visible.
+constexpr LL desktopFresh = 300;
+// A period the rail may draw: a current reading from the API or from Desktop.
+// Cached, unreported and expired periods are not shown as a live dial.
+bool freshPeriod(const Limit &v, LL now) {
+    if (v.left < 0 || (v.state != LimitState::Value && v.state != LimitState::Idle))
+        return false;
+    if (v.source == LimitSource::Desktop)
+        return v.at > 0 && now >= v.at && now - v.at <= desktopFresh && (!v.reset || v.reset > now);
+    return true;
+}
 // Merge one observation without touching the live UI or the history files.
 // A successful partial response is authoritative, even if the previous value has time left.
 bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
@@ -327,6 +341,14 @@ bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
             continue;
         const auto &previous = old.period[i];
         LL acquired = previous.at ? previous.at : old.at;
+        // Desktop reports one period at a time. A recent Desktop reading of the
+        // other period stays current instead of turning into an expired cache.
+        if (previous.source == LimitSource::Desktop && previous.state == LimitState::Value &&
+            previous.left >= 0 && acquired > 0 && now >= acquired && now - acquired <= desktopFresh &&
+            (!previous.reset || previous.reset > now)) {
+            v = previous;
+            continue;
+        }
         bool idle = previous.state == LimitState::Idle ||
                     (previous.state == LimitState::Cached && previous.cachedIdle);
         bool recentIdle = idle && !previous.reset && acquired > 0 && now >= acquired && now - acquired <= 5 * 3600;

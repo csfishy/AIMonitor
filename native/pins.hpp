@@ -88,6 +88,9 @@ struct Store {
     int top = -1, height = 0, detailScale = 100; // Logical pixels. Zero height fits the pin list.
     W monitor;
     bool locked = false, cumulative = false, contrast = false;
+    // A Claude account/workspace the user chose when several exist. Stored only
+    // as a hash of the folder names, never the names themselves.
+    S claudeScope;
     void index() {
         owner.clear();
         for (const auto &[id, link] : links) {
@@ -187,7 +190,8 @@ struct Store {
                  {"monitor", utf(monitor)},
                  {"locked", locked},
                  {"contrast", contrast},
-                 {"cumulative", cumulative}};
+                 {"cumulative", cumulative},
+                 {"claudeScope", claudeScope}};
     }
     void saveLocal() { write(L"pins.json", localJson()); }
     void saveLinks() {
@@ -234,6 +238,9 @@ struct Store {
             locked = flag(prefs, "locked");
             contrast = flag(prefs, "contrast");
             cumulative = flag(prefs, "cumulative");
+            claudeScope = str(prefs, "claudeScope");
+            if (claudeScope.size() > 128)
+                claudeScope.clear();
             const auto &pending = field(prefs, "pendingTurns");
             if (pending.is_object())
                 for (const auto &[key, value] : pending.items())
@@ -468,6 +475,7 @@ struct Store {
 };
 Store store;
 bool busy[2]{}, again[2]{};
+bool claudeAmbiguous = false; // Several Claude accounts and no unique evidence.
 unsigned generation = 0;
 LL dueScan = 0, scanned = 0, nextCodex = 0, emptyCodex = 0;
 atomic<bool> watchStarted = false, watchEnabled = false;
@@ -512,8 +520,13 @@ void apply(codexPins::Snapshot s) {
     }
     state[0] = State::Ready;
 }
+// Interface contract for a future scope picker: tag is updates::hash of the
+// account/workspace folder pair, or empty to rely on live Desktop evidence only.
+// Advancing the generation drops any scan already in flight for the old scope.
+void chooseClaudeScope(S tag);
 void apply(claudePins::Snapshot s) {
     bool linked = false, changed = false;
+    claudeAmbiguous = s.ambiguous;
     const set<S> previous(store.cached[1].begin(), store.cached[1].end());
     const S scope = s.meta.empty() ? S{} : s.meta.front().scope;
     const S tag = scope.empty() ? S{} : updates::hash(scope);
@@ -589,13 +602,14 @@ void fetch(int w) {
     if (!w)
         nextCodex = ms() + 30000;
     bool includePins = w && pref.syncClaudeCodePins;
-    thread([w, gen = generation, includePins, cached = includePins ? store.claudePinIds() : set<S>{}] {
+    thread([w, gen = generation, includePins, cached = includePins ? store.claudePinIds() : set<S>{},
+            prefer = store.claudeScope] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         codexPins::Snapshot codex;
         claudePins::Snapshot claude;
         try {
             if (w)
-                claude = claudePins::read(includePins, cached);
+                claude = claudePins::read(includePins, cached, prefer);
             else
                 codex = codexPins::read();
         } catch (...) {
@@ -621,6 +635,15 @@ void fetch(int w) {
             }
         });
     }).detach();
+}
+void chooseClaudeScope(S tag) {
+    if (tag.size() > 128 || tag == store.claudeScope)
+        return;
+    store.claudeScope = move(tag);
+    store.saveLocal();
+    generation++; // A scan in flight for the previous scope is discarded, then repeated.
+    state[1] = enabled(1) ? State::Loading : State::Off;
+    fetch(1);
 }
 void configure() {
     generation++;
@@ -759,6 +782,9 @@ W status(int w) {
         return tr(L"Checking…", L"正在讀取…");
     if (state[w] == State::Offline)
         return tr(L"Claude offline · cached", L"Claude 未執行，顯示快取");
+    if (w == 1 && state[w] == State::Paused && claudeAmbiguous)
+        return tr(L"Several Claude accounts · open a Desktop Code session to confirm",
+                  L"偵測到多個 Claude 帳戶，請在 Desktop 開啟 Code 工作階段以確認");
     if (state[w] == State::Paused)
         return tr(L"Sync paused · cached", L"同步暫停，保留上次清單");
     if (w == 1)

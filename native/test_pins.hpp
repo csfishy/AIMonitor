@@ -304,9 +304,24 @@ void testTokenBar() {
                     restored.canonical(pins::rawKey(1, b)) == pins::rawKey(1, b),
                 "An ambiguous alias belongs to neither desktop conversation");
     }
-    require(nav::allowedUri(L"claude://claude.ai/chat/" + wide(a)) &&
-                !nav::allowedUri(L"claude://claude.ai/chat/" + wide(a) + L"?bad"),
-            "Claude Chat URI validation");
+    require(!nav::allowedUri(L"claude://claude.ai/chat/" + wide(a)) &&
+                !nav::allowedUri(L"claude://claude.ai/chat/" + wide(a) + L"?bad") &&
+                nav::allowedUri(L"claude://code/continue?session=local_" + wide(a)),
+            "Claude Chat URI is never launched; only verified Code continue requests are");
+    {
+        auto keep = pins::state[1];
+        auto cachedPins = store.cached[1];
+        claudePins::Snapshot many;
+        many.online = true;
+        many.ambiguous = true;
+        many.scopes = 2;
+        pins::apply(many);
+        require(pins::claudeAmbiguous && pins::state[1] != pins::State::Ready && store.cached[1] == cachedPins,
+                "Several Claude accounts pause with a reason and keep the last list");
+        pins::apply(claudePins::Snapshot{});
+        require(!pins::claudeAmbiguous, "The ambiguity reason clears with the next scan");
+        pins::state[1] = keep;
+    }
     pins::apply(codexPins::Snapshot{true, {{a, L"精靈互動與測試"}, {c, L"模組創作"}}});
     pins::apply(codexPins::Snapshot{});
     require(pins::state[0] == pins::State::Paused && store.cached[0].size() == 2, "Unreachable source kept cache");
