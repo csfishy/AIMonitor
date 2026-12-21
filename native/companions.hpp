@@ -5,6 +5,7 @@ namespace pets {struct Pet;}
 namespace petMenu {void show(const pets::Pet &root,POINT point);}
 namespace integrated {
 void open(pets::Pet &);
+bool openCard(const pins::Item &, POINT);
 void dismiss(S, unsigned long long);
 void change(const Event &);
 void close();
@@ -192,11 +193,6 @@ void place(Pet &p, POINT seed, bool join) {
     }
     bound(p, q);
 }
-W elapsed(LL d) {
-    auto s = max(0LL, d) / 1000;
-    return s >= 3600 ? format(L"{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-                     : format(L"{}:{:02}", s / 60, s % 60);
-}
 // Use the rail material on the companion's own transparent surface. Keep the
 // margin clear so the rounded corners remain click-through.
 void messageGlass(float x, float y, float w, float h, float r, bool reading) {
@@ -252,8 +248,11 @@ void result(Pet &p) {
         rt->DrawEllipse(Ellipse({25, 87}, 5.5f, 5.5f), brush(ink), 1.2f);
         line(25, 83.5f, 25, 87, ink, 1.2f);
         line(25, 87, 28, 88.5f, ink, 1.2f);
-        label(elapsed(e.duration), 36, 75, 71, 23, ink, 12, true);
-        label(amount, 107, 75, 118, 23, ink, amount.size() > 16 ? 11.f : 12.f, true, 2);
+        auto elapsed = taskElapsed(e.duration);
+        bool hours = elapsed.size() > 7;
+        label(elapsed, 36, 75, hours ? 80.f : 71.f, 23, ink, hours ? 11.f : 12.f, true);
+        label(amount, hours ? 119.f : 107.f, 75, hours ? 106.f : 118.f, 23, ink,
+              hours && amount.size()>16 ? 10.f : amount.size()>16 ? 11.f : 12.f, true, 2);
     }
     i.finish();
     if (!glassui::contrast) tokenbar::shadow.apply(i, p.z, 0);
@@ -1212,7 +1211,8 @@ void event(Event e) {
     p->e.phase = e.phase;
     p->e.tokens = e.tokens;
     p->e.summary = e.summary;
-    p->e.duration = e.duration < 0 ? max(0LL, now - p->taskStarted) : e.duration;
+    p->e.duration = e.duration >= 0 ? e.duration :
+        p->taskStarted > 0 && now >= p->taskStarted ? now - p->taskStarted : -1;
     p->finished = now;
     p->party = rnd(4);
     p->celebration = p->art->variant(p->art->celebrations, "party." + to_string(p->party));
@@ -1234,6 +1234,17 @@ void event(Event e) {
 void activity(Event e) {
     if(!e.update.empty()) {
         auto p=pets::findId(e.id);
+        if(!p && pref.tokenBar && e.parent.empty()) {
+            auto &s=pins::store;
+            auto raw=pins::rawKey(e.who,e.conversation);
+            auto it=s.live.find(raw);
+            if(it!=s.live.end() && it->second.active() && it->second.id==e.id &&
+               it->second.conversation==e.conversation) {
+                if(s.visible(s.canonical(raw))) it->second.progress.add(e.updateAt,e.update);
+                integrated::change(e);
+            }
+            return;
+        }
         if(p && !p->finished && !p->mini && e.parent.empty() && p->e.who==e.who &&
            p->e.conversation==e.conversation && p->timeline.add(e.updateAt,e.update))
             integrated::change(e);

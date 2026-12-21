@@ -940,6 +940,33 @@ int selfTest() {
     };
     cloud::testClient(check);
     {
+        check(taskElapsed(-1)==L"—" && taskElapsed(0)==L"<1s" && taskElapsed(999)==L"<1s",
+              "Unknown and subsecond task durations stay distinct");
+        check(taskElapsed(1000)==L"1s" && taskElapsed(45000)==L"45s" && taskElapsed(59999)==L"59s",
+              "Task duration uses whole seconds without rounding up");
+        check(taskElapsed(60000)==L"1m 0s" && taskElapsed(512000)==L"8m 32s" &&
+              taskElapsed(3599999)==L"59m 59s","Minute boundaries retain remaining seconds");
+        check(taskElapsed(3600000)==L"1h 0m 0s" && taskElapsed(5025000)==L"1h 23m 45s" &&
+              taskElapsed(90061000)==L"25h 1m 1s","Task hours do not wrap at midnight");
+        TaskRow row{};
+        row.end=500;
+        check(row.durationMs()==-1,"Missing history start is unknown");
+        row.began=501;
+        check(row.durationMs()==-1,"Reversed history interval is unknown");
+        row.began=500;
+        check(row.durationMs()==0 && taskElapsed(row.durationMs())==L"<1s","Same-second history task");
+        row.end=LLONG_MAX;
+        check(row.durationMs()==-1,"History duration rejects millisecond overflow");
+        pins::Live live{};
+        check(live.elapsedMs(999999)==-1,"Missing live start never shows system uptime");
+        live.started=100;
+        check(taskElapsed(live.elapsedMs(512100))==L"8m 32s","Live bar uses milliseconds");
+        live.ended=45100;
+        check(live.elapsedMs(900000)==45000,"Finalizing task stops counting elapsed time");
+        live.finalDurationMs=5025000;
+        check(taskElapsed(live.elapsedMs(900000))==L"1h 23m 45s","Finalizing bar prefers provider duration");
+    }
+    {
         QuotaRetry retry;
         retry.result(4,100);
         check(!retry.ready(15099) && retry.ready(15100),"Transport retry waits for initial backoff");
@@ -1215,6 +1242,29 @@ int selfTest() {
             if(lang==2 && scale==1.f) glassTest::example(petMenu::pane,L"pet-menu.png");
             if(lang==2 && scale==1.25f) glassTest::example(petMenu::pane,L"pet-menu-focus.png",1);
             if(lang==1 && scale==2.f) glassTest::example(petMenu::pane,L"pet-menu-en.png",-1);
+            namespace rail=tokenbar::railMenu;
+            rail::Menu menu;
+            menu.provider=lang==1?1:0;
+            menu.pin=menu.provider?"claude-cli:01234567-1234-5678-9123-0123456789ab":
+                                   "codex:01234567-1234-5678-9123-0123456789ab";
+            menu.root();menu.place({-1,689},area,scale);
+            menu.hot=menu.split;menu.keyboard=scale==1.25f;
+            check(menu.hit(28,menu.top(menu.split)+10)==menu.split &&
+                  menu.hit(28,menu.top(menu.split)-3)==-1 && menu.at.y>=area.top &&
+                  menu.at.x+ceil(menu.width*menu.scale)<=area.right,"Rail glass menu fits DPI and ignores separator");
+            rail::draw(menu);
+            check(!glassTest::alphaAt(rail::pane,0,0) && glassTest::median(rail::pane)<255,
+                  "Rail glass popup preserves translucent corners and surface");
+            if(scale==2.f && lang==2)glassTest::example(rail::pane,L"bar-popup.png");
+            if(scale==1.25f && lang==2)glassTest::example(rail::pane,L"bar-popup-focus.png",1);
+            if(scale==2.f && lang==1)glassTest::example(rail::pane,L"bar-popup-en.png",-1);
+            rail::Menu list;
+            list.page=0;
+            for(int i=0;i<20;++i) list.rows.push_back({rail::Recent,W(48,L'W'),false,menu.pin});
+            list.place({-10,655},area,scale);
+            list.focus(19);
+            check(list.offset+list.count==20 && list.hit(25,list.top(19)+4)==19 &&
+                  list.hit(20,17)==-2 && list.height()*list.scale<=660,"Recent pin list scrolls to last entry and keeps Back");
         }
         pref.lang=saved;
     }
@@ -1460,7 +1510,7 @@ int selfTest() {
             integrated::reply.trail.add(1797813240,L"已比對兩次建置結果，新版多了 30 項測試。");
             integrated::reply.trail.add(1797813256,L"測試已通過，接著檢查不同視窗大小下的畫面配置。");
             integrated::reply.trail.add(1797813280,L"我正在整理比較表，並準備介面預覽圖。");
-            integrated::subtitle=L"43 s   ·   2,460 tokens";
+            integrated::subtitle=integrated::stats(43000,2460);
             integrated::prepare();integrated::draw(1);
             glassTest::example(integrated::surface,L"result-live.png");
             check(integrated::document.text.find(L"比較表")!=W::npos && integrated::pulseY>0,"Live timeline layout");
@@ -1474,7 +1524,7 @@ int selfTest() {
             integrated::resetTrail();integrated::reply={};
         }
         integrated::example();
-        integrated::subtitle=L"9 s   ·   2,800 tokens";
+        integrated::subtitle=integrated::stats(9000,2800);
         integrated::prepare();
         integrated::draw(1);
         glassTest::example(integrated::surface,L"integrated-chat.png");
@@ -1564,6 +1614,33 @@ int selfTest() {
             }
             glassTest::example(integrated::surface,L"task-image.png",1);
             integrated::photos.clear();
+            for(int provider : {0,1}) {
+                namespace r=integrated;
+                auto previous=move(rows[provider]);
+                auto oldSubtitle=r::subtitle;
+                auto oldReply=move(r::reply);
+                TaskRow current{};
+                current.session="alpha";current.id="job";current.began=1800000000;current.end=current.began+512;
+                current.known=true;current.used.total=12208850;
+                auto older=current;older.id="older";older.began=0;older.known=false;
+                rows[provider]={current,older};
+                Event event{provider,Done,provider?"cl:alpha:job":"cx:job",{},"alpha"};
+                event.duration=512750;
+                r::buildPages(event,{"alpha"});
+                r::Reply result;result.match=true;result.session="alpha";result.resultId=event.id;result.body=L"Done";
+                r::subtitle=r::stats(event.duration,-1);
+                r::applyPage(move(result),{},true);
+                check(r::subtitle==L"8m 32s   ·   12,208,850 tokens" && r::pages.size()==2 &&
+                      r::pages[1].stats==L"—",provider?"Claude history backfill preserves duration and tokens":
+                      "Codex history backfill preserves duration and tokens");
+                rows[provider][0].began=0;
+                r::buildPages(event,{"alpha"});
+                check(r::pages.front().stats==r::subtitle,"Missing start keeps matching live duration");
+                event.conversation="beta";
+                r::buildPages(event,{"alpha"});
+                check(r::pages.front().stats==L"—   ·   12,208,850 tokens","No timing borrowed across conversations");
+                rows[provider]=move(previous);r::subtitle=oldSubtitle;r::reply=move(oldReply);
+            }
             auto saved=move(rows[0]);
             TaskRow first{};first.id="1";first.session="alpha";first.end=20;
             auto second=first;second.id="2";second.end=10;
@@ -2943,7 +3020,7 @@ int selfTest() {
         r::resetTrail();r::search::clear();
         r::reply={};r::example();
         r::title=L"Release readiness";
-        r::subtitle=L"43 s   ·   2,460 tokens";
+        r::subtitle=r::stats(5025000,12208850);
         r::context={L"GPT-6.3 Astra",24776,258400};
         r::reply.body=L"## Build report\nAll checks passed on Windows x64.\n"
             L"| Build | Checks | Result |\n|---|---|---|\n| Preview 9 | 927 | Passed |\n| RC1 | 931 | Passed |\n"

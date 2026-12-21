@@ -22,6 +22,7 @@ namespace integrated { void close(); }
 #include "draft.hpp"
 #include "integrated.hpp"
 #include "pet_menu.hpp"
+#include "bar_menu.hpp"
 #include "creator.hpp"
 #include "manager.hpp"
 #include "creator_ui.hpp"
@@ -507,6 +508,39 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         SendMessageW(bar, WM_LBUTTONUP, 0, pos);
                     };
                     moveRow(0);
+                    {
+                        namespace menu=tokenbar::railMenu;
+                        auto pos=MAKELPARAM(target.x-v.origin.x,target.y-v.origin.y);
+                        auto openMenu=[&]{
+                            SendMessageW(bar,WM_RBUTTONDOWN,MK_RBUTTON,pos);
+                            SendMessageW(bar,WM_RBUTTONUP,0,pos);
+                        };
+                        openMenu();
+                        test(menu::window && IsWindowVisible(menu::window) && v.popup && menu::state.pin==key &&
+                             (GetWindowLongPtrW(menu::window,GWL_EXSTYLE)&WS_EX_LAYERED),"Rail glass menu opens on right click");
+                        SendMessageW(menu::window,WM_KEYDOWN,VK_DOWN,0);
+                        test(menu::state.keyboard && menu::state.hot==0,"Rail glass menu receives keyboard focus");
+                        SendMessageW(menu::window,WM_KEYDOWN,VK_ESCAPE,0);
+                        test(!menu::window && !v.popup && tokenbar::indexOf(key)>=0,"Rail glass menu Escape preserves pin");
+                        bool contrast=pins::store.contrast;
+                        for(int j=0;j<2;++j) {
+                            openMenu();
+                            auto &s=menu::state;
+                            auto xy=MAKELPARAM(int(42*s.scale),int((s.top(s.split)+18)*s.scale));
+                            SendMessageW(menu::window,WM_LBUTTONDOWN,MK_LBUTTON,xy);
+                            SendMessageW(menu::window,WM_LBUTTONUP,0,xy);
+                            test(!menu::window && pins::store.contrast==(j?contrast:!contrast),"Rail glass menu toggles tint");
+                        }
+                        menu::show({},target);
+                        SendMessageW(menu::window,WM_KEYDOWN,VK_HOME,0);
+                        SendMessageW(menu::window,WM_KEYDOWN,VK_RIGHT,0);
+                        test(menu::window && menu::state.page==0,"Rail glass menu opens recent conversations");
+                        SendMessageW(menu::window,WM_KEYDOWN,VK_LEFT,0);
+                        test(menu::state.page==-1 && menu::state.hot==0,"Rail glass menu returns to provider list");
+                        SendMessageW(menu::window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(-3,-3));
+                        test(!menu::window && !v.popup,"Rail glass menu closes on outside click");
+                        moveRow(0);
+                    }
                     if (v.capacity > 1) {
                         pick(WM_LBUTTONDOWN);
                         auto &items = pins::store.items;
@@ -518,6 +552,81 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         swap(items[0], items[1]);
                         tokenbar::refresh();
                     }
+                    {
+                        namespace r=integrated;
+                        auto &s=pins::store;
+                        auto id=key.substr(6);
+                        auto clickCard=[&] {
+                            tokenbar::cardCenter(key,target);
+                            tokenbar::select(key);
+                            tokenbar::act({{},tokenbar::Open});
+                        };
+                        pref.pets=false;
+                        tokenbar::cardCenter(key,target);
+                        pick(WM_LBUTTONDOWN);pick(WM_LBUTTONDBLCLK);
+                        SendMessageW(bar,WM_TIMER,tokenbar::OpenClick,0);
+                        test(!r::window && !v.openPending && v.opening.empty() && pets::pool.empty() &&
+                             v.notice==tr(L"Enable desktop companions in Settings",L"請先到設定開啟桌面互動"),
+                             "Disabled companions preserve double click hint without opening a reader");
+                        clickCard();
+                        auto reader=r::window;
+                        test(reader && r::fromCard && r::key==key && r::turn=="rest:"+key &&
+                             !r::live && !v.openPending && pets::pool.empty() && s.live.empty() &&
+                             r::origin.x==target.x && r::origin.y==target.y,
+                             "Card reader opens idle result without pets or synthetic turns");
+                        auto pos=r::center;
+                        auto w=r::width,h=r::height;
+                        auto pinned=pref.resultPinned;
+                        if(v.capacity>1) {
+                            auto other=s.items[1].key;
+                            tokenbar::cardCenter(other,target);
+                            tokenbar::select(other);
+                            tokenbar::act({{},tokenbar::Open});
+                            test(r::window==reader && r::key==other && r::center.x==pos.x && r::center.y==pos.y &&
+                                 r::width==w && r::height==h && pref.resultPinned==pinned,
+                                 "Card reader reuses window geometry and pin state");
+                            clickCard();
+                        }
+                        r::close();
+                        Event event{0,Begin,"cx:reader",{},id};
+                        event.task=L"Audit";
+                        activity(event);
+                        auto update=event;update.phase=Work;update.update=L"Checking";update.updateAt=123;
+                        activity(update);
+                        clickCard();
+                        test(r::window && r::live && !r::waiting && r::turn==event.id &&
+                             r::reply.trail.rows.size()==1 && r::reply.prompt==event.task &&
+                             r::liveStart==s.live.at(key).started && pets::pool.empty(),
+                             "Card reader restores earlier progress and task clock");
+                        update.update=L"Ready";activity(update);activity(update);
+                        auto foreign=update;foreign.conversation=s.items[1].key.substr(6);
+                        foreign.update=L"Unrelated";activity(foreign);
+                        test(r::reply.trail.rows.size()==2,"Card reader deduplicates and isolates progress");
+                        event.phase=Wait;event.summary=L"Which build?";activity(event);
+                        test(r::waiting && r::reply.body==event.summary,"Card reader displays the original question");
+                        event.phase=Work;event.summary.clear();activity(event);
+                        test(r::live && !r::waiting && r::reply.trail.rows.size()==2,"Card reader resumes after a question");
+                        event.phase=Done;event.tokens=1234;event.duration=512000;activity(event);
+                        test(!r::live && r::turn==event.id && r::subtitle==r::stats(512000,1234) &&
+                             !r::reply.body.empty() && pets::pool.empty(),"Card reader switches from live to finished");
+                        r::close();
+                        event.id="cx:another";event.phase=Begin;activity(event);
+                        event.phase=Done;activity(event);
+                        test(s.pendingTurn(key)==event.id,"Card reader leaves unopened result unread");
+                        clickCard();
+                        test(r::window && r::turn==event.id && s.pendingTurn(key).empty() && pets::pool.empty(),
+                             "Card reader acknowledges the opened turn without a companion");
+                        r::fold();
+                        test(r::closing && r::origin.x==target.x && r::origin.y==target.y,"Card reader folds to the pin");
+                        r::close();
+                        bool navigate=pref.navigate;
+                        pref.integratedChat=false;pref.navigate=false;
+                        clickCard();
+                        test(!r::window && v.opening.empty(), "Card reader respects disabled navigation");
+                        pref.navigate=navigate;pref.integratedChat=true;pref.pets=true;
+                        s.live.erase(key);tokenbar::refresh();moveRow(0);
+                        tokenbar::cardCenter(key,target);
+                    }
                     pick(WM_LBUTTONDOWN);
                     test(v.openPending && pets::pool.empty(), "Card click waits for possible double click");
                     pick(WM_LBUTTONDBLCLK);
@@ -528,7 +637,11 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                          "Double click recalls a sleeping companion from its own card without navigation");
                     pick(WM_LBUTTONDOWN);
                     pick(WM_LBUTTONDBLCLK);
-                    test(pets::pool.size() == 1, "Repeat recall does not clone the companion");
+                    test(pets::pool.size()==1 && !integrated::window,"Repeat recall keeps the companion without opening the reader");
+                    tokenbar::act({{},tokenbar::Open});
+                    test(pets::pool.size()==1 && integrated::window && integrated::fromCard &&
+                         integrated::key==key, "Card reader opens from Open chat with an existing companion");
+                    integrated::close();
                     if (p) {
                         p->born -= 3100;
                         pets::frame(*p, ms());
@@ -1555,6 +1668,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         reg(L"AiNative.Panel", ui::proc);
         reg(integrated::klass, integrated::proc,CS_DBLCLKS);
         reg(petMenu::klass, petMenu::proc);
+        reg(tokenbar::railMenu::klass, tokenbar::railMenu::proc);
         reg(pets::klass, pets::proc, CS_DBLCLKS);
         reg(tokenbar::klass, tokenbar::proc, CS_DBLCLKS);
         reg(tokenbar::quotaTip::klass, tokenbar::quotaTip::proc);

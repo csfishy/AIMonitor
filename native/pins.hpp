@@ -52,6 +52,13 @@ struct Live {
     Query query;
     ContextInfo context;
     fs::path transcript;
+    LL finalDurationMs = -1;
+    logs::Timeline progress; // In memory only, while a visible pin has no companion.
+    LL elapsedMs(LL now) const {
+        if (ended && finalDurationMs >= 0) return finalDurationMs;
+        LL until = ended ? ended : now;
+        return started > 0 && until >= started ? until - started : -1;
+    }
     bool active() const { return !id.empty() && !ended && phase <= Wait; }
 };
 S normalize(S s) {
@@ -775,6 +782,8 @@ void event(const Event &e) {
     }
     if (e.phase >= Done && !v.ended) {
         v.ended = ms();
+        v.finalDurationMs = e.duration;
+        v.progress={};
         const auto pin = store.canonical(key);
         if (e.phase == Done && store.visible(pin) && !e.id.empty()) {
             store.clearPending(pin);

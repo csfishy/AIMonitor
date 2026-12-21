@@ -1,6 +1,12 @@
-# AI Monitor 0.9.0 for Windows x64
+# AI Monitor 0.9.1 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
+
+**Open chat on the token bar** shows Task results first, even with desktop companions off. Use the arrow in Task results to open the source conversation when navigation is enabled. If Task results is disabled, the button follows your Open original chat setting. Double-clicking a card still recalls its companion or prompts you to enable companions.
+
+**Right-click the token bar** to try the glass menu. Use the arrow keys to move, Enter to select and Esc to dismiss. Right-click empty space to browse recent conversations.
+
+**Check task duration.** Open a completed task from a companion, then switch to an older reply and back. The result window, companion card and token bar use the same format, such as **45s**, **8m 32s** or **1h 23m 45s**. A recorded interval under one second appears as **&lt;1s**. A dash means timing is unavailable. Existing history works without rebuilding the index.
 
 Double-click a desktop companion to open **Task results**. Pin the window with **Ctrl+P**, search with **Ctrl+F** and save a finished reply with **Ctrl+S**. To explore with sample data, extract the ZIP and run **Try-Task-Results.cmd**.
 

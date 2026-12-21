@@ -4,7 +4,8 @@ constexpr wchar_t klass[] = L"AiNative.IntegratedChat";
 constexpr float defaultW=746,defaultH=614,minW=460,minH=380;
 float width=defaultW,height=defaultH;
 float bodyWidth(){return width-84;}
-bool compactFooter(){return width<640;}
+// Reserve enough room for both an hour-long duration and eight-digit usage.
+bool compactFooter(){return width<710;}
 float viewHeight(){return height-(compactFooter()?266:241);}
 float imageW(){return width-56;}
 float imageH(){return height-124;}
@@ -20,6 +21,7 @@ HWND window{};
 Surface surface;
 atomic<unsigned> ticket{0};
 S key, turn, session;
+bool fromCard=false;
 POINT origin{}, center{},dragStart{},startCenter{};
 LL animation{}, copied{};
 bool waiting{},closing{},live{},loading{},external{},dragging{},selecting{},moving{},expanded{};
@@ -973,8 +975,8 @@ vector<Page> pages;
 int indexNow{};
 Event source{};
 W stats(LL duration,LL tokens,bool partial=false) {
-    W text=duration>=0?to_wstring(duration/1000)+L" s":L"";
-    if(tokens>=0) text+=(text.empty()?W{}:W(L"   ·   "))+(partial?L"≥ ":L"")+num(tokens)+L" tokens";
+    W text=taskElapsed(duration);
+    if(tokens>=0) text+=W(L"   ·   ")+(partial?L"≥ ":L"")+num(tokens)+L" tokens";
     return text;
 }
 void buildPages(const Event &e,const set<S> &ids) {
@@ -983,8 +985,14 @@ void buildPages(const Event &e,const set<S> &ids) {
     for(auto &t:rows[e.who]) {
         if(!ids.contains(t.session)||t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
         S id=e.who?"cl:"+t.session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
-        if(seen.insert(id).second) pages.push_back({id,t.session,t.prompt,
-            stats(t.began && t.end>=t.began?t.end-t.began:-1,t.measured(),t.lowerBound())});
+        if(!seen.insert(id).second) continue;
+        LL duration=t.durationMs();
+        // Missing timestamps and whole-second ties must not erase a measured turn.
+        const bool same=id==e.id && t.session==e.conversation;
+        if(same && duration<=0 && e.duration>=0) duration=e.duration;
+        auto tokens=t.measured();
+        if(same && tokens<0) tokens=e.tokens;
+        pages.push_back({id,t.session,t.prompt,stats(duration,tokens,t.lowerBound())});
     }
 }
 constexpr int pinButton=18, trailButton=19;
@@ -1207,6 +1215,10 @@ void close() {
 }
 void fold() {
     if (closing || !window) return;
+    if(fromCard) {
+        POINT current{};
+        if(tokenbar::cardCenter(pins::store.canonical(key),current)) origin=current;
+    }
     if(search::state.edit) ShowWindow(search::state.edit,SW_HIDE);
     ++ticket;
     closing=true;
@@ -1396,7 +1408,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         search::clear();
         sizing={};moving=dragging=selecting=false;
         ++ticket;
-        window=nullptr;key.clear();turn.clear();source={};
+        window=nullptr;key.clear();turn.clear();source={};fromCard=false;
         viewer={};pressed=0;layout.Reset();reply={};pages.clear();photos.clear();document={};
         title.clear();subtitle.clear();closing=false;animation=0;
         return 0;
@@ -1527,7 +1539,15 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         if(id==8 || id==9) {selectPage(indexNow+(id==8?1:-1));return 0;}
         if(id==2 && pref.navigate) {
-            if(auto p=pets::findId(turn);p && p->pinKey()==pins::store.canonical(key)) {
+            if(fromCard) {
+                auto pin=pins::store.canonical(key);
+                int row=tokenbar::indexOf(pin);
+                if(row>=0 && tokenbar::view.opening.empty() &&
+                   pins::target(pins::store.items[row]).kind!=nav::Kind::None) {
+                    tokenbar::openChat(pins::store.items[row],turn);
+                    fold();
+                } else actions::feedback(actions::linkFailed);
+            } else if(auto p=pets::findId(turn);p && p->pinKey()==pins::store.canonical(key)) {
                 pets::restAfterResult(*p);
                 pets::activate(*p);
                 fold();
@@ -1680,7 +1700,7 @@ void example() {
             reply.body+=n?L"\n![Claude Code](demo-claude)":L"\n![Codex](demo-codex)";
         }
     }
-    pages={{"latest","",reply.prompt,L"9 s   ·   2,800 tokens"},{"older","",tr(L"Check the build.",L"請檢查建置結果。"),L"4 s   ·   950 tokens"}};
+    pages={{"latest","",reply.prompt,stats(9000,2800)},{"older","",tr(L"Check the build.",L"請檢查建置結果。"),stats(4000,950)}};
     indexNow=0;
 }
 void locatePage(const Reply &result) {
@@ -1799,34 +1819,34 @@ void selectPage(int next) {
     if(e.conversation!=source.conversation) e.transcript.clear();
     requestPage(e,{page.session},false);paint();
 }
-void load(pets::Pet &p) {
+void loadTask(const Event &e,bool active,LL started,const logs::Timeline &timeline) {
     reading::leave();
     ++ticket;
-    if(p.e.id!=turn || p.e.conversation!=session || p.e.who!=who) search::clear();
+    if(e.id!=turn || e.conversation!=session || e.who!=who) search::clear();
     resetTrail();
     if(window) KillTimer(window,5);
-    source=p.e;
-    session=p.e.conversation;
-    pendingQuestion=p.e.query;
-    context=p.e.context;
-    turn=p.e.id;
-    who=p.e.who;
-    external=pref.navigate && p.e.target.kind!=nav::Kind::None && !demo && !testing;
-    live=!p.finished && !p.sleeping();
-    subtitle=stats(p.e.duration,p.e.tokens);
+    source=e;
+    session=e.conversation;
+    pendingQuestion=e.query;
+    context=e.context;
+    turn=e.id;
+    who=e.who;
+    external=pref.navigate && e.target.kind!=nav::Kind::None && !demo && !testing;
+    live=active;
+    subtitle=stats(e.duration,e.tokens);
     auto &store=pins::store;
-    title=store.titles.contains(key)?store.titles.at(key):p.e.task;
-    if(title.empty()) title=wide(p.e.conversation.empty()?key:p.e.conversation);
+    title=store.titles.contains(key)?store.titles.at(key):e.task;
+    if(title.empty()) title=wide(e.conversation.empty()?key:e.conversation);
     reply={};photos.clear();expanded=false;loading=false;pages.clear();indexNow=0;
-    waiting=live && p.e.phase==Wait;
+    waiting=live && e.phase==Wait;
     if(live) {
-        liveStart=p.taskStarted?p.taskStarted:ms();
-        liveTokens=p.e.tokens;
+        liveStart=started?started:ms();
+        liveTokens=e.tokens;
         subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
         if(window) SetTimer(window,5,125,nullptr);
-        reply.trail=p.timeline;
-        reply.prompt=p.e.task;
-        reply.body=p.e.summary;
+        reply.trail=timeline;
+        reply.prompt=e.task;
+        reply.body=e.summary;
         if(waiting && reply.body.empty()) reply.body=tr(L"Review this request in the original conversation.",L"請前往原始對話確認這次的要求。");
         prepare();
         if(search::state.open) {following=false;search::jump();search::fitEditor();}
@@ -1834,17 +1854,43 @@ void load(pets::Pet &p) {
         return;
     }
     if(demo || testing || turn.starts_with("sample-")) {
-        example();reply.trail=p.timeline;prepare();return;
+        example();reply.trail=timeline;prepare();return;
     }
     auto ids=store.sessions(key);
     if(!session.empty() && !session.starts_with("local_")) ids.insert(session);
     buildPages(source,ids);
     if(!turn.starts_with("rest:")) {
         auto it=find_if(pages.begin(),pages.end(),[](auto &page){return page.id==turn;});
-        if(it==pages.end()) pages.insert(pages.begin(),{turn,session,p.e.task,subtitle});
+        if(it==pages.end()) pages.insert(pages.begin(),{turn,session,e.task,subtitle});
         else indexNow=int(it-pages.begin());
     }
     requestPage(source,move(ids),true);
+}
+bool presentTask(S next,POINT point,bool card,const Event &e,bool active,LL started,const logs::Timeline &timeline) {
+    if (closing) close();
+    origin=point;
+    fromCard=card;
+    if (window && turn==e.id && key==next && session==e.conversation && live==active &&
+        !turn.starts_with("rest:") && (live || pages.empty() ||
+        (indexNow<int(pages.size()) && pages[indexNow].id==turn))) {
+        SetForegroundWindow(window); SetFocus(window); return true;
+    }
+    if(!window) fitWorkArea(origin,float(pref.resultWidth),float(pref.resultHeight),true);
+    if (!window) window=CreateWindowExW((pref.resultPinned?WS_EX_TOPMOST:0)|WS_EX_LAYERED|WS_EX_TOOLWINDOW,klass,L"AI Monitor",
+        WS_POPUP,0,0,1,1,host,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!window) {fromCard=false;return false;}
+    bool switching=IsWindowVisible(window);
+    key=next;
+    SetWindowTextW(window,L"AI Monitor");
+    hover=0;copied=0;moving=false;
+    loadTask(e,active,started,timeline);
+    SetWindowTextW(window,title.c_str());
+    animation=switching?0:ms();
+    if(switching) KillTimer(window,1);
+    else if (!SetTimer(window,1,15,nullptr)) animation=0;
+    paint();
+    SetForegroundWindow(window);
+    return true;
 }
 void open(pets::Pet &p) {
     if (p.exitAt) return;
@@ -1852,28 +1898,44 @@ void open(pets::Pet &p) {
     if (p.e.id.starts_with("sample-")) next=p.e.id;
     if (!pref.integratedChat || next.empty() || p.e.id.starts_with("chat:") ||
         p.e.id.starts_with("gallery-publication-")) { pets::activate(p); return; }
-    if (closing) close();
-    if (window && turn==p.e.id && key==next) {
-        SetForegroundWindow(window); SetFocus(window); pets::restAfterResult(p); return;
+    if(presentTask(next,{p.at.x,p.at.y-p.px(48)},false,p.e,!p.finished && !p.sleeping(),p.taskStarted,p.timeline))
+        pets::restAfterResult(p);
+}
+bool openCard(const pins::Item &item,POINT point) {
+    auto &store=pins::store;
+    if(item.key.empty() || !pref.integratedChat ||
+       (item.key.starts_with("claude-code:") && store.conflict.contains(item.key.substr(12)))) return false;
+    auto pin=item.key;
+    auto pending=store.pendingTurn(pin);
+    Event e{};
+    bool active=store.running(item,e);
+    if(pref.pets) for(auto &p:pets::pool) {
+        if(p->mini || p->exitAt || p->pinKey()!=pin || (active && p->e.id!=e.id) ||
+           (!active && !pending.empty() && p->e.id!=pending)) continue;
+        if(!presentTask(pin,point,true,p->e,!p->finished && !p->sleeping(),p->taskStarted,p->timeline)) return false;
+        pets::restAfterResult(*p);
+        return true;
     }
-    origin=p.at;
-    origin.y -= p.px(48);
-    if(!window) fitWorkArea(origin,float(pref.resultWidth),float(pref.resultHeight),true);
-    if (!window) window=CreateWindowExW((pref.resultPinned?WS_EX_TOPMOST:0)|WS_EX_LAYERED|WS_EX_TOOLWINDOW,klass,L"AI Monitor",
-        WS_POPUP,0,0,1,1,host,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if (!window) return;
-    bool switching=IsWindowVisible(window);
-    key=next;
-    SetWindowTextW(window,L"AI Monitor");
-    hover=0;copied=0;moving=false;
-    load(p);
-    SetWindowTextW(window,title.c_str());
-    animation=switching?0:ms();
-    if(switching) KillTimer(window,1);
-    else if (!SetTimer(window,1,15,nullptr)) animation=0;
-    paint();
-    SetForegroundWindow(window);
-    pets::restAfterResult(p);
+    const auto *v=store.latest(item);
+    if(active && v) return presentTask(pin,point,true,e,true,v->started,v->progress);
+    e.who=item.who;e.target=pins::target(item);e.phase=Done;
+    e.conversation=e.target.session;
+    e.id=pending.empty()?"rest:"+pin:pending;
+    if(!pending.empty() && item.who) {
+        // A Desktop pin can span several CLI transcripts. Bind Done to its own session.
+        auto it=find_if(item.sessions.begin(),item.sessions.end(),[&](const S &id){
+            return pending.starts_with("cl:"+id+":");
+        });
+        if(it==item.sessions.end()) return false;
+        e.conversation=*it;
+    }
+    if(v && v->id==pending && v->ended) {
+        e.duration=v->elapsedMs(ms());e.tokens=v->tokens;e.transcript=v->transcript;e.task=v->task;
+        e.context=v->context;
+    }
+    if(!presentTask(pin,point,true,e,false,0,{})) return false;
+    if(!pending.empty()) pets::readFromBar(pin,pending);
+    return true;
 }
 void change(const Event &e) {
     if (!window || closing || !e.parent.empty()) return;
@@ -1921,8 +1983,30 @@ void change(const Event &e) {
         if (turn == e.id && waiting && e.phase == Wait && e.query==pendingQuestion &&
             (e.summary.empty() || e.summary == reply.body)) return;
 
-        load(*p);
+        loadTask(p->e,!p->finished && !p->sleeping(),p->taskStarted,p->timeline);
         paint();
+    } else if(fromCard && pref.tokenBar && !e.id.empty() &&
+              pins::conversationKey(e)==pins::store.canonical(key)) {
+        auto &store=pins::store;
+        auto it=store.live.find(pins::rawKey(e.who,e.conversation));
+        if(it==store.live.end() || it->second.id!=e.id || it->second.phase!=e.phase) return;
+        const auto &v=it->second;
+        if(e.id!=turn && e.phase!=Begin) return;
+        if(e.id==turn && (!live || (waiting && e.phase==Wait && e.query==pendingQuestion &&
+           e.summary==reply.body))) return;
+        Event next=e;
+        if(next.target.kind==nav::Kind::None) next.target=v.target;
+        if(next.target.kind==nav::Kind::None) {
+            int row=tokenbar::indexOf(store.canonical(key));
+            if(row>=0) next.target=pins::target(store.items[row]);
+        }
+        next.transcript=v.transcript;
+        next.task=v.task;
+        next.tokens=v.tokens;
+        if(v.ended) next.duration=v.elapsedMs(ms());
+        loadTask(next,v.active(),v.started,v.progress);
+        paint();
+        if(e.phase==Done && GetForegroundWindow()==window) pins::confirmResult(e);
     }
 }
 void dismiss(S id, unsigned long long generation) {

@@ -424,7 +424,8 @@ void renderSettings(float width, float height) {
         companionRow(1, ui::SoundSwitch, tr(L"Companion sounds", L"精靈音效"),
                      tr(L"Play sounds for work and interactions.", L"工作及互動時播放音效。"), pref.sound);
         companionRow(2, ui::IntegratedChat, tr(L"Task results", L"任務成果"),
-                     tr(L"Double-click a pet or click its reply.", L"雙擊精靈或點一下回覆即可展開。"), pref.integratedChat);
+                     pref.pets ? tr(L"Double-click a pet or click its reply.", L"雙擊精靈或點一下回覆即可展開。")
+                               : tr(L"Use Open chat on the token bar.",L"點浮窗的「開啟對話」即可展開。"), pref.integratedChat);
         companionRow(3, ui::OpenConversation, tr(L"Open original chat", L"開啟原始對話"),
                      tr(L"Allow opening the source app.", L"允許從精靈開啟原始應用程式。"), pref.navigate);
         div(right, 3);

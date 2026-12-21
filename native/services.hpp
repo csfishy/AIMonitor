@@ -14,7 +14,7 @@ struct Reply {
 };
 Reply get(W server, W url, W extra = L"", size_t maxBytes = 2000000) {
     Reply result;
-    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session)
         return {};
     WinHttpSetTimeouts(session, 8000, 8000, 12000, 20000);

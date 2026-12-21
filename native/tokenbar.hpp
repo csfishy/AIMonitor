@@ -651,11 +651,11 @@ void details(const Item &item) {
                : t.failed       ? tr(L"Failed", L"失敗")
                : t.lowerBound() ? tr(L"Partial", L"部分紀錄")
                                 : tr(L"Done", L"已完成");
-    if (active)
-        status += L"  ·  " + pets::elapsed(ms() - s.live->started);
-    else if (t.end && t.began > 0 && t.end >= t.began)
-        status += L"  ·  " + pets::elapsed((t.end - t.began) * 1000);
-    label(status, 144, 65, 181, 22, t.failed ? 0xffbfac : active ? color : mist, 12, true, 2);
+    if (!s.rows.empty()) {
+        LL duration = pending ? s.live->elapsedMs(ms()) : t.durationMs();
+        status += L"  ·  " + taskElapsed(duration);
+    }
+    label(status, 144, 65, 181, 22, t.failed ? 0xffbfac : active ? color : mist, status.size()>26?11.f:12.f, true, 2);
     W amount = (t.lowerBound() ? L"≥" : L"") + num(Series::amount(t));
     float size = amount.size() <= 10 ? 40.f : amount.size() <= 13 ? 31.f : amount.size() <= 17 ? 23.f : 16.f;
     label(amount, 18, 88, 248, 55, white, size, true);
@@ -1078,100 +1078,12 @@ void menu(int who, const S &session) {
     for(auto &a:pinChoices(key)) AppendMenuW(h,MF_STRING,a.id,a.text.c_str());
     applyPinChoice(popup(h),key,{});
 }
-void quotaOption(HMENU menu, int id) {
-    AppendMenuW(menu, MF_STRING | (pref.barQuota ? MF_CHECKED : 0), id,
-                tr(L"Show remaining quota", L"顯示剩餘額度").c_str());
+namespace railMenu {
+void show(S key, POINT point);
+void close();
 }
-void options(S key) {
-    int i = indexOf(key);
-    if (i < 0)
-        return;
-    HMENU h = CreatePopupMenu();
-    bool synced = store.synced(key);
-    if (!store.local(key))
-        AppendMenuW(h, MF_STRING, 1, tr(L"Keep a local pin", L"加入本機釘選").c_str());
-    AppendMenuW(h, MF_STRING, 2,
-                synced ? tr(L"Hide in AI Monitor only", L"僅在 AI Monitor 隱藏").c_str()
-                       : tr(L"Unpin", L"取消釘選").c_str());
-    if (synced && store.local(key))
-        AppendMenuW(h, MF_STRING, 3,
-                    key.starts_with("claude-code:") ? tr(L"Return to Claude pins", L"移回 Claude 釘選區").c_str()
-                                                    : tr(L"Follow Codex order", L"依 Codex 順序排列").c_str());
-    AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(h, MF_STRING | (store.contrast ? MF_CHECKED : 0), 5,
-                tr(L"Deepen glass tint", L"加深浮窗底色").c_str());
-    quotaOption(h, 6);
-    AppendMenuW(h, MF_STRING, 4, tr(L"Token bar settings", L"用量浮窗設定").c_str());
-    int action = popup(h);
-    if (action == 1)
-        pin(key);
-    if (action == 2)
-        store.remove(key);
-    if (action == 3) {
-        erase(store.manual, key);
-        store.saveLocal();
-        store.dirty = true;
-    }
-    if (action == 5) {
-        store.contrast = !store.contrast;
-        store.saveLocal();
-    }
-    manager::refreshBarSettings();
-    if (action == 4)
-        ui::act(ui::BarSettings);
-    if (action == 6)
-        ui::act(ui::BarQuota);
-}
-void chooseRecent() {
-    HMENU menu = CreatePopupMenu();
-    vector<S> keys;
-    set<S> seen;
-    for (int w : {0, 1}) {
-        int added = 0;
-        HMENU list = CreatePopupMenu();
-        auto add = [&](S key, W name) {
-            if (!pins::validKey(key) || !seen.insert(key).second)
-                return;
-            if (store.titles.contains(key) && !store.titles.at(key).empty())
-                name = store.titles.at(key);
-            if (name.empty())
-                name = pins::fallback(key);
-            name = clean(name, 48);
-            replace(name.begin(), name.end(), L'&', L'＆');
-            name += L"  ·  " + wide(key.substr(key.size() - 5));
-            keys.push_back(key);
-            AppendMenuW(list, MF_STRING | (store.local(key) ? MF_CHECKED : 0), keys.size(), name.c_str());
-            ++added;
-        };
-        for (auto &t : rows[w]) {
-            add(store.canonical(pins::rawKey(w, t.session)), logs::displayPrompt(t));
-            if (added >= 20)
-                break;
-        }
-        if (w)
-            for (auto &[id, l] : store.links) {
-                if (added >= 20)
-                    break;
-                if (!store.conflict.contains(id))
-                    add("claude-code:" + id, {});
-            }
-        if (!added)
-            AppendMenuW(list, MF_DISABLED | MF_GRAYED, 0,
-                        scanning ? tr(L"Loading…", L"讀取中…").c_str()
-                                 : tr(L"No conversations yet", L"尚無對話紀錄").c_str());
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(list), ui::provider(w).c_str());
-    }
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    quotaOption(menu, 102);
-    AppendMenuW(menu, MF_STRING, 101, tr(L"Token bar settings", L"用量浮窗設定").c_str());
-    int picked = popup(menu);
-    if (picked > 0 && picked <= int(keys.size()))
-        pin(keys[picked - 1]);
-    if (picked == 101)
-        ui::act(ui::BarSettings);
-    if (picked == 102)
-        ui::act(ui::BarQuota);
-}
+void options(S key) {railMenu::show(move(key),cursor());}
+void chooseRecent() {railMenu::show({},cursor());}
 void openChat(const Item &item, S turn) {
     if (!view.opening.empty() || demo || testing)
         return;
@@ -1262,8 +1174,17 @@ void act(const Button &btn, bool doublePick = false) {
         options(view.selected);
         break;
     case Open:
-        if (i >= 0)
-            openChat(store.items[i], store.pendingTurn(store.items[i].key));
+        cancelClick();
+        if (i >= 0) {
+            const auto &item=store.items[i];
+            if(pref.integratedChat) {
+                POINT center{};
+                if(!cardCenter(item.key,center)) GetCursorPos(&center);
+                if(!integrated::openCard(item,center))
+                    notice(tr(L"Task unavailable",L"暫時無法開啟任務"));
+            } else if(pref.navigate) openChat(item,store.pendingTurn(item.key));
+            else notice(tr(L"Enable Task results or Open original chat",L"請開啟「任務成果」或「開啟原始對話」"));
+        }
         break;
     case Each:
     case Cumulative:
@@ -1492,6 +1413,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         quotaTip::hide();
         return DefWindowProcW(w, m, a, b);
     case WM_SHOWWINDOW:
+        if(!a) railMenu::close();
         if (m != WM_SHOWWINDOW || !a)
             quotaTip::hide();
         return DefWindowProcW(w, m, a, b);
@@ -1551,12 +1473,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         return 0;
     case WM_RBUTTONUP: {
         auto btn = at(b);
-        if (btn.action == Pick)
-            options(btn.key);
-        else if (v.expanded)
-            options(v.selected);
-        else
-            chooseRecent();
+        POINT pos{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+        ClientToScreen(w,&pos);
+        railMenu::show(btn.action==Pick ? btn.key : v.expanded ? v.selected : S{},pos);
         refresh();
         return 0;
     }

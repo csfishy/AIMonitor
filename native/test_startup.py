@@ -35,7 +35,7 @@ def check_startup(app):
             for line in (cwd / 'smoke.log').read_text().splitlines():
                 if any(tag in line for tag in ('mini', 'thread_spawn', 'Hover ', 'recall',
                                                 'Late text', 'Visible prompt', 'Initial hover',
-                                                'Return spark', 'Completed pet', 'redirects flight',
+                                                'Rail glass menu', 'Card reader', 'Return spark', 'Completed pet', 'redirects flight',
                                                 'double click', 'close gesture')):
                     print(line)
 

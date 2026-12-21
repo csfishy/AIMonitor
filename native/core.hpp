@@ -363,6 +363,16 @@ struct PromptRef {
     W text;
     bool requested = false;
 };
+// Elapsed times from live events and the monotonic clock are milliseconds.
+// Persisted task timestamps are Unix seconds. Convert at the history boundary.
+W taskElapsed(LL durationMs) {
+    if (durationMs < 0) return L"—";
+    if (durationMs < 1000) return L"<1s";
+    const LL s = durationMs / 1000;
+    if (s >= 3600) return format(L"{}h {}m {}s", s / 3600, s / 60 % 60, s % 60);
+    if (s >= 60) return format(L"{}m {}s", s / 60, s % 60);
+    return to_wstring(s) + L"s";
+}
 struct TaskRow {
     S id, parent;
     W prompt;
@@ -377,6 +387,10 @@ struct TaskRow {
     shared_ptr<PromptRef> deferred;
     S creationId;
     bool delegated = false;
+    LL durationMs() const {
+        if (began <= 0 || end < began || end - began > LLONG_MAX / 1000) return -1;
+        return (end - began) * 1000;
+    }
     // A measured helper cost is a lower bound even when the main turn has no usage.
     LL measured() const { return known ? used.total + child.total : child.total > 0 ? child.total : -1; }
     bool lowerBound() const { return known ? partialUsage : child.total > 0; }

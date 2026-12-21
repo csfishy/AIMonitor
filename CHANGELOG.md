@@ -1,5 +1,11 @@
 # AI Monitor
 
+## v0.9.1 · Task results from the token bar
+
+- Choose **Open chat** in a pinned conversation to read progress, questions and the final reply without enabling desktop companions. Double-clicking a row keeps its existing companion behavior.
+- Right-click the token bar for a glass menu with pin management, recent conversations, tint and quota controls. Navigate with the keyboard or mouse.
+- Fixed historical replies showing 0 seconds after a unit conversion error. The reader, companion cards and token bar now agree on elapsed time. Existing history needs no reindexing.
+
 ## v0.9.0 · Task results and live progress
 
 - Double-click a Codex or Claude Code companion to follow progress. Click its finished card for a resizable, pinnable reader with task history, tables, code, local file links and zoomable images.
