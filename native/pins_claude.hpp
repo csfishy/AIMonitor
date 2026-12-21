@@ -11,6 +11,11 @@ struct Meta {
     bool archived = false, starred = false;
     LL createdAt = 0;
 };
+struct ScopeOption {
+    S tag;
+    W label;
+    bool operator==(const ScopeOption &) const = default;
+};
 struct Snapshot {
     vector<Meta> meta;
     // Creation time only breaks ties among pins first seen in the same scan.
@@ -21,6 +26,8 @@ struct Snapshot {
     bool ambiguous = false;
     int scopes = 0;
     S version;
+    vector<ScopeOption> options;
+    S selected;
 };
 
 inline S canonical(S s) {
@@ -139,6 +146,8 @@ struct Cache {
         out.valid = false;
         out.ambiguous = false;
         out.scopes = 0;
+        out.options.clear();
+        out.selected.clear();
         map<S, vector<pair<fs::path, S>>> scopes;
         size_t files = 0;
         for (const auto &a : fs::directory_iterator(dir)) {
@@ -162,6 +171,15 @@ struct Cache {
             }
         }
         out.scopes = int(scopes.size());
+        // UI labels are transient. Neither directory names nor account IDs
+        // are stored in preferences or copied into the pin cache.
+        for(const auto &[owner,list] : scopes) {
+            auto tag=updates::hash(owner);
+            if(tag.empty()) return false;
+            auto path=fs::path(wide(owner));
+            auto tail=[](W s){return s.size()>6 ? L"…"+s.substr(s.size()-6) : s;};
+            out.options.push_back({tag,tail(path.parent_path().filename().wstring())+L" / "+tail(path.filename().wstring())});
+        }
         S scope;
         if (scopes.size() == 1)
             scope = scopes.begin()->first;
@@ -184,6 +202,7 @@ struct Cache {
                 return false;
             }
         }
+        if(!scope.empty()) out.selected=updates::hash(scope);
         set<fs::path> found;
         size_t budget = 128 * 1024 * 1024;
         vector<Meta> meta;
@@ -304,14 +323,15 @@ inline bool desktop(S &version, Handle *lifetime = nullptr) {
 // whose start time matches the entry. A reused PID or a stale file proves nothing.
 inline set<S> liveHosts() {
     set<S> hosts;
-    nav::cl::scan([&](DWORD pid, const J &j) {
+    bool complete = nav::cl::scan([&](DWORD pid, const J &j) {
         if (!j.is_object() || val(j, "pid") != LL(pid) || !nav::cl::desktopEntry(str(j, "entrypoint")))
             return;
         auto host = nav::cl::hostFrom(j);
         if (!host.empty() && nav::cl::probe(pid, 0, val(j, "startedAt")) == nav::cl::Life::Alive)
             hosts.insert(canonical(host));
     });
-    return hosts;
+    // A truncated registration scan cannot establish a unique owner.
+    return complete ? hosts : set<S>{};
 }
 inline atomic<LL> verifyAt{0};
 inline Snapshot read(bool includePins, const set<S> &cached = {}, const S &prefer = {}) {

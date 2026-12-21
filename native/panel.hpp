@@ -57,7 +57,8 @@ enum Action {
     CodexSync,
     ClaudeSync,
     RestoreHidden,
-    ImportPins
+    ImportPins,
+    ScopePrev, ScopeNext, ScopeApply
 };
 struct Target {
     Action id;

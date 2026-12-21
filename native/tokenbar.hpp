@@ -944,7 +944,12 @@ void historyChanged() {
     } else
         quotaTip::recheck(); // Same percentage, different reset, source or cache time.
 }
+bool needsQuotaRefresh() {
+    return pref.barQuota && !view.hidden() && view.displayed!=railQuotas();
+}
 void tick() {
+    // Reuse the one-second host tick, including while the detail pane is closed.
+    if(window && pref.tokenBar && needsQuotaRefresh()) { refresh(); return; }
     if (window && quotaTip::displayed.hit.who >= 0) {
         auto pt = cursor();
         if (WindowFromPoint(pt) == window)

@@ -317,11 +317,19 @@ W narration(const J &row,bool claude) {
     return out;
 }
 struct Timeline {
-    struct Entry { LL at; W text; };
+    struct Entry { LL at; W text; S message; };
     vector<Entry> rows;
     size_t chars{};
     bool clipped{};
-    bool add(LL at,W text) {
+    void excludeAnswer(const S &id) {
+        if(id.empty()) return;
+        erase_if(rows,[&](const Entry &row){
+            if(row.message!=id) return false;
+            chars-=row.text.size();
+            return true;
+        });
+    }
+    bool add(LL at,W text,S message={}) {
         auto first=text.find_first_not_of(L" \t\r\n");
         if(first==W::npos) return false;
         text.erase(text.find_last_not_of(L" \t\r\n")+1);
@@ -334,7 +342,7 @@ struct Timeline {
         // The same comment can appear as an event, item and response.
         if(!rows.empty() && rows.back().text==text) return false;
         chars+=text.size();
-        rows.push_back({at,move(text)});
+        rows.push_back({at,move(text),move(message)});
         while(rows.size()>512 || chars>262144) {
             chars-=rows.front().text.size();
             rows.erase(rows.begin());

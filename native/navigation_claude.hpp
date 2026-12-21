@@ -173,12 +173,17 @@ inline bool cliIdle(const W &cli, const S &session) {
 }
 
 // Claude Desktop's own image (MSIX package or per-user install), never the CLI.
-inline bool desktopImage(const W &path) {
-    auto p = lower(path);
-    if (!p.ends_with(L"\\claude.exe")) return false;
-    auto store = p.find(L"\\windowsapps\\claude_");
-    if (store != W::npos) return p.ends_with(L"\\app\\claude.exe");
-    return p.find(L"\\anthropicclaude\\") != W::npos || p.find(L"\\claude\\app-") != W::npos;
+inline bool desktopImage(const W &path,const W &family,const W &local) {
+    auto p=lower(path);
+    if(!family.empty())
+        return lower(family)==L"claude_pzs8sxrjxfjjc" && p.ends_with(L"\\app\\claude.exe");
+    if(local.empty() || !p.ends_with(L"\\claude.exe")) return false;
+    auto dir=fs::path(p).parent_path();
+    auto root=fs::path(lower(local));
+    if(dir==root/L"anthropicclaude") return true;
+    auto version=dir.filename().wstring();
+    return version.starts_with(L"app-") && version.size()>4 &&
+           (dir.parent_path()==root/L"claude" || dir.parent_path()==root/L"anthropicclaude");
 }
 // Windows lets only the foreground process hand focus on. A user's click makes
 // AI Monitor foreground, so pass that right to the running Desktop processes,
@@ -195,7 +200,13 @@ inline int allowDesktopForeground() {
         Handle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID));
         wchar_t path[2048]{};
         DWORD length = 2048;
-        if (h.h && QueryFullProcessImageNameW(h.h, 0, path, &length) && desktopImage(path) &&
+        if(!h.h) continue;
+        wchar_t family[PACKAGE_FAMILY_NAME_MAX_LENGTH+1]{};
+        UINT32 size=UINT32(std::size(family));
+        auto status=GetPackageFamilyName(h.h,&size,family);
+        if(status!=ERROR_SUCCESS && status!=APPMODEL_ERROR_NO_PACKAGE) continue;
+        if (QueryFullProcessImageNameW(h.h, 0, path, &length) &&
+            desktopImage(path,status==ERROR_SUCCESS?W(family):W{},env(L"LOCALAPPDATA")) &&
             AllowSetForegroundWindow(e.th32ProcessID))
             ++granted;
     }

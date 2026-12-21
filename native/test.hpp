@@ -157,7 +157,15 @@ void testClaudeQuota(auto &check) {
         live.period[1] = {70, t + 86400, LimitState::Cached, t - 900, LimitSource::Api};
         quotas[1] = live;
         check(tokenbar::quotaDial(1) == tokenbar::Dial{0, 41}, "Claude 21 rail shows a fresh Desktop fallback");
+        auto previousDials=tokenbar::view.displayed;
+        auto enabled=pref.barQuota,hidden=pref.barAutoHide;
+        pref.barQuota=true;pref.barAutoHide=false;
+        tokenbar::view.displayed=tokenbar::railQuotas();
+        check(!tokenbar::needsQuotaRefresh(),"No redraw for unchanged Desktop dials");
         quotas[1].period[0].at = t - desktopFresh - 1;
+        check(tokenbar::needsQuotaRefresh(),"Idle rail detects Desktop expiry without a history event");
+        tokenbar::view.displayed=previousDials;
+        pref.barQuota=enabled;pref.barAutoHide=hidden;
         check(tokenbar::quotaDial(1).period < 0, "Claude 21 rail hides a stale Desktop reading and a cache");
         quotas[1].period[1] = {70, t + 86400, LimitState::Value, t - 5, LimitSource::Desktop};
         check(tokenbar::quotaDial(1) == tokenbar::Dial{1, 70}, "Claude 21 rail falls back to a fresh weekly reading");
@@ -452,6 +460,9 @@ void testClaudeReplyText(auto &check) {
     for (auto &row : {asked("u1", "Go"), said("b1", "m2", "", "Hello"), said("b2", "m2", "end_turn", "Hello world")})
         growing.read(row, true, "cl:t:u1");
     check(growing.body == L"Hello world", "Claude cumulative message lines are not repeated");
+    check(growing.trail.rows.empty() && growing.trail.chars==0,"Final prefix excluded from progress even when it was the only entry");
+    check(split.trail.rows.size()==1 && split.trail.rows[0].text==L"Checking files" &&
+          split.trail.chars==W(L"Checking files").size(),"Keep the preceding tool message, not final fragments");
     check(logs::commandPrompt(L"<command-name>/review</command-name>\n<command-message>review</command-message>\n"
                               L"<command-args>PR 13</command-args>") == L"/review PR 13" &&
               logs::commandPrompt(L"<command-message>init</command-message>") == L"/init" &&
@@ -623,6 +634,11 @@ int selfTest() {
               events.front().target.entry == "claude-desktop" && events.front().target.cwd == L"D:/Demo",
           "Claude metadata");
     check(nav::testClaude(), "Claude routing");
+    check(nav::cl::desktopImage(L"C:\\Local\\Claude\\app-1\\Claude.exe",L"",L"C:\\Local") &&
+          !nav::cl::desktopImage(L"C:\\Other\\Claude\\app-1\\Claude.exe",L"",L"C:\\Local") &&
+          nav::cl::desktopImage(L"C:\\App\\Claude.exe",L"Claude_pzs8sxrjxfjjc",L"") &&
+          !nav::cl::desktopImage(L"C:\\App\\Claude.exe",L"Other",L""),
+          "Desktop foreground handoff requires the expected installation root or package family");
     testClaudeDesktopDetection(check);
     testClaudeReplyText(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
@@ -1231,6 +1247,50 @@ int selfTest() {
             } else if (!english)
                 glassTest::example(manager::screen, section == manager::Section::Bar ? L"settings-bar-glass.png"
                                                                                      : L"modules-glass.png");
+        }
+        {
+            auto &st=pins::store;
+            const auto savedSection=manager::current;
+            const auto savedDirty=st.dirty;
+            const auto savedSync=pref.syncClaudeCodePins;
+            const auto savedState=pins::state[1];
+            const auto savedGen=pins::generation;
+            const auto pending=st.scopePending;
+            auto options=move(st.scopeOptions);
+            auto savedScope=move(st.claudeScope);
+            auto selected=move(st.selectedScope);
+            pref.syncClaudeCodePins=true;
+            st.claudeScope.clear();
+            st.scopeOptions={{updates::hash("alpha"),L"…023186 / …design"},{updates::hash("beta"),L"…041357 / …studio"}};
+            st.selectedScope=st.scopeOptions.back().tag;
+            manager::navigate(manager::Section::Bar);
+            manager::change(manager::option(ui::ScopeNext));
+            check(st.claudeScope.empty() && manager::scopeDraft==st.scopeOptions[0].tag,"Scope browsing does not switch workspaces");
+            for(auto [w,h]:{pair{720,500},pair{1250,875},pair{2000,1400},pair{1000,700}}) {
+                manager::render(w,h,max(1.f,w/1000.f));
+                int hits=0;
+                for(auto &b:manager::buttons) {
+                    if(b.code<manager::option(ui::ScopePrev) || b.code>manager::option(ui::ScopeApply)) continue;
+                    auto r=b.area;
+                    if(manager::target((r.left+r.right)/2,(r.top+r.bottom)/2)==b.code &&
+                       r.right*manager::zoom<=w+1 && r.bottom*manager::zoom<=h+1) ++hits;
+                }
+                check(hits==3,"Three workspace controls fit the language and scale");
+            }
+            glassTest::example(manager::screen,english?L"claude-scope-en.png":L"claude-scope.png");
+            manager::change(manager::option(ui::ScopeApply));
+            check(st.claudeScope==st.scopeOptions[0].tag && st.scopePending &&
+                  st.localJson().dump().find("023186")==S::npos,"Apply stores only the tag and waits for matching data");
+            pins::chooseClaudeScope("unknown");
+            check(st.claudeScope==st.scopeOptions[0].tag,"Unknown workspace ignored");
+            manager::change(manager::option(ui::ScopePrev));
+            manager::change(manager::option(ui::ScopeApply));
+            check(st.claudeScope.empty(),"Automatic mode clears the workspace preference");
+            st.scopeOptions=move(options); st.claudeScope=move(savedScope);st.selectedScope=move(selected);
+            pref.syncClaudeCodePins=savedSync;
+            pins::state[1]=savedState;pins::generation=savedGen;st.scopePending=pending;
+            st.dirty=savedDirty;
+            manager::navigate(savedSection);
         }
         pref.tokenBar = enabled;
         pref.barQuota = fixedQuota;

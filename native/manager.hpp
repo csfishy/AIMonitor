@@ -1028,6 +1028,10 @@ void change(int code) {
         if (code < Option || code >= Card || slider(code))
             return;
         auto actionId = ui::Action(code - Option);
+        if(actionId>=ui::ScopePrev && actionId<=ui::ScopeApply) {
+            if(current==Section::Bar) scopeAction(actionId);
+            return;
+        }
         auto &s = pins::store;
         if (actionId == ui::Tint || actionId == ui::BarLock) {
             if (actionId == ui::Tint)

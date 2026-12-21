@@ -91,6 +91,12 @@ struct Store {
     // A Claude account/workspace the user chose when several exist. Stored only
     // as a hash of the folder names, never the names themselves.
     S claudeScope;
+    vector<claudePins::ScopeOption> scopeOptions;
+    S selectedScope;
+    bool scopePending=false;
+    bool knownScope(const S &tag) const {
+        return tag.empty() || any_of(scopeOptions.begin(),scopeOptions.end(),[&](auto &v){return v.tag==tag;});
+    }
     void index() {
         owner.clear();
         for (const auto &[id, link] : links) {
@@ -150,7 +156,7 @@ struct Store {
     bool local(const S &key) const { return find(manual.begin(), manual.end(), key) != manual.end(); }
     bool synced(const S &key) const {
         int w = !key.starts_with("codex:");
-        return (w ? pref.syncClaudeCodePins : pref.syncCodexPins) &&
+        return (w ? pref.syncClaudeCodePins && !scopePending : pref.syncCodexPins) &&
                find(cached[w].begin(), cached[w].end(), key) != cached[w].end();
     }
     bool visible(const S &key) const { return local(key) || (synced(key) && !hidden.contains(key)); }
@@ -308,6 +314,7 @@ struct Store {
         dirty = true;
     }
     void importClaude() {
+        if(scopePending) return;
         for (const auto &key : cached[1]) {
             hidden.erase(key);
             if (!local(key))
@@ -451,7 +458,7 @@ struct Store {
             if (pref.syncCodexPins)
                 for (auto &key : cached[0])
                     append(key, false);
-            if (pref.syncClaudeCodePins)
+            if (pref.syncClaudeCodePins && !scopePending)
                 for (auto &key : cached[1])
                     append(key, false);
             dirty = false;
@@ -520,13 +527,24 @@ void apply(codexPins::Snapshot s) {
     }
     state[0] = State::Ready;
 }
-// Interface contract for a future scope picker: tag is updates::hash of the
+// The scope picker uses updates::hash of the
 // account/workspace folder pair, or empty to rely on live Desktop evidence only.
 // Advancing the generation drops any scan already in flight for the old scope.
 void chooseClaudeScope(S tag);
 void apply(claudePins::Snapshot s) {
     bool linked = false, changed = false;
     claudeAmbiguous = s.ambiguous;
+    if(store.scopeOptions!=s.options || store.selectedScope!=s.selected) {
+        store.scopeOptions=move(s.options);
+        store.selectedScope=s.selected;
+        store.dirty=true;
+    }
+    // Keep the last good ordering on disk, but do not show or import stale
+    // synced cards while another workspace is being established.
+    if(s.ambiguous || (!s.selected.empty() && any_of(store.cached[1].begin(),store.cached[1].end(),[&](const S &k){
+        auto link=store.links.find(k.substr(12));
+        return link==store.links.end() || link->second.scope!=s.selected;
+    }))) store.scopePending=store.dirty=true;
     const set<S> previous(store.cached[1].begin(), store.cached[1].end());
     const S scope = s.meta.empty() ? S{} : s.meta.front().scope;
     const S tag = scope.empty() ? S{} : updates::hash(scope);
@@ -588,6 +606,7 @@ void apply(claudePins::Snapshot s) {
         store.saveCache();
         store.dirty = true;
     }
+    if(store.scopePending) { store.scopePending=false;store.dirty=true; }
     state[1] = State::Ready;
 }
 
@@ -637,12 +656,15 @@ void fetch(int w) {
     }).detach();
 }
 void chooseClaudeScope(S tag) {
-    if (tag.size() > 128 || tag == store.claudeScope)
+    if (!store.knownScope(tag) || tag == store.claudeScope)
         return;
     store.claudeScope = move(tag);
+    store.scopePending=store.dirty=true;
     store.saveLocal();
     generation++; // A scan in flight for the previous scope is discarded, then repeated.
+    if(busy[0]) again[0]=true;
     state[1] = enabled(1) ? State::Loading : State::Off;
+    tokenbar::refresh();
     fetch(1);
 }
 void configure() {
@@ -783,8 +805,8 @@ W status(int w) {
     if (state[w] == State::Offline)
         return tr(L"Claude offline · cached", L"Claude 未執行，顯示快取");
     if (w == 1 && state[w] == State::Paused && claudeAmbiguous)
-        return tr(L"Several Claude accounts · open a Desktop Code session to confirm",
-                  L"偵測到多個 Claude 帳戶，請在 Desktop 開啟 Code 工作階段以確認");
+        return tr(L"Multiple accounts · select a fallback below",
+                  L"偵測到多個帳戶，請在下方選擇備援範圍");
     if (state[w] == State::Paused)
         return tr(L"Sync paused · cached", L"同步暫停，保留上次清單");
     if (w == 1)

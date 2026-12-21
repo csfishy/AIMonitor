@@ -8,7 +8,29 @@ constexpr UINT clearFeedback = 18;
 constexpr int option(ui::Action id) {
     return Option + int(id);
 }
-static_assert(option(ui::ImportPins) < GalleryPlay);
+static_assert(option(ui::ScopeApply) < GalleryPlay);
+optional<S> scopeDraft;
+W scopeLabel(const S &tag) {
+    if(tag.empty()) return tr(L"Automatic",L"自動判斷");
+    for(auto &item:pins::store.scopeOptions)
+        if(item.tag==tag) return item.label;
+    return tr(L"Unavailable",L"範圍已失效");
+}
+void scopeAction(ui::Action action) {
+    auto &s=pins::store;
+    if(!pref.tokenBar || !pref.syncClaudeCodePins) return;
+    if(action==ui::ScopeApply) {
+        if(scopeDraft && s.knownScope(*scopeDraft)) pins::chooseClaudeScope(*scopeDraft);
+        scopeDraft.reset();
+        return;
+    }
+    auto currentTag=scopeDraft.value_or(s.claudeScope);
+    int total=int(s.scopeOptions.size())+1, index=-1;
+    if(currentTag.empty()) index=0;
+    for(int i=1;i<total;++i) if(s.scopeOptions[i-1].tag==currentTag) index=i;
+    index=index<0 ? 0 : (index+total+(action==ui::ScopeNext?1:-1))%total;
+    scopeDraft=index?s.scopeOptions[index-1].tag:S{};
+}
 int tab(Section s) {
     return TabGeneral + int(s);
 }
@@ -67,6 +89,7 @@ RECT editorRect(int width, int height, float scale) {
     return {margin, lround(creatorTop * scale), width - margin, height - lround(creatorBottom * scale)};
 }
 void navigate(Section next) {
+    scopeDraft.reset();
     if (viewerOnly && next < Section::Modules)
         next = Section::Modules;
     if (window) {
@@ -447,18 +470,33 @@ void renderSettings(float width, float height) {
                   pref.syncClaudeCodePins);
         div(right, 2);
         float y = start + 2 * step;
+        if(pref.tokenBar && pref.syncClaudeCodePins && (s.scopeOptions.size()>1 || !s.claudeScope.empty())) {
+            if(scopeDraft && !s.knownScope(*scopeDraft)) scopeDraft.reset();
+            auto tag=scopeDraft.value_or(s.claudeScope);
+            float cy=y+step*.5f;
+            label(tr(L"Claude fallback workspace",L"Claude 備援工作區"),right,cy-42,w,21,p.ink,14,true);
+            button(option(ui::ScopePrev),right,cy-16,32,32,L"‹");
+            label(scopeLabel(tag),right+34,cy-16,w-144,32,p.ink,13,true,1);
+            button(option(ui::ScopeNext),right+w-108,cy-16,32,32,L"›");
+            button(option(ui::ScopeApply),right+w-68,cy-16,68,32,tr(L"Apply",L"套用"),false,
+                   tag!=s.claudeScope && s.knownScope(tag),true);
+            W hint=s.selectedScope.empty()?tr(L"An active Code session takes priority.",L"優先使用已確認的 Code 工作階段。"):
+                tr(L"Detected · ",L"目前偵測到 · ")+scopeLabel(s.selectedScope);
+            label(hint,right,cy+18,w,22,p.muted,12);
+        } else {
         label(tr(L"Local pins", L"本機釘選"), right, y + step / 2 - 32, w, 24, p.ink, 15, true);
         label(
             tr(L"Right-click a task or companion to pin it. Drag Claude Code pins to reorder them in AI Monitor.",
                L"在任務或精靈上按右鍵即可釘選。拖曳 Claude Code 釘選調整順序，只會影響 AI Monitor。"),
             right, y + step / 2 - 6, w, 51, p.muted, 13, false, 0, true);
+        }
         div(right, 3);
         y += step;
         button(option(ui::RestoreHidden), right, y + 20, w, 42,
                tr(L"Restore hidden pins", L"還原已隱藏的對話") + L" (" + to_wstring(s.hidden.size()) + L")", false,
                !s.hidden.empty());
         button(option(ui::ImportPins), right, y + 73, w, 42,
-               tr(L"Keep Claude pins locally", L"保留 Claude 釘選到本機"), false, !s.cached[1].empty());
+               tr(L"Keep Claude pins locally", L"保留 Claude 釘選到本機"), false, !s.scopePending && !s.cached[1].empty());
     }
 }
 } // namespace manager

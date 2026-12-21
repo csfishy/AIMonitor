@@ -109,20 +109,22 @@ struct Reply {
                 }
             }
             if (type != "assistant") return;
-            collect(row,m);
+            if(flag(row,"isMeta")) return;
             auto stop = str(m,"stop_reason");
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
-            if (logs::claudeFailure(row,stop)) { active.clear(); building={}; return; }
+            if (logs::claudeFailure(row,stop)) { active.clear(); building={};parts.clear();answerId.clear();return; }
+            collect(row,m);
             if (stop != "end_turn" && stop != "stop_sequence") {
                 if(!active.empty() && (wanted.empty() || active==wanted))
-                    building.add(isoTime(str(row,"timestamp")),logs::narration(row,true));
+                    building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
                 return;
             }
             if (wanted.empty() || active == wanted) {
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
+                building.excludeAnswer(answerId);
                 trail=move(building);
                 building={};
                 resultId = active;
@@ -1403,7 +1405,7 @@ void example() {
 }
 void applyPage(Reply result,vector<Photo> pics,bool initial) {
     loading=false;
-    if(initial && result.trail.rows.empty() && (result.resultId.empty() || result.resultId==turn))
+    if(initial && !(source.who && result.match) && result.trail.rows.empty() && (result.resultId.empty() || result.resultId==turn))
         if(auto p=pets::findId(turn);p && p->e.conversation==session && p->e.who==who)
             result.trail=p->timeline;
     reply=move(result);

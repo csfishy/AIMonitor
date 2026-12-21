@@ -94,6 +94,9 @@ void testClaudePins() {
 
     // #9: one scope per scan, chosen by live Desktop evidence or the user's choice.
     const S workspace = "account\\workspace", other = "account\\another";
+    check(ambiguous.options.size()==2 && ambiguous.options[0].tag==updates::hash(other) &&
+          ambiguous.options[1].tag==updates::hash(workspace) && ambiguous.selected.empty(),
+          "Ambiguous snapshot offers hashed fallback choices without reading metadata");
     Snapshot proven;
     check(cache.scan(root, proven, {canonical(a)}) && !proven.ambiguous && proven.scopes == 2 &&
               proven.meta.size() == 1 && proven.meta[0].local == a && proven.meta[0].scope == workspace,
