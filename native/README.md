@@ -2,7 +2,7 @@
 
 [Download the latest executable](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [Traditional Chinese guide](README.zh-TW.md) · [Build and test](../README.md#build-and-test)
 
-Run `AIMonitor-win-x64.exe` from a writable folder. Open the notification area and click the icon with two horizontal bars. The upper bar tracks Codex and the lower bar tracks Claude.
+Run `AIMonitor-win-x64.exe` from a writable folder. Click the notification area icon to open the usage panel. Codex is on the left and Claude is on the right. The fill shows weekly quota remaining and the white tick shows five-hour quota remaining when reported. Right-click and choose **Tray icon** to show a single provider at full width.
 
 ## First run
 

@@ -1,5 +1,12 @@
 # AI Monitor
 
+## v0.9.2 · Dual quota levels in the system tray
+
+- Read Codex on the left and Claude on the right. The fill shows weekly quota remaining. A white tick shows five-hour quota remaining when available.
+- When less than 20% remains for the week, the fill turns red. An exhausted week replaces the entire affected gauge with a red stop sign, even if the five-hour window still has quota.
+- Right-click **Tray icon** to show both providers or give one the full width. The selection persists across restarts and leaves monitoring unchanged.
+- The icon adapts to the taskbar display scale. Missing readings keep their position and show gray dots.
+
 ## v0.9.1 · Task results from the token bar
 
 - Choose **Open chat** in a pinned conversation to read progress, questions and the final reply without enabling desktop companions. Double-clicking a row keeps its existing companion behavior.

@@ -15,6 +15,7 @@
 #include "pins.hpp"
 #include "glass_ui.hpp"
 #include "panel.hpp"
+#include "tray_tide.hpp"
 namespace integrated { void close(); }
 #include "input.hpp"
 #include "companions.hpp"
@@ -35,6 +36,7 @@ namespace integrated { void close(); }
 NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
 bool installed = false;
+bool trayEnabled = false;
 POINT anchor() {
     NOTIFYICONIDENTIFIER id{sizeof(id), host, 1};
     RECT r{};
@@ -44,44 +46,15 @@ POINT anchor() {
     return {area.right - 36, area.bottom - 1};
 }
 void refreshTray() {
-    if (testing || !host)
+    if (testing || !host || !trayEnabled)
         return;
     Surface img;
-    img.begin(32, 32);
-    W tip = demo ? L"AI Monitor · Demo" : L"AI Monitor";
-    for (int j = 0; j < 2; j++) {
-        auto &q = quotas[j];
-        float y = 4 + 14.f * j;
-        rect(2, y, 28, 10, 0, 0x878f9e);
-        rect(4, y + 2, 24, 6, 0, 0x2a313e);
-        auto &v = q.trayPeriod();
-        if (v.left > 0)
-            rect(4, y + 2, max(2.f, round(24 * v.left / 100.f)), 6, 0, j ? 0xfa9d6b : 0x42d8b8);
-        else if (!v.left) {
-        } else
-            for (int k = 0; k < 4; k++)
-                rect(5 + k * 6.f, y + 4, 4, 2, 1, 0xc2c6cc);
-        tip += L"\n" + ui::provider(j);
-        for (int k = 0; k < 2; k++) {
-            if (k == 0 && ui::singleWeek(j, q))
-                continue;
-            auto &l = q.period[k];
-            tip += k ? tr(L"  W ", L"  週 ") : L" 5h ";
-            tip += ui::quotaPercent(l.left);
-            if (l.state == LimitState::Cached || l.source == LimitSource::Desktop)
-                tip += L" " + ui::readingSource(l);
-            else if (l.state == LimitState::Idle || l.state == LimitState::NotReported)
-                tip += L" " + ui::periodCaption(l).primary;
-            else if (l.reset > 0)
-                tip += L" " + date(l.reset, k ? L"%m/%d %H:%M" : L"%H:%M");
-        }
-    }
-    img.finish();
-    BYTE mask[128]{};
-    ICONINFO ii{TRUE, 0, 0, CreateBitmap(32, 32, 1, 1, mask), img.bmp};
+    tide::draw(img, tide::pixels(host), pref.trayView, quotas);
+    auto tip = tide::tooltip(pref.trayView, quotas);
+    auto next = tide::makeIcon(img);
+    if (!next) return;
     auto previous = icon.hIcon;
-    icon.hIcon = CreateIconIndirect(&ii);
-    DeleteObject(ii.hbmMask);
+    icon.hIcon = next;
     icon.hWnd = host;
     icon.uID = 1;
     icon.uCallbackMessage = TRAY;
@@ -175,6 +148,11 @@ void sampleTick(LL t) {
         sampleAt = 0;
     }
 }
+void setTrayView(int view) {
+    pref.trayView = view;
+    ui::save();
+    refreshTray();
+}
 void menu() {
     HMENU h = CreatePopupMenu();
     auto add = [&](int id, W name, bool checked = false, bool disabled = false) {
@@ -187,6 +165,14 @@ void menu() {
     add(2, tr(L"Start with Windows", L"開機時自動啟動"), startup, demo);
     add(3, tr(L"Preview companions", L"預覽精靈互動"), false, !pref.pets || sampleAt);
     add(9, tr(L"Token bar", L"用量浮窗"), pref.tokenBar);
+    if (auto view = CreatePopupMenu()) {
+        AppendMenuW(view, MF_STRING, 10, tr(L"Both", L"兩者").c_str());
+        AppendMenuW(view, MF_STRING, 11, tr(L"Codex only", L"僅 Codex").c_str());
+        AppendMenuW(view, MF_STRING, 12, tr(L"Claude only", L"僅 Claude").c_str());
+        CheckMenuRadioItem(view, 10, 12, 10 + pref.trayView, MF_BYCOMMAND);
+        if (!AppendMenuW(h, MF_POPUP, reinterpret_cast<UINT_PTR>(view), tr(L"Tray icon", L"系統匣圖示").c_str()))
+            DestroyMenu(view);
+    }
     AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
     add(4, tr(L"Check for updates", L"檢查更新"), false, demo || updates::busy);
     add(5, tr(L"Automatic update checks", L"自動檢查更新"), pref.autoCheck, demo);
@@ -236,6 +222,11 @@ void menu() {
         break;
     case 9:
         ui::act(ui::BarEnable);
+        break;
+    case 10:
+    case 11:
+    case 12:
+        setTrayView(i - 10);
         break;
     }
 }
@@ -290,6 +281,12 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             };
             if (step == 0) {
                 test(installed && IsWindowVisible(panel), "Tray and panel");
+                for (int view : {1,2,0}) {
+                    setTrayView(view);
+                    W tip(icon.szTip);
+                    test(installed && icon.hIcon && (tip.find(L"Codex")!=W::npos)==(view!=2) &&
+                         (tip.find(L"Claude")!=W::npos)==(view!=1), "Tide tray switches providers in place");
+                }
                 RECT actual{};
                 auto point = anchor();
                 auto work = workArea(point);
@@ -1455,8 +1452,11 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
         if(!demo && !testing && (a==PBT_APMRESUMEAUTOMATIC || a==PBT_APMRESUMESUSPEND))
             SetTimer(w,12,2000,nullptr);
         return TRUE;
+    case WM_DPICHANGED:
     case WM_SETTINGCHANGE:
     case WM_DISPLAYCHANGE:
+        if (installed)
+            refreshTray();
         tokenbar::refresh();
         if(integrated::window) PostMessageW(integrated::window,WM_APP+98,0,0);
         pets::nextLayout=pets::nextCheck=0;
@@ -1473,7 +1473,10 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_DESTROY:
         running = false;
         audio.stop();
+        trayEnabled = installed = false;
         Shell_NotifyIconW(NIM_DELETE, &icon);
+        if (icon.hIcon) DestroyIcon(icon.hIcon);
+        icon.hIcon = nullptr;
         PostQuitMessage(resultCode);
         return 0;
     }
@@ -1682,6 +1685,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (demo)
             demoData();
         if (!galleryDemo) {
+            trayEnabled = true;
             refreshTray();
             SetTimer(host, 6, 5000, nullptr);
         }

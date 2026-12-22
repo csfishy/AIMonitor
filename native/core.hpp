@@ -221,6 +221,7 @@ struct Prefs {
     bool tokenBar = false, barAutoHide = false, barQuota = false;
     bool syncCodexPins = true, syncClaudeCodePins = false;
     int alpha = 75, lang = 0, limit = 10;
+    int trayView = 0; // 0 both, 1 Codex, 2 Claude. Presentation only.
     S notified;
 };
 Prefs pref;
@@ -243,6 +244,7 @@ bool savePrefs() {
                                                           {"TaskResultHeight", pref.resultHeight},
                                                           {"OpenConversation", pref.navigate},
                                                           {"TokenBar", pref.tokenBar},
+                                                          {"TrayView", pref.trayView},
                                                           {"BarAutoHide", pref.barAutoHide},
                                                           {"BarQuota", pref.barQuota},
                                                           {"SyncCodexPins", pref.syncCodexPins},
@@ -265,6 +267,7 @@ struct Limit {
     LL at = 0; // When this period was observed, independent of subsequent failed queries.
     LimitSource source = LimitSource::Unknown;
     bool cachedIdle = false; // A second failure must not renew or discard a cached idle window.
+    bool roundedToZero = false; // A provider may still report a positive fraction below 1%.
 };
 struct Quota {
     Limit period[2];
@@ -275,9 +278,8 @@ struct Quota {
     bool persistentMissingFive() const {
         return missingFiveCount >= 3 && at - missingFiveSince >= 15 * 60;
     }
-    const Limit &trayPeriod() const {
-        // A depleted five-hour window still takes precedence over the week.
-        return period[0].left >= 0 ? period[0] : period[1];
+    bool weeklyExhausted() const {
+        return period[1].left == 0 && !period[1].roundedToZero;
     }
 };
 Quota quotas[2];
@@ -322,6 +324,8 @@ void initData(bool galleryDemo) {
     pref.resultHeight = clamp(int(val(j,"TaskResultHeight",614)),380,16384);
     pref.navigate = flag(j, "OpenConversation", true);
     pref.tokenBar = flag(j, "TokenBar");
+    auto trayView = val(j, "TrayView");
+    pref.trayView = trayView == 1 || trayView == 2 ? int(trayView) : 0;
     pref.barAutoHide = flag(j, "BarAutoHide");
     pref.barQuota = flag(j, "BarQuota");
     pref.syncCodexPins = flag(j, "SyncCodexPins", true);

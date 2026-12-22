@@ -64,14 +64,19 @@ void testClaudeQuota(auto &check) {
     }
     auto shortOnly = claudeQuota(parse(R"({"five_hour":{"utilization":30}})"));
     check(!shortOnly.error && shortOnly.period[1].state == LimitState::NotReported &&
-              shortOnly.period[1].left == -1 && shortOnly.trayPeriod().left == 70,
+              shortOnly.period[1].left == -1 && tide::gauge(shortOnly) == tide::Gauge{-1,70},
           "Claude 08 tray uses five-hour value when weekly is absent");
-    check(a.trayPeriod().left == 52 && b.trayPeriod().left == 100,
-          "Claude tray prefers the five-hour window including idle");
-    check(c.trayPeriod().left == c.period[1].left && c.trayPeriod().left >= 0,
-          "Claude tray falls back to weekly when five-hour is not reported");
-    check(numeric(100).trayPeriod().left == 0, "Claude tray keeps an exhausted five-hour window");
-    check(Quota{}.trayPeriod().left == -1, "Tray stays unavailable without either reading");
+    check(tide::gauge(a) == tide::Gauge{60,52} && tide::gauge(b) == tide::Gauge{60,100},
+          "Claude tray includes the five-hour tick even when idle");
+    check(tide::gauge(c) == tide::Gauge{60,-1}, "Claude tray hides an unreported five-hour tick");
+    check(tide::gauge(numeric(100)).five == 0, "Claude tray keeps an exhausted five-hour window");
+    check(tide::gauge(Quota{}) == tide::Gauge{}, "Tray stays unavailable without either reading");
+    auto blocked = claudeQuota(parse(R"({"five_hour":{"utilization":0,"resets_at":null},"seven_day":{"utilization":100}})"));
+    check(blocked.weeklyExhausted() && tide::gauge(blocked) == tide::Gauge{0,-1} && blocked.period[0].left == 100,
+          "Claude exhausted week overrides idle five hours without changing the raw value");
+    auto fractional = claudeQuota(parse(R"({"five_hour":{"utilization":40},"seven_day":{"utilization":99.5}})"));
+    check(!fractional.weeklyExhausted() && tide::gauge(fractional) == tide::Gauge{1,60},
+          "A rounded weekly zero does not block a usable five-hour quota");
     const LL now = isoTime("2026-12-19T15:00:00+00:00");
     auto observed = [](Quota q, LL at) {
         q.at = at;
@@ -931,6 +936,73 @@ void testClaudePreview61(auto &check) {
         fs::remove_all(dir, ec);
     }
 }
+void testTide(auto &check) {
+    const Quota weekly[2] = { {{{-1},{78}}}, {{{-1},{46}}} };
+    const Quota dual[2] = { {{{35},{78}}}, {{{62},{46}}} };
+    const Quota blocked[2] = { {{{35},{0}}}, dual[1] };
+    const Quota disconnected[2] = { {}, weekly[1] };
+    const Quota mixed[2] = { weekly[0], dual[1] };
+    const Quota low[2] = { {{{0},{12}}}, {{{100},{20}}} };
+    const Quota warning[2] = { {{{35},{12}}}, dual[1] };
+    auto tip=tide::tooltip(0,blocked);
+    check(tip.find(L"35%")==W::npos && tip.find(L"0%")!=W::npos && tip.find(L"62%")!=W::npos,
+          "Tide tooltip suppresses only the blocked provider's tick");
+    check(tide::tooltip(1,mixed).find(L"Claude")==W::npos && tide::tooltip(2,mixed).find(L"Codex")==W::npos &&
+          tide::tooltip(1,mixed).find(L"5h")==W::npos, "Tide tooltip respects the selected provider and weekly-only mode");
+    for(int n : {16,20,24,32}) {
+        Surface img;
+        auto countColor=[&](int side,DWORD color) {
+            int total=0;
+            for(int y=0;y<n;++y)
+                total+=int(count(img.row(y)+side*n/2,img.row(y)+(side+1)*n/2,color));
+            return total;
+        };
+        auto render=[&](const wchar_t *name, int view, const Quota (&data)[2]) {
+            tide::draw(img,n,view,data);
+            saveFile(format(L"tide-{}-{}.png",name,n),img.png());
+        };
+        render(L"weekly",0,weekly);
+        check(tide::pixelsForScale(n/16.f)==n && !countColor(0,0xffffffff) && !countColor(1,0xffffffff) &&
+              img.row(n/2)[n/4]!=img.row(n/2)[3*n/4], "Tide weekly levels do not reserve space for ticks");
+        render(L"mixed",0,mixed);
+        check(!countColor(0,0xffffffff) && countColor(1,0xffffffff)>0,"Tide mixed mode shows one tick");
+        render(L"dual",0,dual);
+        check(countColor(0,0xffffffff)>0 && countColor(1,0xffffffff)>0,"Tide shows both ticks at native size");
+        auto h=tide::makeIcon(img);
+        ICONINFO ic{};
+        BITMAP bm{};
+        bool valid=h && GetIconInfo(h,&ic) && GetObjectW(ic.hbmColor,sizeof(bm),&bm) &&
+                   bm.bmWidth==n && bm.bmHeight==n;
+        if(h) DestroyIcon(h);
+        if(ic.hbmMask) DeleteObject(ic.hbmMask);
+        if(ic.hbmColor) DeleteObject(ic.hbmColor);
+        check(valid,"Tide Win32 icon has the expected pixel dimensions");
+        render(L"blocked",0,blocked);
+        check(!countColor(0,0xffffffff) && countColor(0,0xffff6f69)>0 && countColor(1,0xffffffff)>0,
+              "Tide weekly stop hides the affected tick only");
+        render(L"offline",0,disconnected);
+        check(countColor(0,0xff98a7bd)>0 && !countColor(1,0xff98a7bd),"Tide disconnected provider keeps its slot");
+        render(L"low",0,warning);
+        check(countColor(0,0xff793140)>0 && !countColor(1,0xff793140),
+              "Tide low tint stays local to the provider below 20 percent");
+        render(L"edges",0,low);
+        check(!countColor(1,0xff793140) && (img.row(0)[n/2]>>24) < 128 && (img.row(n-1)[n/2-1]>>24) < 128,
+              "Tide keeps the 20 percent boundary normal and extreme corners rounded");
+        bool red=false;
+        for(int y=n/2;y<n;++y) for(int x=0;x<n/2;++x) {
+            auto p=img.row(y)[x];
+            red |= ((p>>16)&255)>165 && ((p>>16)&255)>((p>>8)&255)+35;
+        }
+        check(countColor(0,0xffffffff)>0 && countColor(1,0xffffffff)>0 && red,
+              "Tide low week warning and both extreme ticks remain visible");
+        render(L"codex",1,weekly);
+        check(img.row(n/2)[n/4]==img.row(n/2)[3*n/4] && img.row(n/2)[n/2]==img.row(n/2)[n/4],
+              "Tide single Codex tank spans the full width");
+        render(L"claude",2,dual);
+        check(countColor(0,0xffffffff)>0 && countColor(1,0xffffffff)==0,
+              "Tide single Claude tank uses its own tick");
+    }
+}
 int selfTest() {
     ofstream report("selftest.txt");
     auto check = [&](bool valid, const char *test) {
@@ -1269,6 +1341,7 @@ int selfTest() {
         pref.lang=saved;
     }
     testClaudeQuota(check);
+    testTide(check);
     pref.light = false;
     pref.lang = 2;
     pref.alpha = 75;
@@ -1278,10 +1351,15 @@ int selfTest() {
     auto dual = quotas[0];
     auto weekly = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":27}}})"));
     auto trayBoth = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":10080,"usedPercent":27},"secondary":{"windowDurationMins":300,"usedPercent":82}}})"));
-    check(trayBoth.trayPeriod().left == 18 && weekly.trayPeriod().left == 73,
-          "Codex tray prefers five hours regardless of API order and falls back to weekly");
+    check(tide::gauge(trayBoth) == tide::Gauge{73,18} && tide::gauge(weekly) == tide::Gauge{73,-1},
+          "Codex tray reads both periods regardless of API order and supports weekly only");
     trayBoth.period[0].left = 0;
-    check(trayBoth.trayPeriod().left == 0, "Codex tray keeps an exhausted five-hour window");
+    check(tide::gauge(trayBoth) == tide::Gauge{73,0}, "Codex tray keeps an exhausted five-hour window");
+    auto blockedWeek = codexQuota(parse(R"({"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":12},"secondary":{"windowDurationMins":10080,"usedPercent":100,"resetsAt":1234567890}}})"));
+    check(tide::gauge(blockedWeek)==tide::Gauge{0,-1} && blockedWeek.period[1].reset==1234567890 &&
+          blockedWeek.period[0].left==88, "Codex tray shows exhausted week and its reset over remaining five hours");
+    blockedWeek.period[1].left=1;
+    check(tide::gauge(blockedWeek)==tide::Gauge{1,88}, "Tray restores tick as soon as weekly quota recovers");
     check(ui::singleWeek(0, weekly) && !ui::singleWeek(1, weekly) && !ui::singleWeek(0, dual),
           "Only weekly Codex data triggers the single gauge");
     weekly.period[1].reset = epoch() + 274000;

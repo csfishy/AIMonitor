@@ -6,7 +6,7 @@ Keep coding while Codex and Claude Code work. Pin a conversation to see how many
 
 **[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
 
-**[New in v0.9.1 · Read replies from the token bar](#task-results)** · Choose **Open chat** to follow progress or read a finished reply, even with desktop companions turned off.
+**[New in v0.9.2 · Dual quota levels in the system tray](#system-tray)** · Check weekly and five-hour quota at a glance, or give one provider the entire icon.
 
 ## Meet Luna
 
@@ -45,7 +45,7 @@ If you use companions, you can also double-click one or click its finished resul
 
 ![A task result showing 1h 23m 45s, a code sample and the Continue chat button](docs/screenshots/v091-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.1) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.2) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
@@ -115,7 +115,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.9.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.9.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -196,9 +196,13 @@ Open **Settings → Create & share** to design a character. To try an existing p
 
 ## System tray
 
-<img src="docs/screenshots/tray-icon.png" width="112" height="112" alt="Enlarged AI Monitor tray icon with an upper teal usage bar and a lower orange usage bar">
+| Weekly only | Both windows | Low weekly quota | Week exhausted | Codex only |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/tide-weekly.png" width="64" alt="Weekly levels without ticks"> | <img src="docs/screenshots/tray-tide.png" width="64" alt="Weekly levels with white five-hour ticks"> | <img src="docs/screenshots/tide-low.png" width="64" alt="Codex below 20 percent"> | <img src="docs/screenshots/tide-blocked.png" width="64" alt="Codex weekly quota exhausted"> | <img src="docs/screenshots/tide-codex.png" width="64" alt="Codex fills the full tray icon"> |
 
-The **upper teal bar is Codex** and the **lower orange bar is Claude**. Each bar shows the remaining five-hour quota and falls back to the weekly quota only when the five-hour reading is unavailable. An exhausted five-hour quota leaves the bar empty. Gray dashes mean neither reading is available. Hover over the icon for each visible window's remaining percentage and local reset time.
+**Codex is on the left and Claude is on the right.** The fill shows weekly quota remaining. A white tick shows five-hour quota remaining when available. Higher means more left. Hover for percentages, reset times and cached readings.
+
+Below 20% weekly quota, the fill turns red. When the week runs out, a red stop sign replaces that provider’s level and tick. Gray dots mean no reading is available. Right-click and choose **Tray icon** to display both providers or give one the full width without changing what AI Monitor tracks.
 
 ## Popup panel
 
@@ -206,7 +210,7 @@ The panel opens at the bottom-right of the tray monitor’s work area with an 8-
 
 Click **Codex** or **Claude**, then expand **Tasks** or **History**. Both sections start collapsed. Click the active section again or press **Esc** to collapse it.
 
-![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v091-usage.png)
+![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v092-usage.png)
 
 If Codex reports only a weekly quota, the panel shows a single larger ring. Claude keeps both slots. A missing reading is marked **—**. Zero usage with no reset time shows **100%** and **Timer not started**. Cached readings include the time they were obtained.
 
@@ -316,7 +320,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.9.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.9.1 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.9.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.9.2 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 

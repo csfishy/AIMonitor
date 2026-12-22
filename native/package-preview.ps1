@@ -32,6 +32,7 @@ if ($PreviewDir) {
     $files += 'result-actions.png','result-actions-compact.png'
     $files += 'result-actions-en.png','result-find-en.png','result-live-en.png','usage-compact-en.png'
     $files += 'bar-popup.png','bar-popup-focus.png','bar-popup-en.png'
+    $files += 'tide-weekly-32.png','tide-mixed-32.png','tide-dual-32.png','tide-blocked-32.png','tide-codex-32.png','tide-claude-32.png','tide-low-32.png','tide-edges-32.png','tide-offline-32.png'
     $images = Get-ChildItem -LiteralPath $PreviewDir -File | Where-Object {
         $_.Name -in $files -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
     }

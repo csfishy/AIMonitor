@@ -14,7 +14,7 @@ struct Reply {
 };
 Reply get(W server, W url, W extra = L"", size_t maxBytes = 2000000) {
     Reply result;
-    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Web session{WinHttpOpen(L"AI-Monitor-Native/0.9.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session)
         return {};
     WinHttpSetTimeouts(session, 8000, 8000, 12000, 20000);
@@ -223,6 +223,7 @@ Quota claudeQuota(const J &j) {
         bool emptyReset = reset.is_null() || (reset.is_string() && reset.get_ref<const S &>().empty());
         v.state = raw == 0 && emptyReset ? LimitState::Idle : LimitState::Value;
         v.left = int(floor(100 - clamp(raw, 0., 100.)));
+        v.roundedToZero = v.left == 0 && raw < 100.;
         v.reset = isoTime(str(u, "resets_at"));
     }
     return q;

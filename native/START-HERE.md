@@ -1,6 +1,10 @@
-# AI Monitor 0.9.1 for Windows x64
+# AI Monitor 0.9.2 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
+
+**Check the tray icon.** Codex is on the left and Claude is on the right. The fill shows weekly quota remaining. A white tick shows the five-hour quota when available. Higher means more remaining. A red fill means less than 20% remains for the week. A red stop sign means the weekly quota is exhausted and overrides the tick. Gray dots mean no data.
+
+Right-click the icon and choose **Tray icon** to display both providers or give one the full width. AI Monitor keeps monitoring both.
 
 **Open chat on the token bar** shows Task results first, even with desktop companions off. Use the arrow in Task results to open the source conversation when navigation is enabled. If Task results is disabled, the button follows your Open original chat setting. Double-clicking a card still recalls its companion or prompts you to enable companions.
 
