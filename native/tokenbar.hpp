@@ -1124,6 +1124,12 @@ void openChat(const Item &item, S turn) {
         });
     }).detach();
 }
+void openReader(const Item &item) {
+    POINT center{};
+    if(!cardCenter(item.key,center)) GetCursorPos(&center);
+    if(!integrated::openCard(item,center))
+        notice(tr(L"Task unavailable",L"暫時無法開啟任務"));
+}
 void cancelClick() {
     if (view.openPending && window)
         KillTimer(window, OpenClick);
@@ -1140,7 +1146,7 @@ void act(const Button &btn, bool doublePick = false) {
         int row = indexOf(btn.key);
         if (row < 0)
             break;
-        bool open = view.selected == btn.key && view.expanded && !store.locked;
+        bool open = pref.integratedChat || (view.selected == btn.key && view.expanded && !store.locked && pref.navigate);
         select(btn.key);
         view.expanded = true;
         if (doublePick) {
@@ -1177,12 +1183,8 @@ void act(const Button &btn, bool doublePick = false) {
         cancelClick();
         if (i >= 0) {
             const auto &item=store.items[i];
-            if(pref.integratedChat) {
-                POINT center{};
-                if(!cardCenter(item.key,center)) GetCursorPos(&center);
-                if(!integrated::openCard(item,center))
-                    notice(tr(L"Task unavailable",L"暫時無法開啟任務"));
-            } else if(pref.navigate) openChat(item,store.pendingTurn(item.key));
+            if(pref.integratedChat) openReader(item);
+            else if(pref.navigate) openChat(item,store.pendingTurn(item.key));
             else notice(tr(L"Enable Task results or Open original chat",L"請開啟「任務成果」或「開啟原始對話」"));
         }
         break;
@@ -1453,8 +1455,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
         if (a == OpenClick) {
             int row = v.openPending ? indexOf(v.firstPick) : -1;
             cancelClick();
-            if (row >= 0 && !store.locked && !v.popup && GetCapture() != w) {
-                openChat(store.items[row], v.clickTurn);
+            if (row >= 0 && !v.popup && GetCapture() != w) {
+                if(pref.integratedChat) openReader(store.items[row]);
+                else if(!store.locked && pref.navigate) openChat(store.items[row], v.clickTurn);
                 refresh();
             }
             return 0;

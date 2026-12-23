@@ -124,7 +124,7 @@ S identity(int provider,const S &conversation,const S &result) {
 }
 S current(){
     if(live || loading || !layout || !reply.match || reply.body.empty()) return {};
-    return identity(who,reply.session.empty()?session:reply.session,reply.resultId);
+    return identity(who,reply.session.empty()?session:reply.session,reply.pageId());
 }
 struct Mark {
     UINT32 pos{};

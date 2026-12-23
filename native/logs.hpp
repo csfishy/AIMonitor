@@ -242,6 +242,26 @@ bool mentionsAgent(const J &content, const S &id, bool meta = false) {
                 return true;
     return false;
 }
+// A shell command left running in the background reports back the same way,
+// but the turn does not wait for it: a dev server may never finish. It only
+// proves that the reply after its notice continues the turn that started it.
+S launchedCommand(const J &r, const J &content, const set<S> &calls) {
+    auto id = str(field(r, "toolUseResult"), "backgroundTaskId");
+    if (id.size() < 6 || id.size() > 64 ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != S::npos) return {};
+    if (content.is_array())
+        for (const auto &b : content)
+            if (str(b, "type") == "tool_result" && calls.contains(str(b, "tool_use_id")))
+                return id;
+    return {};
+}
+bool shellCall(const J &block) {
+    auto name = str(block, "name");
+    return str(block, "type") == "tool_use" && (name == "Bash" || name == "PowerShell") && !str(block, "id").empty();
+}
+bool commandNotice(const J &r, const J &content, const S &id) {
+    return !flag(r, "isMeta") && str(field(r, "origin"), "kind") == "task-notification" && mentionsAgent(content, id);
+}
 // The summary of one assistant message that Claude logged as several lines.
 // A replayed or cumulative line replaces what it repeats.
 void appendSummary(W &summary, const W &text) {
@@ -254,6 +274,7 @@ void appendSummary(W &summary, const W &text) {
     if (summary.size() > 600)
         summary.resize(600);
 }
+#include "context_claude.hpp"
 bool claudeFailure(const J &r, const S &stop) {
     return flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
 }
@@ -447,6 +468,10 @@ struct Reader {
     S resultKey, doneKey;
     set<S> agentCalls, waitingAgents;
     map<S,set<S>> seedCalls;
+    // Seed only. Commands a turn left running, and turns whose reply had ended
+    // but which such a command's notice has since continued.
+    map<S,set<S>> seedShells, seedCommands;
+    set<S> continued;
     set<S> deliveredGuides;
     bool holding = false;
     LL heldSince = 0;
@@ -479,6 +504,7 @@ struct Reader {
     S questionId;
     Query query;
     ContextInfo context;
+    S contextSession; // The transcript's own session, when its name proves one.
     function<void(Event)> emit;
     void ask(const J &input, S id, bool permission = false) {
         if (!live || !active) return;
@@ -528,6 +554,7 @@ struct Reader {
         Event e{claude, p, turn.id, turn.parent, threadId, text, turn.known ? turn.used.total : -1, dur};
         e.revision = revision;
         if (p == Wait) e.query=query;
+        if (claude && !child) claudeContext::resolve(context);
         e.context=context;
         if (p == Begin) e.transcript = transcript;
         e.reported = turn.used;
@@ -551,6 +578,7 @@ struct Reader {
             seedTasks = make_shared<Tasks>();
             seed = make_shared<Reader>();
             seed->claude = true;
+            seed->contextSession = contextSession;
             seed->tasks = seedTasks.get();
         }
         try {
@@ -568,7 +596,7 @@ struct Reader {
         if (found == seed->ancestry.end() || found->second.empty())
             return false;
         auto it = seedTasks->find(found->second);
-        if (it == seedTasks->end() || it->second.end || it->second.failed || it->second.prompt.empty() ||
+        if (it == seedTasks->end() || (it->second.end && !seed->continued.contains(found->second)) || it->second.failed || it->second.prompt.empty() ||
             threadId.empty() || it->second.session != threadId)
             return false;
         auto prior = it->second; // start() releases the seed
@@ -887,6 +915,11 @@ struct Reader {
     }
     void anthropic(const J &r, const S &type, LL at) {
         S uuid = str(r, "uuid");
+        // Independent of turn state: a turn joined midway cannot report its
+        // total, but its latest request still says how full the window is.
+        if (!uuid.empty() && !child && !bill) {
+            if (claudeContext::observe(context, r, contextSession) && context.compacted) send(Work);
+        }
         if (uuid.empty() || (!child && flag(r, "isSidechain")) ||
             (type == "assistant" && flag(r, "isMeta")))
             return;
@@ -949,6 +982,7 @@ struct Reader {
                     text = L"Attachment";
                 if (interruption(text)) {
                     if (!group.empty()) {
+                        continued.erase(group);
                         auto &t = (*tasks)[group];
                         t.failed = true;
                         t.end = at;
@@ -982,6 +1016,7 @@ struct Reader {
                     if (!bill && c.is_array())
                         for (auto &b : c)
                             if (agentCall(b)) seedCalls[group].insert(str(b,"id"));
+                            else if (shellCall(b)) seedShells[group].insert(str(b,"id"));
                     Tokens a;
                     if (readUsage(u, a, true)) {
                         t.used = t.used - costs[key] + a;
@@ -995,13 +1030,23 @@ struct Reader {
                                     return str(b, "name") == "AskUserQuestion";
                                 });
                     t.failed = claudeFailure(r, stop);
-                    if (t.failed || stop == "end_turn" || stop == "stop_sequence")
+                    if (t.failed || stop == "end_turn" || stop == "stop_sequence") {
                         t.end = at;
-                    else
+                        continued.erase(group);
+                    } else
                         looping.insert(uuid); // a non-terminal assistant record continues the turn
                 }
             } else if (type == "user" && (has(c, "tool_result") || r.contains("toolUseResult"))) {
                 looping.insert(uuid);
+            }
+            if (!bill && type == "user" && !prompt && !group.empty()) {
+                if (auto id = launchedCommand(r, c, seedShells[group]); !id.empty()) seedCommands[group].insert(id);
+                else if (tasks->contains(group) && tasks->at(group).end && !tasks->at(group).failed &&
+                         erase_if(seedCommands[group], [&](const S &id) { return commandNotice(r, c, id); }))
+                    continued.insert(group);
+                else if (tasks->contains(group) && tasks->at(group).end &&
+                         str(field(r, "origin"), "kind") == "task-notification")
+                    group.clear(); // Some other turn's command: what follows has no proven owner.
             }
             if (!prompt && inLoop && type != "assistant")
                 looping.insert(uuid); // attachments and progress records inside the loop
@@ -1753,6 +1798,8 @@ struct Watch {
             r.child = cl && p.wstring().find(L"\\subagents\\") != W::npos;
             r.live = true;
             r.transcript = p;
+            if (cl)
+                if (auto id = utf(p.stem().wstring()); nav::uuid(id)) r.contextSession = id;
             r.emit = notify;
             if (t.offset) {
                 t.offset = completePrefix(f, t.offset);
@@ -1781,6 +1828,7 @@ struct Watch {
                         break;
                     r.primeClaude(line);
                 }
+                if (r.seed) r.context = r.seed->context;
                 f.clear();
             }
             t.header = true;

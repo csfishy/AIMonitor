@@ -417,6 +417,28 @@ enum Phase {
 struct ContextInfo {
     W model;
     LL used=-1, capacity=0;
+    // Claude only; see context_claude.hpp. capacity is the denominator that
+    // basis names, limit the model's own maximum. compacted: the previous
+    // reading is void and the next request has not been logged yet.
+    enum class Basis { None, Setting, History, Default, Model, Full };
+    struct Compact {
+        LL at=0, tokens=0;
+        W model;
+        bool operator==(const Compact &) const = default;
+    };
+    Basis basis=Basis::None;
+    bool claude=false, compacted=false;
+    LL limit=0, at=0;
+    int samples=0;
+    S session, version, request;
+    vector<Compact> compacts;
+    bool operator==(const ContextInfo &) const = default;
+    void remember(const Compact &v) {
+        if (find(compacts.begin(),compacts.end(),v)!=compacts.end()) return;
+        auto it=upper_bound(compacts.begin(),compacts.end(),v,[](auto &a,auto &b){return a.at<b.at;});
+        compacts.insert(it,v);
+        if (compacts.size()>20) compacts.erase(compacts.begin());
+    }
     void observe(const J &p) {
         const auto &info=field(p,"info");
         auto id=str(p,"model",str(field(p,"thread_settings"),"model"));

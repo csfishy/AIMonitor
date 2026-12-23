@@ -8,6 +8,8 @@ Keep coding while Codex and Claude Code work. Pin a conversation to see how many
 
 **[New in v0.9.2 · Dual quota levels in the system tray](#system-tray)** · Check weekly and five-hour quota at a glance, or give one provider the entire icon.
 
+**Development preview** · [Task companions](#task-companions), [Work navigator](#task-results) and [AI review](#ai-review-with-a-personal-openai-api-key) are available in this branch. The downloads above still point to the latest stable release.
+
 ## Meet Luna
 
 https://github.com/user-attachments/assets/b12304df-b23e-4c86-9f45-664102f8f745
@@ -37,9 +39,33 @@ Open **Settings → Companions → Explore → Official** and select Luna. Choos
 
 <br clear="both">
 
+## Task companions
+
+Give your project a familiar face. Right-click a pinned card in the right-hand token bar and choose **Task companion**. Select an installed companion compatible with that card’s provider. For example, use Belle for a design conversation while other Codex tasks keep using Moku.
+
+| Open the card menu | Choose a companion |
+| --- | --- |
+| <img src="docs/screenshots/task-companion-menu.png" width="270" alt="Right-click menu with the Task companion option in Traditional Chinese"> | <img src="docs/screenshots/task-companion-choice.png" width="320" alt="Task companion submenu with Moku selected and Belle available"> |
+
+- An existing companion changes appearance in place. Double-click the card to recall one when desktop companions are enabled.
+- The choice survives restarts and takes priority over random favorites. Choose **Use provider settings** to restore the provider’s usual behavior. Unpinning or hiding the card in AI Monitor clears its assignment.
+- If the pack becomes unavailable, new tasks fall back to the provider settings. Install more companions from the [gallery](#companion-gallery).
+
 ## Task results
 
-Hover over a pinned Codex or Claude Code conversation and choose **Open chat**. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Choose **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
+Click a pinned Codex or Claude Code card once or choose **Open chat**. In a finished task, click the page counter or press **Ctrl+J** to browse local prompts. Select a turn with the arrow keys and Enter, then choose **Back to turn** to restore your original reading position. Esc dismisses the list. No API key or network request is required for the directory. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Choose **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
+
+Completed companion notes stay centered above their owners where space permits. They overlap at the screen edge and can stack. Hover a note or its owner to bring it forward.
+
+### AI review with a personal OpenAI API key
+
+Click the health light or press F6 for work suggestions. Copy /compact for use in a supported CLI, generate a handoff after reviewing any pending API requests, or resume the conversation. Hover over the source indicator for estimated usage pressure and local warnings. It does not measure actual remaining context. Open the page counter or press **Ctrl+J** and choose **AI review**. Local rules and up-to-date reviews are used first. Deep review opens an editable preview. Each scan reads each source file once. Local progress counts matched turns. During API processing the progress bar counts completed batches. A sent request may incur charges. The first scan covers all available completed turns. Updates resume at the first unreviewed or invalidated batch. Review the cost estimate and remove sensitive content, preserving TURN numbers and batch boundaries. Each prompt and final reply is excerpted to about 3,000 UTF-16 units.
+
+AI review opens inside the reader. The initial default is **gpt-6-luna**. Click the model name beside AI review in the lower left to switch to **gpt-5.4-mini**. Each model keeps separate results and progress for the same conversation. In a full preview, click the model or press F4 to recalculate the estimate for the edited text. For incremental reviews, return to the navigator before switching. The amount on the completed suggestions page uses reported token usage for saved batches only. Older reviews may lack usage records. Check OpenAI billing for actual charges.
+
+In **Settings → General → AI assistance**, set the model, key and estimated limits. Test access queries the model without sending a conversation. Automatic sending is off by default. When enabled, explicitly clicking AI review may send excerpts without preview for warning signs, changed history, repeated fixes or 20+ unreviewed turns. Clear local advice takes priority. Otherwise use Deep review and **Send to OpenAI**. Manual review uses the saved key unless overridden. Each batch can include up to 12 turns, including Claude Code content, plus a short previous summary. Requests use the selected model with store=false and at most 2,000 output tokens per batch. Cancellation cannot reverse submitted charges. The saved key uses Windows DPAPI in review-settings.dat. Choose Remove and Save to clear it. Local estimated caps default to USD 0.05 per review and USD 5 per calendar month. Each batch reserves its estimate until usage is returned. Missing usage leaves the reservation in place. These checks cannot guarantee an invoice limit. See [API data controls](https://developers.openai.com/api/docs/guides/your-data).
+
+Expand chapters, jump to sources, confirm decisions and copy the editable handoff before closing it. Draft edits are temporary. Reviews and mode are stored per conversation and language using Windows DPAPI. To clear all new reviews, close the app and remove navigator-*.dat from %LOCALAPPDATA%\AiMonitorNative. Older batch reviews remain separate.
 
 If you use companions, you can also double-click one or click its finished result card. The reader, companion card and token bar now show elapsed time in the same format. A task under one second shows **&lt;1s**. A dash means the time is unknown.
 
@@ -60,6 +86,8 @@ If you use companions, you can also double-click one or click its finished resul
 The reader uses available local records. General ChatGPT and Claude chats show timing only. **[Try it offline](native/START-HERE.md#try-task-results)** by extracting the portable ZIP and running **Try-Task-Results.cmd**.
 
 ## Companion Gallery
+
+**Christmas collection · v3.1.0** · Available in the [official gallery](https://github.com/csfishy/AIMonitor-Gallery) for AI Monitor v0.9.2 and later. Follow [Rudy](https://github.com/csfishy/AIMonitor-Gallery/releases/tag/rudy-v3.1.0) on a snowy expedition, play music with [Robin](https://github.com/csfishy/AIMonitor-Gallery/releases/tag/robin-v3.1.0), bake with [Snowy](https://github.com/csfishy/AIMonitor-Gallery/releases/tag/snowy-v3.1.0) or knit with [Belle](https://github.com/csfishy/AIMonitor-Gallery/releases/tag/belle-v3.1.0). Each pack has 38 actions and 18 sounds. Artwork and sounds by csFishy under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Open **Settings → Companions → Explore**. Switch between **Official** and **Community**, filter community packs by provider and select a companion to inspect its author, license and animation.
 
@@ -131,7 +159,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 <img src="docs/screenshots/v091-menu.png" width="310" align="right" alt="Glass menu for a Claude conversation with local pin, tint, quota and settings controls">
 
-**Right-click a row** to manage its pin, deepen the glass tint or toggle the quota rings. Right-click empty space to browse recent conversations by provider. Use the arrow keys to move, **Enter** to select and **Esc** to close.
+**Right-click a row** to [assign a companion](#task-companions), manage its pin, deepen the glass tint or toggle the quota rings. Right-click empty space to browse recent conversations by provider. Use the arrow keys to move, **Enter** to select and **Esc** to close.
 
 **Open chat** and double-clicking a row have separate roles. The button opens the reader first. If **Task results** is off, the button opens the source app only when **Open original chat** is enabled. Double-clicking still recalls a companion or prompts you to enable companions.
 
@@ -293,6 +321,8 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 
 | Data | Source |
 | --- | --- |
+| Task companions | AI Monitor saves conversation keys and pack IDs in local pins.json. Changing an assignment leaves the source app’s pins and provider defaults unchanged. |
+| AI review | Local suggestions work offline. Optional OpenAI analysis sends excerpts from the selected conversation and may incur API charges. [Review controls and storage](#ai-review-with-a-personal-openai-api-key). |
 | Companion Gallery | Explore requests the selected Official or Community catalog and missing previews from GitHub. Opening Companions can also refresh a missing or stale catalog for recognized gallery packs when automatic checks are enabled. Downloads use GitHub Releases. The gallery sends no prompts, account credentials or usage history. |
 | Codex quota | The CLI bundled with the registered Codex Desktop installation, or a standalone Codex CLI on PATH. It reads rate limits using your existing ChatGPT sign-in. |
 | Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app reads the access token for Anthropic's quota request and leaves the credentials file unchanged. Only Claude Code renews it. If that fails, AI Monitor reads the visible Code usage label through Windows accessibility. |

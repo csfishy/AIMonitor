@@ -186,10 +186,8 @@ W readPrompt(const PromptRef &ref) {
     return {};
 }
 
-W displayPrompt(const TaskRow &t) {
-    const auto &ref = t.deferred;
-    if (!t.prompt.empty() || !ref || !ref->source)
-        return t.prompt;
+W promptPreview(const shared_ptr<PromptRef> &ref) {
+    if (!ref || !ref->source) return {};
     if (!ref->text.empty())
         return ref->text;
     if (!ref->requested && host && running) {
@@ -201,4 +199,7 @@ W displayPrompt(const TaskRow &t) {
         }
     }
     return L"…";
+}
+W displayPrompt(const TaskRow &t) {
+    return t.prompt.empty() ? promptPreview(t.deferred) : t.prompt;
 }

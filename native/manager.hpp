@@ -992,6 +992,7 @@ bool galleryTick() {
 }
 void close();
 void change(int code) {
+    if(code>=aiPage::enter && code<=aiPage::editKey && current==Section::General){aiPage::handle(code);return;}
     if (portal::active() || code==portal::Open || code==portal::Send || code==portal::Return ||
         (review::active() && review::state->remote && code==review::Confirm)) {
         portal::handle(code);
@@ -1269,6 +1270,7 @@ void change(int code) {
 void close() {
     if (!window)
         return;
+    aiPage::leave();
     portal::reset();
     submit::leave(false);
     gallery::browser.leave();
@@ -1295,6 +1297,7 @@ void close() {
         SetForegroundWindow(panel);
         SetFocus(panel);
     }
+    integrated::returnFromSettings();
     cleanup();
 }
 void problem(const exception &e) {
@@ -1348,10 +1351,12 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     try {
         switch (m) {
         case WM_COMMAND:
+            if(aiPage::edit && HWND(b)==aiPage::edit && HIWORD(a)==EN_CHANGE){++aiPage::generation;aiPage::message.clear();if(GetWindowTextLengthW(aiPage::edit))aiPage::eraseKey=false;InvalidateRect(w,nullptr,FALSE);}
             if (submit::editor && HWND(b) == submit::editor && HIWORD(a) == EN_CHANGE)
                 submit::edited();
             return 0;
         case WM_CTLCOLOREDIT:
+            if(aiPage::edit && HWND(b)==aiPage::edit){SetTextColor(HDC(a),submit::rgb(ui::colors.ink));SetBkColor(HDC(a),submit::rgb(ui::colors.field));SetDCBrushColor(HDC(a),submit::rgb(ui::colors.field));return LRESULT(GetStockObject(DC_BRUSH));}
             if (submit::editor && HWND(b) == submit::editor) {
                 SetTextColor(HDC(a),submit::rgb(ui::colors.ink));
                 SetBkColor(HDC(a),submit::rgb(ui::colors.field));
@@ -1573,6 +1578,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
             down = 0;
             break;
         case WM_KEYDOWN: {
+            if(aiPage::visible && a==VK_ESCAPE){aiPage::handle(aiPage::back);return 0;}
+            if(aiPage::visible && a==VK_TAB && focus==aiPage::back){SetFocus(aiPage::edit);return 0;}
             if (busy || processing) {
                 if (processing && a == VK_ESCAPE)
                     cancelRequested = true;

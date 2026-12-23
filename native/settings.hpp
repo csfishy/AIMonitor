@@ -88,7 +88,9 @@ RECT editorRect(int width, int height, float scale) {
     LONG margin = lround(creatorInset * scale);
     return {margin, lround(creatorTop * scale), width - margin, height - lround(creatorBottom * scale)};
 }
+#include "review_settings.hpp"
 void navigate(Section next) {
+    aiPage::leave();
     scopeDraft.reset();
     if (viewerOnly && next < Section::Modules)
         next = Section::Modules;
@@ -245,7 +247,7 @@ void navigation(float w) {
         else if (demo)
             status = tr(L"Demo · Session only", L"示範模式 · 設定不會儲存");
         else
-            status = tr(L"Saved automatically", L"自動儲存變更");
+            status = aiPage::visible?tr(L"Save to apply",L"按儲存設定後生效"):tr(L"Saved automatically", L"自動儲存變更");
         label(status, w - 250, 15, 172, 34, error ? p.warn : p.muted, 12, false, 2);
     }
     line(w - 67, 22, w - 67, 42, p.edge);
@@ -379,6 +381,7 @@ void themeChoice(ui::Action action, float x, float y, float w) {
 void renderSettings(float width, float height) {
     auto &p = ui::colors;
     auto b = pageBounds(width, height);
+    if(aiPage::visible){aiPage::draw(b);return;}
     float col = (b.right - b.left - 16) / 2;
     float w = col - 48, left = b.left + 24, right = left + col + 16;
     bool bar = current == Section::Bar;
@@ -396,6 +399,7 @@ void renderSettings(float width, float height) {
         div(x, 0);
     }
     if (!bar) {
+        button(aiPage::enter,left+w-176,b.top+18,176,37,tr(L"AI assistance  ›",L"AI 輔助與金鑰  ›"));
         float middle = start + 1.5f * step;
         float theme = (start + middle - 136) / 2;
         label(tr(L"Theme", L"主題"), left, theme, w, 25, p.ink, 15, true);

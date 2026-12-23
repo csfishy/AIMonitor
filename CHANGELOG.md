@@ -1,5 +1,15 @@
 # AI Monitor
 
+## Unreleased
+
+- Assign an installed companion to a pinned conversation from the token bar. Change a visible companion in place or return to provider settings.
+- Open task results with one click. Browse earlier prompts with Ctrl+J, return to the original turn and open local work suggestions with F6.
+- Use optional OpenAI reviews for chapters, decisions and handoffs. Configure a personal key, preview excerpts and check estimated spending in the reader.
+- Estimate Claude Code context pressure from local usage and recover replies continued after background notifications. Keep the latest health signal visible while browsing earlier turns.
+- Allow overlapping companion notes at the screen edge and bring hovered notes forward.
+
+The [Christmas companions](https://github.com/csfishy/AIMonitor-Gallery) are available separately for v0.9.2 and later.
+
 ## v0.9.2 · Dual quota levels in the system tray
 
 - Read Codex on the left and Claude on the right. The fill shows weekly quota remaining. A white tick shows five-hour quota remaining when available.

@@ -1003,6 +1003,8 @@ void testTide(auto &check) {
               "Tide single Claude tank uses its own tick");
     }
 }
+#include "claude_continuation_test.hpp"
+#include "context_claude_test.hpp"
 int selfTest() {
     ofstream report("selftest.txt");
     auto check = [&](bool valid, const char *test) {
@@ -1224,6 +1226,8 @@ int selfTest() {
     testClaudeDesktopDetection(check);
     testClaudeReplyText(check);
     testClaudePreview61(check);
+    testClaudeContext(check);
+    testClaudeContinuation(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
     check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==
@@ -1870,6 +1874,9 @@ int selfTest() {
             check(book::loadMarks(marks).empty(),"Invalid reading cache is ignored");
             fs::remove(output);fs::remove(marks);fs::remove(folder);
         }
+        #include "work_navigator_test.hpp"
+        #include "work_ai_test.hpp"
+        #include "review_flow_test.hpp"
         integrated::reply={};integrated::pages.clear();
         integrated::prepare();
     }
@@ -2038,6 +2045,10 @@ int selfTest() {
                 manager::reading.move();
                 glassTest::example(manager::screen, english ? L"settings-editor.png" : L"settings-document.png",
                                    english ? -1 : 1);
+                manager::aiPage::visible=true;
+                manager::render(920,640,1);
+                glassTest::example(manager::screen,english?L"ai-general-en.png":L"ai-general.png",english?-1:0);
+                manager::aiPage::visible=false;
             } else if (!english)
                 glassTest::example(manager::screen, section == manager::Section::Bar ? L"settings-bar-glass.png"
                                                                                      : L"modules-glass.png");
@@ -2819,6 +2830,33 @@ int selfTest() {
         auto original = packs::forTask(0);
         check(original->id == "test.pet" && packs::forTask(1) == packs::defaults[1],
               "Empty pool falls back independently");
+        {
+            auto savedPins = move(pins::store);
+            pins::store = {};
+            auto &pinsNow = pins::store;
+            S key="codex:01234567-1234-5678-9123-0123456789ab";
+            pinsNow.add(key);
+            auto id=packs::defaults[0]->id;
+            check(pets::assignCompanion(key,id),"Pin accepts non-favorite companion");
+            pins::Store loaded;
+            loaded.load(pinsNow.localJson(),J(),J());
+            check(loaded.assigned(key)==id && loaded.assigned("other").empty(),"Pinned companion survives reload");
+            auto pet=pets::spawn(0,nullptr,nullptr,{},key);
+            pet->restKey=key;
+            check(pet->art==packs::defaults[0] && packs::forTask(0)==original,"Pin overrides random without altering defaults");
+            check(!pets::assignCompanion(key,"missing.pack") && pinsNow.assigned(key)==id,"Missing style cannot overwrite pin");
+            tokenbar::railMenu::Menu styles;
+            styles.pin=key; styles.provider=0; styles.styles();
+            check(count_if(styles.rows.begin(),styles.rows.end(),[](auto &e){return e.checked;})==1 &&
+                none_of(styles.rows.begin(),styles.rows.end(),[](auto &e){return e.key==packs::defaults[1]->id;}),
+                "Style menu checks one compatible companion");
+            check(pets::assignCompanion(key,"test.pet") && pet->art==original,"Change recalled companion immediately");
+            check(pets::assignCompanion(key,{}) && pinsNow.assigned(key).empty(),"Return pin to provider selection");
+            loaded.remove(key);
+            check(loaded.companions.empty(),"Unpin clears companion");
+            pets::pool.pop_back();
+            pins::store=move(savedPins);
+        }
         auto updated = files;
         auto m = J::parse(files.at("manifest.json"));
         m["version"] = "1.1.0";
@@ -3084,6 +3122,15 @@ int selfTest() {
             pets::pool.front()->at.x+=20;
             pets::notes();
             check(!pets::noteCache.same(scene),"Moving one companion invalidates the layout");
+            auto area=tokenbar::reserve(workArea(cursor()));
+            if(area.right-area.left>600 && area.bottom-area.top>450){
+                auto &a=*pets::pool[0],&b=*pets::pool[1];
+                a.z=b.z=1;a.at={area.left+275,area.top+350};b.at={a.at.x+110,a.at.y};
+                pets::notes();
+                check(pos[0].bottom==a.at.y-132 && pos[1].bottom==b.at.y-132 && intersects(pos[0],pos[1]),"Notes overlap directly above nearby pets");
+                a.at={area.left+62,area.top+140};pets::notes();
+                check(pos[0].left==area.left && pos[0].top==area.top && intersects(pos[0],a.bounds(a.at)),"Top corner note overlaps its owner without displacement");
+            }
             group.swap(pets::pool);
             pets::noteCache={};
         }

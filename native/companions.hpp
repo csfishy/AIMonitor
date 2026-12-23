@@ -274,24 +274,14 @@ void notes() {
         noteCache.scene.clear();noteCache.positions.clear();
         return;
     }
-    vector<RECT> used;
-    used.reserve(2*pool.size()+1);
-    for (auto &o : pool)
-        if (!o->exitAt)
-            used.push_back(o->bounds(o->at));
-    if (IsWindowVisible(panel)) {
-        RECT r;
-        GetWindowRect(panel, &r);
-        used.push_back(r);
-    }
-    vector<RECT> scene=used;
-    const auto base=scene.size();
+    vector<RECT> scene;
+    scene.reserve(2*pool.size());
     for(auto &o:pool) if(showsNote(*o)) {
         auto &p=*o;
         scene.push_back(tokenbar::reserve(workArea(p.at)));
-        scene.push_back({p.at.x,p.at.y-p.px(132),p.px(244),p.px(113)});
+        scene.push_back({p.at.x,p.at.y-p.px(p.lift.held?153.f:132.f),p.px(244),p.px(113)});
     }
-    bool reuse=noteCache.same(scene) && noteCache.positions.size()==(scene.size()-base)/2;
+    bool reuse=noteCache.same(scene) && noteCache.positions.size()==scene.size()/2;
     if(!reuse) noteCache.positions.clear();
     size_t index=0;
     for (auto &o : pool) {
@@ -301,37 +291,19 @@ void notes() {
         bool changed = p.dirty;
         if (changed)
             result(p);
-        auto r = scene[base+2*index];
+        auto r = scene[2*index];
         int w = p.note.w, h = p.note.h;
         RECT best{};
-        long long score = LLONG_MAX;
-        if(reuse) best=noteCache.positions[index];
-        else for (int k = 0; k <= 8; k++)
-            for (int i = -k; i <= k; i++)
-                for (int j = -k; j <= k; j++) {
-                    if (max(abs(i), abs(j)) != k)
-                        continue;
-                    long x = clamp(p.at.x - w / 2 + i * w / 2, r.left, max(r.left,r.right - w)),
-                         y = clamp(p.at.y - p.px(132) - h + j * h, r.top, max(r.top,r.bottom - h));
-                    RECT b{x, y, x + w, y + h};
-                    LL cost = abs(i) + 2 * abs(j);
-                    for (auto &u : used) {
-                        if(cost>=score) break;
-                        RECT overlap;
-                        if (IntersectRect(&overlap, &u, &b))
-                            cost += 100LL * (overlap.right - overlap.left) * (overlap.bottom - overlap.top);
-                    }
-                    if (cost < score) {
-                        best = b;
-                        score = cost;
-                    }
-                    if (score < 100)
-                        goto chosen;
-                }
-    chosen:
+        if(reuse)best=noteCache.positions[index];
+        else{
+            // Keep the note above its owner. At the top edge it overlays the pet.
+            long x=clamp(p.at.x-w/2,r.left,max(r.left,r.right-w));
+            long y=clamp(scene[2*index+1].top-h,r.top,max(r.top,r.bottom-h));
+            best={x,y,x+w,y+h};
+        }
         if(!reuse) noteCache.positions.push_back(best);
         ++index;
-        used.push_back(best);
+
         if (!testing) {
             RECT wr;
             if (!p.card)
@@ -884,6 +856,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_MOUSEMOVE: {
         TRACKMOUSEEVENT ev{sizeof ev, TME_LEAVE, w};
         TrackMouseEvent(&ev);
+        // Entering the exposed part of a note raises it without activating it.
+        // Its owner also provides a target when another note fully covers it.
+        if (p.card && IsWindowVisible(p.card) && !p.drag &&
+            ((w==p.card && !p.readingCard) || (w==p.body && !p.closed)))
+            SetWindowPos(p.card,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
         if (w == p.card && (!p.readingCard || p.overClose != close)) {
             p.readingCard = p.dirty = true;
             p.overClose = close;
@@ -975,11 +952,51 @@ void trim() {
     for (int i = pref.limit; i < int(idle.size()); i++)
         idle[i - pref.limit]->leave();
 }
-Pet *spawn(int who, Pet *parent, const POINT *from = nullptr, const S &preferred = {}) {
+shared_ptr<packs::Art> assignedArt(int who, const S &id) {
+    if (!id.empty() && packs::library.entries.contains(id)) {
+        try {
+            auto a = packs::library.current(id);
+            if (a->supports(who)) return a;
+        } catch (...) {} // Removed or unavailable packs must not prevent tasks from spawning.
+    }
+    return {};
+}
+void dress(Pet &p, const shared_ptr<packs::Art> &a) {
+    if (p.art == a) return;
+    p.art = a;
+    p.job = rnd(int(a->jobs.size()));
+    p.playback = {};
+    p.celebration = a->variant(a->celebrations, "party." + to_string(p.party));
+    p.remindPose = a->variant(a->reminders, "reminder." + to_string(p.reminder));
+    p.dirty = true;
+    p.last = nextLayout = 0;
+}
+bool assignCompanion(const S &key, const S &id) {
+    auto &store = pins::store;
+    if (!pins::validKey(key) || !store.visible(key) || store.canonical(key) != key) return false;
+    int who = !key.starts_with("codex:");
+    auto a = assignedArt(who,id);
+    if (!id.empty() && !a) return false;
+    if (id.empty()) store.companions.erase(key);
+    else store.companions[key] = id;
+    store.saveLocal();
+    for (auto &item : store.items)
+        if (item.key == key) item.lastCompanion.clear();
+    for (auto &p : pool) {
+        if (p->mini || p->exitAt || p->pinKey() != key) continue;
+        if (!a) a = packs::forTask(who);
+        dress(*p,a);
+        for (auto &child : pool)
+            if (child->mini && !child->exitAt && child->e.parent == p->e.id) dress(*child,a);
+    }
+    return true;
+}
+Pet *spawn(int who, Pet *parent, const POINT *from = nullptr, const S &preferred = {}, const S &key = {}) {
     loadArt();
     auto *p = pool.emplace_back(make_unique<Pet>()).get();
     p->mini = parent != nullptr;
-    p->art = parent ? parent->art : packs::forTask(who, preferred);
+    p->art = parent ? parent->art : assignedArt(who,pins::store.assigned(key));
+    if (!p->art) p->art = packs::forTask(who, preferred);
     p->job = rnd(int(p->art->jobs.size()));
     if (!testing) {
         p->body = window(p);
@@ -1028,6 +1045,11 @@ void attach(Pet &p, Event e) {
     nextLayout = 0;
 }
 void wake(Pet &p, Event e) {
+    auto fixed = pins::store.assigned(p.pinKey());
+    if (!fixed.empty()) {
+        auto a = assignedArt(e.who, fixed);
+        dress(p, a ? a : packs::forTask(e.who));
+    }
     const bool wasSleeping = p.sleeping();
     if (p.card)
         ShowWindow(p.card, SW_HIDE);
@@ -1067,7 +1089,7 @@ Pet *recall(const pins::Item &item, POINT center) {
         e.conversation = e.target.session;
     } else if (findId(e.id))
         return nullptr;
-    auto p = spawn(item.who, nullptr, &center, item.lastCompanion);
+    auto p = spawn(item.who, nullptr, &center, item.lastCompanion, item.key);
     if (!p)
         return nullptr;
     if (!working)
@@ -1145,7 +1167,7 @@ void event(Event e) {
                 }
             }
         }
-        if (auto created = spawn(e.who, parent))
+        if (auto created = spawn(e.who, parent, nullptr, {}, pins::conversationKey(e)))
             attach(*created, move(e));
         return;
     }

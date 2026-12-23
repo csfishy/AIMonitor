@@ -21,11 +21,27 @@ namespace integrated { void close(); }
 #include "companions.hpp"
 #include "tokenbar.hpp"
 #include "draft.hpp"
+#include <optional>
 #include "integrated.hpp"
 #include "pet_menu.hpp"
 #include "bar_menu.hpp"
 #include "creator.hpp"
 #include "manager.hpp"
+void integrated::assist::settings(){
+    manager::open(manager::Section::General);
+    if(manager::window && manager::current==manager::Section::General && !manager::busy && !manager::processing && !manager::aiPage::visible)
+        manager::change(manager::aiPage::enter);
+    auto target=manager::window;
+    if(!target || !manager::aiPage::visible)return;
+    UpdateWindow(target);
+    if(!IsWindowVisible(manager::aiPage::edit))return;
+    if(window && !closing && IsWindowVisible(window)){
+        hiddenForSettings=true;
+        ShowWindow(window,SW_HIDE);
+    }
+    SetForegroundWindow(target);
+    SetFocus(manager::aiPage::edit);
+}
 #include "creator_ui.hpp"
 #include "test.hpp"
 #include "gallery_check.hpp"
@@ -565,7 +581,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         test(!r::window && !v.openPending && v.opening.empty() && pets::pool.empty() &&
                              v.notice==tr(L"Enable desktop companions in Settings",L"請先到設定開啟桌面互動"),
                              "Disabled companions preserve double click hint without opening a reader");
-                        clickCard();
+                        pick(WM_LBUTTONDOWN);
+                        SendMessageW(bar,WM_TIMER,tokenbar::OpenClick,0);
                         auto reader=r::window;
                         test(reader && r::fromCard && r::key==key && r::turn=="rest:"+key &&
                              !r::live && !v.openPending && pets::pool.empty() && s.live.empty() &&
@@ -653,6 +670,28 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         SendMessageW(p->body, WM_LBUTTONUP, 0, 0);
                         test(integrated::window && !p->exitAt, "Double click opens integrated chat for sleeper");
                         if(auto reader=integrated::window) {
+                            integrated::animation=ms()-500;integrated::paint();
+                            namespace inlineAI=integrated::flow;
+                            integrated::navigator::show(true);
+                            for(int expected:{1,0}){
+                                auto point=MAKELPARAM(int((inlineAI::Footer{}.modelX+42)*integrated::dpi),int((integrated::height-32)*integrated::dpi));
+                                SendMessageW(reader,WM_LBUTTONDOWN,MK_LBUTTON,point);
+                                SendMessageW(reader,WM_LBUTTONUP,0,point);
+                                test(inlineAI::choice==expected && !inlineAI::book.run && integrated::navigator::state.open,
+                                     "Navigator footer switches model without sending");
+                            }
+                            auto sampleRun=make_shared<inlineAI::Run>();
+                            inlineAI::book.run=sampleRun;
+                            sampleRun->batches.push_back({1,{},L"TURN 1\r\nUSER\r\nReview the release."});
+                            inlineAI::preview();
+                            test(inlineAI::sheet.edit && GetParent(inlineAI::sheet.edit)==reader &&
+                                 GetParent(inlineAI::sheet.secret)==reader && IsWindowVisible(inlineAI::sheet.edit), "Review embeds preview and key in reader");
+                            inlineAI::sheetAction(inlineAI::changeModel);
+                            test(inlineAI::choice==1 && sampleRun->modelIndex==1 && inlineAI::sheet.bytes>0,"Preview switches to mini without sending");
+                            inlineAI::sheetAction(inlineAI::changeModel);
+                            inlineAI::leave();
+                            test(!inlineAI::sheet.edit && !inlineAI::book.run && !inlineAI::choice,"Review back restores navigator without sending");
+                            integrated::navigator::show(false);
                             auto &find=integrated::search::state;
                             SendMessageW(reader,WM_KEYDOWN,VK_F3,0);
                             test(find.open && find.edit && IsWindowVisible(find.edit),"Find opens a native text field");
@@ -665,6 +704,15 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                                 SendMessageW(find.edit,WM_KEYDOWN,VK_RETURN,0);
                                 test(find.current==1,"IME composition does not advance the search");
                                 SendMessageW(find.edit,WM_IME_ENDCOMPOSITION,0,0);
+                                namespace directory=integrated::navigator;
+                                directory::show(true);
+                                test(directory::state.open && !IsWindowVisible(find.edit),"Navigator hides search editor");
+                                SendMessageW(reader,WM_KEYDOWN,VK_HOME,0);
+                                SendMessageW(reader,WM_KEYDOWN,VK_RETURN,0);
+                                test(directory::canReturn() && !find.open,"Navigator opens an earlier prompt");
+                                directory::goBack();
+                                test(find.open && find.query==L"report" && find.current==1 && IsWindowVisible(find.edit),
+                                     "Navigator restores search query and selected match");
                                 SetWindowTextW(find.edit,L"找不到這個字串");
                                 test(find.matches.empty() && !find.query.empty(),"Find clears stale matches on Unicode input");
                             }
@@ -811,6 +859,13 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(!IsWindowVisible(tip) && v.expanded && v.selected == mock, "Leaving tip preserves locked details");
                 press(manager::option(ui::BarQuota));
                 press(manager::TabGeneral);
+                press(manager::aiPage::enter);
+                UpdateWindow(center);
+                test(manager::aiPage::visible && IsWindowVisible(manager::aiPage::edit) && (GetWindowLongW(manager::aiPage::edit,GWL_STYLE)&ES_PASSWORD),"General has masked API key field");
+                press(manager::aiPage::automatic);
+                press(manager::aiPage::saveKey);
+                test(!manager::aiPage::message.empty() && !integrated::assist::prefs.automatic,"Auto review requires key");
+                press(manager::aiPage::back);
                 ui::act(ui::BarSettings);
                 test(manager::window == center && manager::current == manager::Section::Bar &&
                          !IsWindowVisible(panel),
@@ -1225,6 +1280,16 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                     auto p = pets::findId(i ? "sample-B" : "sample-A");
                     test(p && p->card && IsWindowVisible(p->card) && GetWindowRect(p->card, &r[i]), "Result");
                     if (p && p->card) {
+                        auto area=tokenbar::reserve(workArea(p->at));
+                        test(r[i].left>=area.left && r[i].top>=area.top && r[i].right<=area.right && r[i].bottom<=area.bottom,"Note stays within work area");
+                        auto other=pets::findId(i?"sample-A":"sample-B");
+                        if(other && other->card){
+                            SendMessageW(p->card,WM_MOUSELEAVE,0,0);
+                            SendMessageW(p->card,WM_MOUSEMOVE,0,MAKELPARAM(60,58));
+                            bool above=true;
+                            for(HWND z=GetWindow(p->card,GW_HWNDPREV);z;z=GetWindow(z,GW_HWNDPREV))if(z==other->card){above=false;break;}
+                            test(above && p->readingCard,"Hover raises note over its sibling");
+                        }
                         auto hit = i ? MAKELPARAM(p->px(219), p->px(21)) : MAKELPARAM(p->px(60), p->px(58));
                         SendMessageW(p->card, WM_LBUTTONDOWN, 0, hit);
                         test(!p->lift.pressed && !p->lift.held, "Card and close button cannot lift");
@@ -1239,7 +1304,6 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         }
                     }
                 }
-                test(!intersects(r[0], r[1]), "Layout");
             }
             if (step == 13) {
                 pref.integratedChat = true;
@@ -1330,6 +1394,24 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                         SendMessageW(integrated::window,WM_LBUTTONUP,0,headerPoint);
                         test(!integrated::moving && integrated::center.x!=before.x,"Drag title bar moves the dialog");
                         test(!integrated::external,"Demo has no external navigation");
+                        auto reader=integrated::window;
+                        bool pinned=bool(GetWindowLongPtrW(reader,GWL_EXSTYLE)&WS_EX_TOPMOST);
+                        auto oldIndex=integrated::indexNow;
+                        auto scrollBefore=integrated::offset;
+                        for(bool top:{true,false}){
+                            SetWindowPos(reader,top?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                            integrated::healthUI::toggle();
+                            integrated::healthUI::activate(integrated::healthUI::handoffAction);
+                            integrated::paint();
+                            test(manager::window && IsWindowVisible(manager::aiPage::edit) && GetFocus()==manager::aiPage::edit &&
+                                !IsWindowVisible(reader),"Set opens unobstructed focused key field across reader repaints");
+                            if(manager::window)SendMessageW(manager::window,WM_CLOSE,0,0);
+                            test(reader==integrated::window && IsWindowVisible(reader) && GetFocus()==reader &&
+                                integrated::healthUI::open() && oldIndex==integrated::indexNow && scrollBefore==integrated::offset &&
+                                bool(GetWindowLongPtrW(reader,GWL_EXSTYLE)&WS_EX_TOPMOST)==top,"Settings restores reader position, suggestions and pin state");
+                            if(integrated::healthUI::open())integrated::healthUI::toggle();
+                        }
+                        SetWindowPos(reader,pinned?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
                     }
                     if (pet->e.who) integrated::dismiss(id, pet->generation);
                     test(!pet->pendingClick && pet->request == requests, "No delayed navigation");

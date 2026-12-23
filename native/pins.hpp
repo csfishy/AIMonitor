@@ -91,6 +91,11 @@ struct Store {
     // Keep receipts separate from provisional usage, which expires once indexed.
     // Raw keys survive Claude CLI -> Desktop alias discovery.
     map<S, S> pendingTurns;
+    map<S, S> companions; // Stable pack IDs only, independent of favorites and provider defaults.
+    S assigned(const S &key) const {
+        auto it = companions.find(key);
+        return it != companions.end() && visible(key) ? it->second : S{};
+    }
     bool dirty = false, error = false;
     int top = -1, height = 0, detailScale = 100; // Logical pixels. Zero height fits the pin list.
     W monitor;
@@ -195,6 +200,7 @@ struct Store {
     J localJson() const {
         return J{{"version", 1},
                  {"local", manual},
+                 {"companions", companions},
                  {"hidden", hidden},
                  {"pendingTurns", pendingTurns},
                  {"top", top},
@@ -241,6 +247,12 @@ struct Store {
             for (auto &v : field(prefs, "local"))
                 if (v.is_string() && validKey(v.get<S>()) && !local(v.get<S>()))
                     manual.push_back(v.get<S>());
+            const auto &choices = field(prefs, "companions");
+            if (choices.is_object())
+                for (auto &[key, id] : choices.items())
+                    if (validKey(key) && id.is_string() && !id.get_ref<const S &>().empty() &&
+                        id.get_ref<const S &>().size() <= 256)
+                        companions[key] = id.get<S>();
             for (auto &v : field(prefs, "hidden"))
                 if (v.is_string() && validKey(v.get<S>()))
                     hidden.insert(v.get<S>());
@@ -302,7 +314,13 @@ struct Store {
         }
         for (auto &v : hidden)
             hide.insert(canonical(v));
-        if (keys != manual || hide != hidden) {
+        map<S, S> choices;
+        for (auto &[key, id] : companions) {
+            auto dest = canonical(key);
+            if (key == dest || !choices.contains(dest)) choices[dest] = id;
+        }
+        if (keys != manual || hide != hidden || choices != companions) {
+            companions = move(choices);
             manual = move(keys);
             hidden = move(hide);
             saveLocal();
@@ -332,6 +350,7 @@ struct Store {
     }
     void remove(const S &key) {
         clearPending(key);
+        companions.erase(key);
         erase(manual, key);
         if (synced(key))
             hidden.insert(key);

@@ -15,9 +15,20 @@ float continueX(){return width-30-continueW();}
 float copyW(){return width<600?98.f:130.f;}
 float copyX(){return continueX()-14-copyW();}
 float pinX(){return width-112;}
-float pageX(){return width-330;}
+bool compactHeader(){return width<570;}
+float arrowW(){return compactHeader()?25.f:36.f;}
+float counterW(){return compactHeader()?64.f:83.f;}
+float pageX(){return width-(compactHeader()?280.f:330.f);}
+float counterX(){return pageX()+arrowW();}
+float nextX(){return counterX()+counterW();}
+void pageChevron(float cx,float cy,bool right,Color c) {
+    float d=right?1.f:-1.f;
+    poly({{cx-1.5f*d,cy-5.5f},{cx+4*d,cy},{cx-1.5f*d,cy+5.5f},
+          {cx-3*d,cy+4},{cx+d,cy},{cx-3*d,cy-4}},c);
+}
 constexpr Color ink = 0xf4fbff, muted = 0xb5c9dc, well = 0x13283c;
 HWND window{};
+bool hiddenForSettings=false;
 Surface surface;
 atomic<unsigned> ticket{0};
 S key, turn, session;
@@ -60,6 +71,10 @@ struct Reply {
     logs::Timeline trail, building;
     W body, name, prompt, pendingPrompt;
     S resultId;
+    // Unowned Claude completions still have a stable address. Keep this
+    // separate from resultId: it does not prove ownership by a user turn.
+    S standalone;
+    const S &pageId() const {return resultId.empty()?standalone:resultId;}
     ContextInfo context;
     S session, active, delegated;
     W candidate;
@@ -77,6 +92,14 @@ struct Reply {
     set<S> agentCalls, waitingAgents;
     bool holding{};
     void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; }
+    // Commands the current or last finished turn left running. Their notice
+    // reopens that turn, unless a new request came first. alias: the turn that
+    // a wanted assistant record turned out to belong to.
+    set<S> shells, commands;
+    S lastTurn, alias;
+    W lastPrompt;
+    bool reopened{};
+    void forget() { shells.clear(); commands.clear(); lastTurn.clear(); lastPrompt.clear(); reopened = false; }
     void collect(const J &row, const J &m) {
         auto id = str(m,"id");
         if (id.empty()) id = str(row,"requestId");
@@ -99,10 +122,11 @@ struct Reply {
         }
         return out;
     }
-    void read(const J &row, bool claude, const S &wanted) {
+    void read(const J &row, bool claude, const S &wanted, const function<void(const Reply&)> *emit=nullptr) {
         auto type = str(row,"type");
         if (claude) {
             if (str(row,"sessionId") != session || flag(row,"isSidechain")) return;
+            logs::claudeContext::observe(context,row,session);
             if (type == "custom-title") name = wide(str(row,"customTitle"));
             auto &m = field(row,"message");
             auto &content = field(m,"content");
@@ -111,6 +135,18 @@ struct Reply {
                     if (!active.empty()) {
                         auto agent = logs::launchedAgent(row,content,agentCalls);
                         if (!agent.empty()) waitingAgents.insert(agent);
+                        auto command = logs::launchedCommand(row,content,shells);
+                        if (!command.empty()) commands.insert(command);
+                    }
+                    return;
+                }
+                if (!commands.empty() &&
+                    erase_if(commands,[&](const S &id){ return logs::commandNotice(row,content,id); })) {
+                    if (active.empty() && !lastTurn.empty()) {
+                        active = lastTurn;
+                        pendingPrompt = lastPrompt;
+                        building = {};
+                        reopened = true;
                     }
                     return;
                 }
@@ -124,14 +160,14 @@ struct Reply {
                 if (!logs::typedRecord(row,content)) return;
                 auto id = "cl:" + session + ":" + str(row,"uuid");
                 if (logs::interruption(text)) {
-                    if (holding && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
-                    active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release();
+                    if ((holding || reopened) && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
+                    active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release(); forget();
                 }
                 else if (!logs::injected(text)) {
                     // The held turn's message had ended; a new request is a new turn.
                     if (holding) { active.clear(); release(); }
                     if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))) {
-                        if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); }
+                        if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); }
                         active = id;
                         pendingPrompt = logs::commandPrompt(textOnly(content));
                     }
@@ -140,12 +176,20 @@ struct Reply {
             }
             if (type != "assistant") return;
             if(flag(row,"isMeta")) return;
+            // A pet that joined midway is named after the assistant record it saw
+            // first. That record belongs to the open turn if there is one;
+            // otherwise the reply that ends this segment is all it can claim.
+            if (!wanted.empty() && alias.empty() && active!=wanted && "cl:"+session+":"+str(row,"uuid")==wanted) {
+                if (active.empty()) { active=wanted; pendingPrompt.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); forget(); }
+                alias = active;
+            }
+            const S &target = alias.empty() ? wanted : alias;
             auto stop = str(m,"stop_reason");
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
             if (logs::claudeFailure(row,stop)) {
-                if (holding && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
-                active.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); return;
+                if ((holding || reopened) && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
+                active.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); return;
             }
             collect(row,m);
             // A later line of the message that produced the result (thinking
@@ -157,13 +201,18 @@ struct Reply {
             if (!active.empty() && content.is_array())
                 for (auto &b : content)
                     if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
+                    else if (logs::shellCall(b)) shells.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
-                if(!active.empty() && (wanted.empty() || active==wanted))
+                if(!emit && !active.empty() && (target.empty() || active==target))
                     building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
                 return;
             }
-            if (wanted.empty() || active == wanted) {
-                const bool continued = holding && match && resultId == active && !active.empty();
+            if (target.empty() || active == target) {
+                const bool continued = (holding || reopened) && match && resultId == active && !active.empty();
+                if(emit && match && (resultId!=active || active.empty()))(*emit)(*this);
+                standalone.clear();
+                if(active.empty() && !session.empty() && !str(row,"uuid").empty())
+                    standalone="cl:"+session+":"+str(row,"uuid");
                 auto interim = body;
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
@@ -189,6 +238,7 @@ struct Reply {
                 holding = true;
                 return;
             }
+            if (!active.empty()) { lastTurn = active; lastPrompt = pendingPrompt; reopened = false; }
             active.clear();
             release();
             return;
@@ -220,7 +270,7 @@ struct Reply {
             candidate.clear();
         }
         if (!id.empty() && !active.empty() && active != id) return;
-        if(!active.empty() && (wanted.empty() || wanted=="cx:"+active) &&
+        if(!emit && !active.empty() && (wanted.empty() || wanted=="cx:"+active) &&
            (type=="response_item" || kind=="agent_message" || kind=="item_completed"))
             building.add(isoTime(str(row,"timestamp")),logs::narration(row,false));
         if (type == "response_item" && str(p,"role") == "assistant" && str(p,"phase") == "final_answer")
@@ -243,6 +293,7 @@ struct Reply {
                 if (!last.empty() || !candidate.empty()) {
                     trail=move(building);
                     building={};
+                    if(emit && match)(*emit)(*this);
                     resultId="cx:"+(id.empty()?active:id);
                     prompt=pendingPrompt;
                     body = last.empty() ? candidate : last;
@@ -291,13 +342,7 @@ bool suffixLines(istream &input,streamoff bytes,bool skip,Check check,Visit visi
     if(!line.empty()) visit(line);
     return true;
 }
-// Read the header and a progressively larger suffix on the same file handle.
-// Do not parse the old tool output in a several-hundred-MB thread on each recall.
-bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned job) {
-    auto check=[&] { if (!running || ticket!=job) throw 0; };
-    auto accept=[&](const S &s,Reply &data) {
-        check();
-        if (s.empty()) return;
+bool reviewRecord(const S &s){
         if (s.find("\"UserMessage\"")==S::npos && s.find("\"user_message\"")==S::npos &&
             s.find("\"session_meta\"")==S::npos && s.find("\"turn_context\"")==S::npos &&
             s.find("\"task_started\"")==S::npos && s.find("\"turn_started\"")==S::npos &&
@@ -306,7 +351,17 @@ bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned jo
             s.find("\"thread_settings_applied\"")==S::npos && s.find("\"final_answer\"")==S::npos &&
             s.find("\"task_complete\"")==S::npos && s.find("\"turn_completed\"")==S::npos &&
             s.find("\"turn_aborted\"")==S::npos && s.find("\"task_aborted\"")==S::npos &&
-            s.find("\"turn_failed\"")==S::npos && s.find("\"task_failed\"")==S::npos) return;
+            s.find("\"turn_failed\"")==S::npos && s.find("\"task_failed\"")==S::npos) return false;
+    return true;
+}
+// Read the header and a progressively larger suffix on the same file handle.
+// Do not parse the old tool output in a several-hundred-MB thread on each recall.
+bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned job) {
+    auto check=[&] { if (!running || ticket!=job) throw 0; };
+    auto accept=[&](const S &s,Reply &data) {
+        check();
+        if (s.empty()) return;
+        if(!reviewRecord(s))return;
         data.read(parse(s),false,wanted);
     };
     if (path.extension()==L".zst")
@@ -341,8 +396,12 @@ bool readCodex(const fs::path &path, Reply &result, const S &wanted, unsigned jo
 // ignores them. Skip them, and records of other sessions, before parsing.
 // An escaped quote inside typed text cannot form the bare key.
 bool claudeRelevant(const S &line, const S &session) {
+    // Request snapshots repeat whole prompts and images; they hold no reply.
+    if (line.starts_with("{\"type\":\"api-request")) return false;
     if (line.empty() || (!session.empty() && line.find(session) == S::npos)) return false;
     if (line.find("\"toolUseResult\"") == S::npos) return true;
+    // The launch record of a background command is short; see launchedCommand.
+    if (line.size() < 65536 && line.find("\"backgroundTaskId\":\"") != S::npos) return true;
     if (line.find("\"agentId\"") == S::npos || line.find("\"tool_use_id\"") == S::npos ||
         (line.find("\"async_launched\"") == S::npos && line.find("\"isAsync\"") == S::npos)) return false;
     auto row = parse(line);
@@ -409,7 +468,9 @@ Reply fetch(Event e, set<S> sessions, unsigned job) {
                 if (!claudeRelevant(s,id)) return;
                 result.read(parse(s),e.who,wanted);
             })) return;
-            if (result.match || (!best.match && (!result.name.empty() || !result.context.model.empty()))) {
+            // A file that merely names a model must not displace a newer one.
+            if (result.match || (!best.match && (!result.name.empty() || !result.context.model.empty()) &&
+                                 result.context.at >= best.context.at)) {
                 best = move(result);
                 if (best.match) newest = time;
             }
@@ -426,6 +487,7 @@ Reply fetch(Event e, set<S> sessions, unsigned job) {
             };
             logs::walk(claudeRoot/L"projects",find);
         }
+        logs::claudeContext::resolve(best.context);
     }
     if (!e.who) {
         // The last matching rename wins. Avoid allocating JSON objects for
@@ -826,7 +888,9 @@ struct Viewer {
         label(tr(L"Image preview",L"圖片預覽")+L"    "+to_wstring(index+1)+L" / "+to_wstring(document.images.size()),30,10,width-154,38,ink,15,true);
         auto keycap=[&](int id,float px,float py,float w,W s,bool enabled=true){
             rect(px,py,w,36,12,hover==id?color:ink,hover==id?.21f:.07f);
-            label(s,px,py,w,36,enabled?ink:Color(0x748499),id==16?14.f:21.f,true,1);
+            Color c=enabled?ink:Color(0x748499);
+            if(id==12 || id==13) pageChevron(px+w/2,py+18,id==13,c);
+            else label(s,px,py,w,36,c,id==16?14.f:21.f,true,1);
         };
         keycap(11,width-73,11,50,L"×");
         rect(22,51,width-44,height-112,12,0x030d1b,.64f);
@@ -836,11 +900,11 @@ struct Viewer {
             Clip clip(box(28,57,imageW(),imageH()));
             if(b.bitmap) b.paint(box(width/2+x-w/2,midY()+y-h/2,w,h),box(0,0,float(b.w),float(b.h)));
         }
-        keycap(12,width/2-172,height-53,42,L"‹",index>0);
+        keycap(12,width/2-172,height-53,42,L"",index>0);
         keycap(14,width/2-108,height-53,42,L"−",zoom>1);
         keycap(16,width/2-60,height-53,120,to_wstring(int(round(zoom*100)))+L"%");
         keycap(15,width/2+66,height-53,42,L"+",zoom<8);
-        keycap(13,width/2+130,height-53,42,L"›",index+1<int(document.images.size()));
+        keycap(13,width/2+130,height-53,42,L"",index+1<int(document.images.size()));
     }
 } viewer;
 int pressed{};
@@ -970,7 +1034,7 @@ void prepare() {
 }
 float top(){return contentY+(limit?offset/limit*(viewHeight()-thumb):0);}
 
-struct Page { S id,session; W prompt,stats; };
+struct Page { S id,session; W prompt,stats; shared_ptr<PromptRef> deferred; LL time{}; LL tokens=-1; W signature; bool standalone{}; };
 vector<Page> pages;
 int indexNow{};
 Event source{};
@@ -992,11 +1056,21 @@ void buildPages(const Event &e,const set<S> &ids) {
         if(same && duration<=0 && e.duration>=0) duration=e.duration;
         auto tokens=t.measured();
         if(same && tokens<0) tokens=e.tokens;
-        pages.push_back({id,t.session,t.prompt,stats(duration,tokens,t.lowerBound())});
+        pages.push_back({id,t.session,t.prompt,stats(duration,tokens,t.lowerBound()),t.deferred,t.began?t.began:t.end,t.lowerBound()?-1:tokens,t.prompt});
     }
 }
 constexpr int pinButton=18, trailButton=19;
 #include "result_actions.hpp"
+namespace search { void fitEditor(); void show(); }
+#include "work_navigator.hpp"
+#include "work_ai_api.hpp"
+#include "work_ai.hpp"
+#include "review_preferences.hpp"
+#include "review_flow.hpp"
+#include "work_ai_dialog.hpp"
+#include "review_view.hpp"
+void resumeSource();
+#include "health_actions.hpp"
 bool trailVisible(){return !reply.trail.rows.empty();}
 float trailX(){return width-198;}
 void windowTools(Color color) {
@@ -1009,7 +1083,8 @@ void windowTools(Color color) {
         auto segment=[&](float a,float b,float d,float e){line(x+19+a,29+b,x+19+d,29+e,c,1.65f);};
         segment(-5,-8,5,-8);segment(-3,-8,-3,-2);segment(3,-8,3,-2);
         segment(-3,-2,-6,2);segment(3,-2,6,2);segment(-6,2,6,2);segment(0,2,0,9);
-        if(active) rect(x+16,22,6,8,1,c,.78f);
+        // Fill the neck and both flared shoulders as one path inside the outline.
+        if(active)poly({{x+16,21},{x+22,21},{x+22,27},{x+25,31},{x+13,31},{x+16,27}},c);
     }
     if(hover==pinButton) {
         rect(x-47,49,122,27,9,0x071629,.98f);
@@ -1022,20 +1097,41 @@ void draw(float scale) {
     surface.begin(int(ceil(width*scale)),int(ceil(height*scale)),scale);
     tokenbar::glass(width,height,27,false,true);
     if(viewer.active()) {viewer.draw(color);windowTools(color);surface.finish();return;}
-    label(who?L"Claude Code":L"Codex",30,17,102,21,color,13,true);
-    if(live || width>=560 || pages.size()<2) label(waiting?tr(L"Needs your input",L"等待你回覆"):live?L"Live":tr(L"Task result",L"任務成果"),130,17,live || pages.size()<2?width-296:width-464,21,muted,13,true);
-    label(title,29,44,width-60,51,ink,title.size()>size_t((width-60)/15)?15.f:20.f,true,0,true);
+    flow::heading(color);
+    auto closeButton=[&]{
+        constexpr float w=38,h=34,y=12,arm=4.5f;
+        float x=width-64,cx=x+w/2,cy=y+h/2;
+        Color c=hover==1?color:ink;
+        rect(x,y,w,h,12,c,hover==1?.21f:.075f);
+        line(cx-arm,cy-arm,cx+arm,cy+arm,c,2.f);
+        line(cx-arm,cy+arm,cx+arm,cy-arm,c,2.f);
+    };
     auto chip=[&](int id,float x,float y,float w,W s,bool enabled=true) {
         rect(x,y,w,34,12,hover==id?color:ink,hover==id?.21f:enabled?.075f:.025f);
-        label(copied==id?tr(L"Copied",L"已複製"):s,x,y,w,34,!enabled?Color(0x8697a6):hover==id?color:ink,id==3?13.f:20.f,true,1);
+        Color c=!enabled?Color(0x8697a6):hover==id?color:ink;
+        if(id==8 || id==9) pageChevron(x+w/2,y+17,id==9,c);
+        else label(copied==id?tr(L"Copied",L"已複製"):s,x,y,w,34,c,13.f,true,1);
     };
-    if(!live && pages.size()>1){
-        chip(8,pageX(),12,36,L"‹",indexNow+1<int(pages.size()));
-        label(to_wstring(pages.size()-indexNow)+L" / "+to_wstring(pages.size()),pageX()+36,12,83,34,ink,13,true,1);
-        chip(9,pageX()+119,12,36,L"›",indexNow>0);
+    if(flow::sheet.tab){
+        closeButton();
+        flow::drawSheet(color);windowTools(color);surface.finish();return;
     }
-    chip(1,width-64,12,38,L"×");
+    if(healthUI::open()){
+        closeButton();
+        line(28,96,width-28,96,ink,1,.15f);
+        healthUI::draw(color);windowTools(color);surface.finish();return;
+    }
+    if(!live && !pages.empty()){
+        if(hover==navigator::toggle || navigator::state.open) rect(counterX(),12,counterW(),34,10,color,.16f);
+        chip(8,pageX(),12,arrowW(),L"",!navigator::state.open && indexNow+1<int(pages.size()));
+        auto countText=to_wstring(pages.size()-indexNow)+(compactHeader()?L"/":L" / ")+to_wstring(pages.size())+L" ▾";
+        label(countText,counterX(),12,counterW(),34,color,compactHeader()?(pages.size()>999?10.f:12.f):pages.size()>999?11.f:13.f,true,1);
+        chip(9,nextX(),12,arrowW(),L"",!navigator::state.open && indexNow>0);
+    }
+    closeButton();
     line(28,96,width-28,96,ink,1,.15f);
+    navigator::header(color);
+    if(navigator::state.open){flow::draw(color);windowTools(color);surface.finish();return;}
     if(search::state.open) search::bar(color);
     else if(!reply.prompt.empty()){
         if(hover==4) rect(24,100,width-50-(trailVisible()?180:0),36,10,color,.08f);
@@ -1079,7 +1175,7 @@ void draw(float scale) {
     bool narrow=compactFooter();
     float divider=height-(narrow?101:76);
     line(28,divider,width-28,divider,ink,1,.15f);
-    auto hint=actions::hint();
+    auto hint=hover==navigator::toggle?tr(L"Work navigator   Ctrl+J",L"工作導覽   Ctrl+J"):actions::hint();
     float space=narrow?width-60:actions::exportX()-38;
     label(hint.empty()?subtitle:hint,30,divider+(narrow?6:10),narrow && hint.empty()?space-160:space,23,
           hint.empty()?ink:copied<0 && copied!=actions::saved?Color(0xffbc92):color,13,true);
@@ -1090,7 +1186,7 @@ void draw(float scale) {
         actions::selected()?tr(L"Copy selection",L"複製選取範圍"):tr(L"Copy reply",L"複製回覆"));
     if(external){
         rect(continueX(),height-63,continueW(),40,16,color,hover==2?1.f:.88f);
-        label(waiting?tr(L"Reply in app  ↗",L"前往回覆  ↗"):tr(L"Continue chat  ↗",L"繼續對話  ↗"),continueX(),height-63,continueW(),40,well,14,true,1);
+        label(waiting?tr(L"Reply in app",L"前往回覆"):tr(L"Continue chat",L"繼續對話"),continueX(),height-63,continueW(),40,well,14,true,1);
     }
     search::icon(color);
     windowTools(color);
@@ -1098,7 +1194,8 @@ void draw(float scale) {
 }
 
 void paint() {
-    if (!window) return;
+    // Surface::present shows hidden windows, including on background refresh.
+    if (!window || (hiddenForSettings && !closing)) return;
     float t = animation ? clamp((ms()-animation)/(closing?190.f:285.f),0.f,1.f) : 1;
     if (t >= 1 && closing) { DestroyWindow(window); return; }
     float k = closing ? 1-t*t : 1-powf(1-t,3);
@@ -1111,8 +1208,16 @@ void paint() {
         KillTimer(window,1);
     }
 }
+void returnFromSettings(){
+    if(!hiddenForSettings)return;
+    hiddenForSettings=false;
+    if(!window || closing)return;
+    hover=0;paint();
+    SetForegroundWindow(window);SetFocus(window);
+}
 namespace search {
 void fitEditor() {
+    if(navigator::state.open || healthUI::open() || flow::sheet.tab) return;
     auto &s=state;
     if(!s.edit) return;
     int size=int(lround(15*dpi));
@@ -1179,7 +1284,7 @@ LRESULT CALLBACK editProc(HWND w,UINT m,WPARAM a,LPARAM b,UINT_PTR,DWORD_PTR) {
         if(GetKeyState(VK_CONTROL)<0) {
             if(a=='S') {if(!(b&(1LL<<30))) PostMessageW(GetParent(w),WM_APP+100,WPARAM(w),0);return 0;}
             if(a=='F' || a=='A') {SendMessageW(w,EM_SETSEL,0,-1);return 0;}
-            if(a=='P') return SendMessageW(GetParent(w),m,a,b);
+            if(a=='P' || a=='J' || a==VK_F6) return SendMessageW(GetParent(w),m,a,b);
         }
     }
     if(m==WM_CHAR && !state.composing && (a==VK_RETURN || a==VK_ESCAPE || a==6 || a==1 || a==16 || a==19)) return 0;
@@ -1219,6 +1324,7 @@ void fold() {
         POINT current{};
         if(tokenbar::cardCenter(pins::store.canonical(key),current)) origin=current;
     }
+    flow::closeSheet();
     if(search::state.edit) ShowWindow(search::state.edit,SW_HIDE);
     ++ticket;
     closing=true;
@@ -1229,10 +1335,16 @@ void selectPage(int next);
 int hit(float x,float y) {
     if(x>=pinX() && x<=pinX()+38 && y>=12 && y<=46) return pinButton;
     if(viewer.active()) return viewer.hit(x,y);
+    if(flow::sheet.tab)return y>=12 && y<=46 && x>=width-64 && x<=width-26?1:flow::sheetHit(x,y);
+    if(flow::hit(x,y)==flow::health && !flow::book.run)return flow::health;
+    if(healthUI::open())return y>=12 && y<=46 && x>=width-64 && x<=width-26?1:healthUI::hit(x,y);
+    if(int action=flow::hit(x,y);action && action!=flow::health)return action;
+    if(int action=navigator::hit(x,y)) return action;
+    if(navigator::state.open) return y>=12 && y<=46 && x>=width-64 && x<=width-26?1:0;
     if(y>=12 && y<=46) {
         if(x>=width-64 && x<=width-26) return 1;
-        if(!live && x>=pageX() && x<=pageX()+36 && indexNow+1<int(pages.size())) return 8;
-        if(!live && x>=pageX()+119 && x<=pageX()+155 && indexNow>0) return 9;
+        if(!live && x>=pageX() && x<counterX() && indexNow+1<int(pages.size())) return 8;
+        if(!live && x>=nextX() && x<=nextX()+arrowW() && indexNow>0) return 9;
     }
     if(y>=12 && y<=46 && x>=search::buttonX() && x<=search::buttonX()+38) return search::toggle;
     if(search::state.open && y>=100 && y<=136) return search::hitBar(x);
@@ -1341,6 +1453,7 @@ void fitWorkArea(POINT monitor,float desiredW,float desiredH,bool recenter) {
     center.y=clamp(center.y,a.top+dy,max(a.top+dy,a.bottom-dy));
 }
 void reflow() {
+    if(flow::sheet.tab)flow::fitSheet();
     auto mark=reading::capture();
     Viewer old=viewer;
     prepare();
@@ -1381,6 +1494,21 @@ void togglePin() {
         paint();
     }
 }
+void resumeSource(){
+    if(fromCard) {
+        auto pin=pins::store.canonical(key);
+        int row=tokenbar::indexOf(pin);
+        if(row>=0 && tokenbar::view.opening.empty() &&
+           pins::target(pins::store.items[row]).kind!=nav::Kind::None) {
+            tokenbar::openChat(pins::store.items[row],turn);
+            fold();
+        } else actions::feedback(actions::linkFailed);
+    } else if(auto p=pets::findId(turn);p && p->pinKey()==pins::store.canonical(key)) {
+        pets::restAfterResult(*p);
+        pets::activate(*p);
+        fold();
+    }
+}
 LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
     float x=GET_X_LPARAM(b)/dpi,y=GET_Y_LPARAM(b)/dpi;
     int id=hit(x,y);
@@ -1392,10 +1520,12 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(search::state.edit==HWND(a)) search::hide();
         return 0;
     case WM_COMMAND:
+        if(flow::sheet.tab && HWND(b)==flow::sheet.edit && HIWORD(a)==EN_CHANGE){flow::edited();return 0;}
         if(search::state.edit && HWND(b)==search::state.edit && HIWORD(a)==EN_CHANGE) search::changed();
         return 0;
+    case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT:
-        if(HWND(b)==search::state.edit) {
+        if(HWND(b)==search::state.edit || HWND(b)==flow::sheet.edit || HWND(b)==flow::sheet.secret) {
             SetTextColor(HDC(a),RGB(244,251,255));
             SetBkColor(HDC(a),RGB(19,40,60));
             SetDCBrushColor(HDC(a),RGB(19,40,60));
@@ -1404,6 +1534,9 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         break;
     case WM_CLOSE: fold();return 0;
     case WM_DESTROY:
+        hiddenForSettings=false;
+        flow::reset();
+        navigator::state={};
         reading::leave();
         search::clear();
         sizing={};moving=dragging=selecting=false;
@@ -1423,6 +1556,8 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         return 0;
     case WM_TIMER:
+        if(a==8){flow::tick();return 0;}
+        if(a==7){KillTimer(w,7);if(navigator::state.open && !closing) paint();return 0;}
         if(a==6) {
             if(!selecting || closing || GetCapture()!=w) {KillTimer(w,6);return 0;}
             POINT pt=cursor();ScreenToClient(w,&pt);
@@ -1460,6 +1595,14 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             else if(a=='0' || a==VK_HOME) viewer.show(viewer.index);
             hover=0;paint();return 0;
         }
+        if(flow::sheet.tab){flow::sheetKey(a);return 0;}
+        if(a==VK_F6){if(!(b&(1LL<<30)))healthUI::toggle();return 0;}
+        if(healthUI::open()){healthUI::keyDown(a);return 0;}
+        if(a=='J' && !selecting && !dragging && !pressed && GetKeyState(VK_CONTROL)<0){
+            if(!(b&(1LL<<30))) navigator::show(!navigator::state.open);
+            return 0;
+        }
+        if(navigator::state.open){if(!flow::keypress(a))navigator::keyDown(a);return 0;}
         if(a=='F' && GetKeyState(VK_CONTROL)<0) {search::show();return 0;}
         if(a=='S' && GetKeyState(VK_CONTROL)<0) {
             if(!(b&(1LL<<30))) {actions::saveMarkdown();paint();}
@@ -1483,6 +1626,16 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         return 0;
     case WM_MOUSEWHEEL:
+        if(flow::sheet.tab){SendMessageW(flow::sheet.edit,EM_LINESCROLL,0,-3*GET_WHEEL_DELTA_WPARAM(a)/WHEEL_DELTA);return 0;}
+        if(healthUI::open())return 0;
+        if(navigator::state.open){
+            auto &wheel=navigator::state.wheel;
+            wheel+=GET_WHEEL_DELTA_WPARAM(a);
+            if(flow::book.ai && !flow::book.run) flow::moveTo(flow::book.cursor-3*(wheel/WHEEL_DELTA));
+            else navigator::scrollBy(-3*(wheel/WHEEL_DELTA));
+            wheel%=WHEEL_DELTA;
+            hover=0;paint();return 0;
+        }
         if(viewer.active()) {
             POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
             ScreenToClient(w,&pt);
@@ -1520,6 +1673,26 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             }
             paint();return 0;
         }
+        if(flow::sheet.tab && (id || y>=96)){flow::sheetAction(id);return 0;}
+        if(id==flow::changeModel){flow::switchModel();paint();return 0;}
+        if(id==flow::health){healthUI::toggle();return 0;}
+        if(healthUI::open() && id!=1 && (id || y>=96)){healthUI::activate(id);return 0;}
+        if(id==navigator::toggle){navigator::show(!navigator::state.open);return 0;}
+        if(id==navigator::resume){navigator::goBack();return 0;}
+        if(navigator::state.open && id!=1 && y>=96){
+            if(id==navigator::organize){
+                if(flow::book.run)flow::cancel();else healthUI::review();
+            }else if(flow::book.run)return 0;
+            else if(id==flow::mode){flow::book.ai=!flow::book.ai;flow::save();hover=0;paint();}
+            else if(id==flow::decisions || id==flow::transfer)flow::detail(id==flow::decisions?workAI::decisionTab:workAI::handoffTab);
+            else if(flow::book.ai){
+                if(id==68){flow::moveTo(int((y-navigator::top)/navigator::railHeight()*flow::book.list.size()));paint();}
+                else if(id>=navigator::rowBase)flow::activate(flow::book.start+id-navigator::rowBase);
+            }
+            else if(id==navigator::track) navigator::beginDrag(y);
+            else if(id>=navigator::rowBase) navigator::visit(navigator::state.first+id-navigator::rowBase);
+            return 0;
+        }
         if(id==search::toggle || id==search::dismiss) {
             if(search::state.open) search::hide();else search::show();
             return 0;
@@ -1538,22 +1711,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             moving=true;dragStart=cursor();startCenter=center;SetCapture(w);return 0;
         }
         if(id==8 || id==9) {selectPage(indexNow+(id==8?1:-1));return 0;}
-        if(id==2 && pref.navigate) {
-            if(fromCard) {
-                auto pin=pins::store.canonical(key);
-                int row=tokenbar::indexOf(pin);
-                if(row>=0 && tokenbar::view.opening.empty() &&
-                   pins::target(pins::store.items[row]).kind!=nav::Kind::None) {
-                    tokenbar::openChat(pins::store.items[row],turn);
-                    fold();
-                } else actions::feedback(actions::linkFailed);
-            } else if(auto p=pets::findId(turn);p && p->pinKey()==pins::store.canonical(key)) {
-                pets::restAfterResult(*p);
-                pets::activate(*p);
-                fold();
-            }
-            return 0;
-        }
+        if(id==2 && pref.navigate){resumeSource();return 0;}
         if(id==3) {actions::copy(3,actions::copyValue());paint();return 0;}
         if(id==trailButton) {
             if(streaming()) {if(expanded){expanded=false;prepare();}followLatest();}
@@ -1602,6 +1760,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         [[fallthrough]];
     case WM_CANCELMODE:
     case WM_CAPTURECHANGED:
+        navigator::state.sliding=false;
         KillTimer(w,6);
         if(sizing.edges) {
             KillTimer(w,3);
@@ -1621,6 +1780,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         return 0;
     case WM_MOUSELEAVE: hover=0; paint(); return 0;
     case WM_MOUSEMOVE: {
+        if(navigator::state.sliding){navigator::scrollTrack(y);return 0;}
         TRACKMOUSEEVENT ev{sizeof ev,TME_LEAVE,w};
         TrackMouseEvent(&ev);
         if(sizing.edges) {
@@ -1706,6 +1866,11 @@ void example() {
 void locatePage(const Reply &result) {
     if(result.resultId.empty()) return;
     auto it=find_if(pages.begin(),pages.end(),[&](auto &p){return p.id==result.resultId;});
+    if(it!=pages.end() && result.resultId!=turn && !source.id.starts_with("rest:") && result.alias==result.resultId) {
+        // The segment proved to be part of a listed turn. Drop its placeholder.
+        erase_if(pages,[](auto &p){return p.id==turn;});
+        it=find_if(pages.begin(),pages.end(),[&](auto &p){return p.id==result.resultId;});
+    }
     if(it!=pages.end()) indexNow=int(it-pages.begin());
     else {
         pages.insert(pages.begin(),{result.resultId,result.session,result.prompt,subtitle});
@@ -1729,6 +1894,9 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
         // companion reported, never the answer of a neighbouring turn.
         reply.body=source.summary.empty()?
             tr(L"This task ended without a reply.",L"這項任務沒有留下回覆。"):source.summary;
+        if(source.who && source.summary.size()>=169)
+            reply.body+=tr(L"…\n\n(Summary only. The full reply was not found; check the original conversation.)",
+                           L"…\n\n（僅取得摘要，未找到完整回覆，請查看原始對話。）");
         if(reply.prompt.empty()) reply.prompt=source.task;
     }
     if(initial && !reply.match && source.id.starts_with("rest:")) {
@@ -1736,16 +1904,34 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
         pages.insert(pages.begin(),{source.id,source.conversation,{},{}});
         indexNow=0;
     }
-    if(initial) locatePage(reply);
+    if(initial && source.who && reply.match && !reply.standalone.empty()){
+        // Opening a pinned conversation by its latest reply can land on an
+        // unlinked background completion. Never borrow pages[0]'s prompt/cost.
+        auto at=find_if(pages.begin(),pages.end(),[](const Page &p){
+            return p.id==reply.standalone && p.session==reply.session;
+        });
+        if(at==pages.end()){
+            Page page{};
+            page.id=reply.standalone;page.session=reply.session;
+            page.stats=tr(L"Background reply",L"背景回覆");
+            page.standalone=true;
+            pages.insert(pages.begin(),move(page));
+            indexNow=0;
+        }else indexNow=int(at-pages.begin());
+    }else if(initial) locatePage(reply);
     if(indexNow<int(pages.size()) && !live) {
         auto &p=pages[indexNow];
         if(reply.prompt.empty()) reply.prompt=p.prompt;
+        else if(p.prompt.empty()) p.prompt=reply.prompt.substr(0,220);
         if(!p.stats.empty()) subtitle=p.stats;
     }
-    if(!reply.context.model.empty()) context=reply.context;
-    if(reply.match && initial && reply.resultId.empty()) {pages.clear();indexNow=0;}
+    // A read that started before the latest Claude event must not undo it.
+    if(reply.context.claude ? !context.claude || reply.context.at>=context.at : !reply.context.model.empty()) context=reply.context;
+    if(reply.match && initial && reply.pageId().empty()) {pages.clear();indexNow=0;navigator::state={};}
     if(window) SetWindowTextW(window,title.c_str());
-    prepare();reading::restore();search::jump();search::fitEditor();paint();
+    if(initial){assist::init();flow::choice=assist::prefs.model;flow::load();}
+    flow::keep(context);
+    prepare();reading::restore();search::jump();navigator::restore();search::fitEditor();paint();
 }
 // Only the UI submits. Keep one reader and replace unstarted requests while
 // the current reader checks its ticket or finishes decoding a local image.
@@ -1812,7 +1998,7 @@ void selectPage(int next) {
             reply.prompt=page.prompt;
             reply.body=tr(L"## Build complete\n\nAll checks passed.",L"## 建置完成\n\n所有檢查皆已通過。");
         }
-        prepare();paint();return;
+        prepare();navigator::restore();paint();return;
     }
     Event e=source;
     e.id=page.id;e.phase=Done;e.conversation=page.session;
@@ -1820,6 +2006,8 @@ void selectPage(int next) {
     requestPage(e,{page.session},false);paint();
 }
 void loadTask(const Event &e,bool active,LL started,const logs::Timeline &timeline) {
+    flow::reset();
+    navigator::state={};
     reading::leave();
     ++ticket;
     if(e.id!=turn || e.conversation!=session || e.who!=who) search::clear();
@@ -1837,6 +2025,7 @@ void loadTask(const Event &e,bool active,LL started,const logs::Timeline &timeli
     auto &store=pins::store;
     title=store.titles.contains(key)?store.titles.at(key):e.task;
     if(title.empty()) title=wide(e.conversation.empty()?key:e.conversation);
+    flow::keep(context);
     reply={};photos.clear();expanded=false;loading=false;pages.clear();indexNow=0;
     waiting=live && e.phase==Wait;
     if(live) {
@@ -1868,6 +2057,8 @@ void loadTask(const Event &e,bool active,LL started,const logs::Timeline &timeli
 }
 bool presentTask(S next,POINT point,bool card,const Event &e,bool active,LL started,const logs::Timeline &timeline) {
     if (closing) close();
+    // Explicitly opening a task takes priority over the pending return.
+    returnFromSettings();
     origin=point;
     fromCard=card;
     if (window && turn==e.id && key==next && session==e.conversation && live==active &&
@@ -1952,6 +2143,13 @@ void change(const Event &e) {
     if (e.id==turn && e.conversation==session && !who && e.context.used>=0 &&
         (context.used!=e.context.used || context.capacity!=e.context.capacity || context.model!=e.context.model)) {
         context=e.context;
+        paint();
+    }
+    // An event without a reading keeps the last one; only a compaction voids it.
+    if (who && e.conversation==session && e.context.claude && (e.context.used>=0 || e.context.compacted) &&
+        e.context.at>=context.at && !(e.context==context)) {
+        context=e.context;
+        flow::keep(context);
         paint();
     }
     if (!waiting && (e.phase==Work || e.phase==Guide)) {

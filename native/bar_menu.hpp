@@ -3,7 +3,8 @@
 namespace tokenbar::railMenu {
 constexpr wchar_t klass[]=L"AiNative.TokenBarMenu";
 constexpr float pad=7, step=38, head=39, gap=9;
-enum ActionId { Empty, Keep, Remove, Follow, Settings, Contrast, Quota, Codex, Claude, Recent };
+enum ActionId { Empty, Keep, Remove, Follow, Settings, Contrast, Quota, Codex, Claude, Recent, Styles, SetStyle };
+constexpr int stylesPage=2;
 struct Entry {
     ActionId id;
     W text;
@@ -52,10 +53,45 @@ struct Menu {
             if(synced && local)rows.push_back({Follow,pin.starts_with("claude-code:")?
                 tr(L"Return to Claude pins",L"移回 Claude 釘選區"):tr(L"Follow Codex order",L"依 Codex 順序排列")});
         }
+        if(!pin.empty()) rows.push_back({Styles,tr(L"Task companion",L"指定精靈"),!store.assigned(pin).empty()});
         split=size();
         if(!pin.empty()) rows.push_back({Contrast,tr(L"Deepen glass tint",L"加深浮窗底色"),store.contrast});
         rows.push_back({Quota,tr(L"Show remaining quota",L"顯示剩餘額度"),pref.barQuota});
         rows.push_back({Settings,tr(L"Token bar settings",L"用量浮窗設定")});
+    }
+    void styles() {
+        page=stylesPage;
+        auto selected=store.assigned(pin);
+        rows.push_back({SetStyle,tr(L"Use provider settings",L"跟隨預設設定"),selected.empty()});
+        for (auto &[id,item] : packs::library.entries) {
+            if(item.versions.empty() || item.effective().failed) continue;
+            const auto &v=item.effective();
+            // Read only metadata when an installed pack isn't already in memory.
+            try {
+                if(auto art=v.texture.lock()) {
+                    if(!art->supports(provider)) continue;
+                } else {
+                    S data;
+                    if(v.memory) data=v.memory->at("manifest.json");
+                    else {
+                        if(!packs::digestKey(v.key)) continue;
+                        auto dir=packs::library.root/L"Packs"/wide(v.key);
+                        auto path=dir/L"manifest.json";
+                        if((GetFileAttributesW(dir.c_str())|GetFileAttributesW(path.c_str())) &
+                           FILE_ATTRIBUTE_REPARSE_POINT) continue;
+                        data=packs::bytes(path,packs::MiB);
+                    }
+                    auto m=packs::manifest(data);
+                    auto role=str(m,"role","any");
+                    if(str(m,"id")!=id || (role!="any" && role!=(provider?"claude":"codex"))) continue;
+                }
+            } catch(...) {continue;}
+            auto title=item.title.empty()?wide(id):item.title;
+            if(id.starts_with("local.")) title+=tr(L" (local)",L"（本機）");
+            rows.push_back({SetStyle,title,selected==id,id});
+        }
+        if(none_of(rows.begin(),rows.end(),[](auto &row){return row.checked;}))
+            rows.front().text=tr(L"Use default (pack unavailable)",L"跟隨預設（指定模組無法使用）");
     }
     void recent(int who) {
         page=provider=who;
@@ -113,7 +149,7 @@ void draw(const Menu &m) {
     pane.begin(int(ceil(w*m.scale)),int(ceil(h*m.scale)),m.scale);
     if(glassui::contrast)rect(0,0,w,h,17,night,1);
     glass(w,h,18,false,true);
-    auto heading=m.page>=0?ui::provider(m.page):m.pin.empty()?tr(L"Pin a conversation",L"釘選對話"):
+    auto heading=m.page==stylesPage?tr(L"Task companion",L"指定精靈"):m.page>=0?ui::provider(m.page):m.pin.empty()?tr(L"Pin a conversation",L"釘選對話"):
         ui::provider(m.provider)+tr(L"  /  Token bar",L"  /  用量浮窗");
     if(m.page>=0) {
         if(m.hot==-2) rect(pad,5,w-pad*2,32,10,night,.45f);
@@ -133,18 +169,18 @@ void draw(const Menu &m) {
             rect(pad,y+10,2.8f,step-20,1.4f,c);
             if(m.keyboard)rt->DrawRoundedRectangle(RoundedRect(box(pad,y,w-pad*2,step),11,11),brush(c,.78f),1);
         }
-        bool recent=e.id==Recent;
+        bool recent=e.id==Recent || e.id==SetStyle;
         if(!recent && e.id!=Empty)icon(e.id,mid,e.checked || i==m.hot || e.id==Claude || e.id==Codex?c:mist);
         float left=recent || e.id==Empty?19.f:46.f;
-        float available=w-left-(recent?90.f:e.id==Contrast || e.id==Quota?55.f:35.f);
+        float available=w-left-(e.id==SetStyle?45.f:recent?90.f:e.id==Contrast || e.id==Quota?55.f:35.f);
         label(e.text,left,y+1,available,step,night,14,true);
         label(e.text,left,y,available,step,i==m.hot?c:white,14,true);
         if(e.id==Quota || e.id==Contrast) {
             rect(w-45,mid-8,27,16,8,e.checked?c:mist,e.checked?.9f:.24f);
             rt->FillEllipse(Ellipse({w-(e.checked?26.f:37.f),mid},5.f,5.f),brush(e.checked?night:white));
-        } else if(e.id==Codex || e.id==Claude) chevron(w-26,mid,1,c);
+        } else if(e.id==Codex || e.id==Claude || e.id==Styles) chevron(w-26,mid,1,c);
         else if(recent) {
-            label(wide(e.key.substr(e.key.size()-5)),w-86,y,46,step,mist,12,false,2);
+            if(e.id==Recent) label(wide(e.key.substr(e.key.size()-5)),w-86,y,46,step,mist,12,false,2);
             if(e.checked){line(w-32,mid,w-28,mid+4,c,2);line(w-28,mid+4,w-21,mid-4,c,2);}
         }
     }
@@ -162,10 +198,22 @@ void close(){if(window)DestroyWindow(window);}
 void page(int who,bool keyboard) {
     auto point=state.anchor;
     int old=state.page;
-    state={};
-    if(who<0)state.root();else state.recent(who);
+    Menu next;
+    next.pin=state.pin; next.provider=state.provider;
+    next.local=state.local; next.synced=state.synced;
+    state=move(next);
+    if(who==stylesPage)state.styles();
+    else if(who<0) {
+        if(state.pin.empty()) state.provider=-1;
+        state.root();
+    } else state.recent(who);
     state.place(point,workArea(point),dpiAt(point));
-    if(keyboard)state.focus(who<0?max(0,old):state.rows.front().id==Empty?-2:0);
+    int target=who<0?max(0,old):state.rows.front().id==Empty?-2:0;
+    for(int i=0;i<state.size();++i)
+        if((old==stylesPage && state.rows[i].id==Styles) || (who==stylesPage && state.rows[i].checked))
+            target=i;
+    if(keyboard)state.focus(target);
+    else if(who==stylesPage)state.offset=max(0,target-state.count+1);
     paint();
 }
 void choose(int i) {
@@ -173,12 +221,14 @@ void choose(int i) {
     if(i<0 || i>=state.size())return;
     auto entry=state.rows[i];
     if(entry.id==Empty)return;
+    if(entry.id==Styles){page(stylesPage,state.keyboard);return;}
     if(entry.id==Codex || entry.id==Claude) {page(entry.id==Claude?1:0,state.keyboard);return;}
     auto key=state.pin;
     bool valid=key.empty() || (indexOf(key)>=0 && state.local==store.local(key) && state.synced==store.synced(key));
     close();
     if(!valid)return;
     switch(entry.id) {
+    case SetStyle: pets::assignCompanion(key,entry.key);break;
     case Keep: pin(key);break;
     case Remove: store.remove(key);break;
     case Follow: erase(store.manual,key);store.saveLocal();store.dirty=true;break;
@@ -212,6 +262,7 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM a,LPARAM b) {
     case WM_KEYDOWN: {
         if(a==VK_ESCAPE){close();return 0;}
         if((a==VK_LEFT || a==VK_BACK) && s.page>=0){page(-1,true);return 0;}
+        if(a==VK_RIGHT && s.hot>=0 && s.rows[s.hot].id==Styles){page(stylesPage,true);return 0;}
         if(a==VK_RIGHT && s.page<0 && s.pin.empty() && s.hot>=0 && s.hot<2){page(s.hot,true);return 0;}
         if(a==VK_RETURN || a==VK_SPACE){if(s.hot!=-1)choose(s.hot);return 0;}
         if(s.rows.front().id==Empty)return 0;
