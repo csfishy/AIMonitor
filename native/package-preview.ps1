@@ -31,6 +31,7 @@ if ($PreviewDir) {
     $files += 'pet-menu.png','pet-menu-focus.png','pet-menu-en.png','task-image.png','task-zoom.png','result-live.png','result-pinned.png','result-compact.png','result-wide.png','result-find.png','task-links.png','integrated-chat.png','integrated-question.png','codex-answer.png','settings-glass.png'
     $files += 'result-actions.png','result-actions-compact.png'
     $files += 'result-actions-en.png','result-find-en.png','result-live-en.png','usage-compact-en.png'
+    $files += 'work-navigator.png','health-actions.png','ai-general.png','review-scan.png','review-book.png'
     $files += 'bar-popup.png','bar-popup-focus.png','bar-popup-en.png'
     $files += 'tide-weekly-32.png','tide-mixed-32.png','tide-dual-32.png','tide-blocked-32.png','tide-codex-32.png','tide-claude-32.png','tide-low-32.png','tide-edges-32.png','tide-offline-32.png'
     $images = Get-ChildItem -LiteralPath $PreviewDir -File | Where-Object {

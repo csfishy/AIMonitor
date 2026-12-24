@@ -4,11 +4,15 @@
 
 Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
-**[Download for Windows x64](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.zip) · [Release notes and SHA-256](https://github.com/csfishy/AIMonitor/releases/latest)
+**[Download v0.10.0 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/SHA256SUMS.txt)
 
-**[New in v0.9.2 · Dual quota levels in the system tray](#system-tray)** · Check weekly and five-hour quota at a glance, or give one provider the entire icon.
+**New in v0.10.0** · [Assign a companion to a pinned task](#task-companions), [jump back to an earlier prompt](#task-results) or [review decisions and prepare a handoff](#ai-review-with-a-personal-openai-api-key).
 
-**Development preview** · [Task companions](#task-companions), [Work navigator](#task-results) and [AI review](#ai-review-with-a-personal-openai-api-key) are available in this branch. The downloads above still point to the latest stable release.
+Click a pinned card to read the conversation. Press **Ctrl+J** for the Work navigator or **F6** for context advice. Both work locally. Optional deeper analysis uses a personal OpenAI API key and may incur charges.
+
+| Work navigator | Context and suggested next steps |
+| --- | --- |
+| ![Browse earlier turns](docs/screenshots/v0100-navigator.png) | ![Local context advice](docs/screenshots/v0100-health.png) |
 
 ## Meet Luna
 
@@ -53,11 +57,15 @@ Give your project a familiar face. Right-click a pinned card in the right-hand t
 
 ## Task results
 
-Click a pinned Codex or Claude Code card once or choose **Open chat**. In a finished task, click the page counter or press **Ctrl+J** to browse local prompts. Select a turn with the arrow keys and Enter, then choose **Back to turn** to restore your original reading position. Esc dismisses the list. No API key or network request is required for the directory. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Choose **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
+Click a pinned Codex or Claude Code card once or choose **Open chat**. In a finished task, click the page counter or press **Ctrl+J** to browse local prompts. Select a turn with the arrow keys and Enter, then choose **Back to turn** to restore your original reading position. Esc dismisses the list. No API key or network request is required for the directory. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Select **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
 
 Completed companion notes stay centered above their owners where space permits. They overlap at the screen edge and can stack. Hover a note or its owner to bring it forward.
 
 ### AI review with a personal OpenAI API key
+
+| AI assistance settings | Chapters and unreviewed turns |
+| --- | --- |
+| ![Personal key and estimated limits](docs/screenshots/v0100-settings.png) | ![Example review with two new turns](docs/screenshots/v0100-book.png) |
 
 Click the health light or press F6 for work suggestions. Copy /compact for use in a supported CLI, generate a handoff after reviewing any pending API requests, or resume the conversation. Hover over the source indicator for estimated usage pressure and local warnings. It does not measure actual remaining context. Open the page counter or press **Ctrl+J** and choose **AI review**. Local rules and up-to-date reviews are used first. Deep review opens an editable preview. Each scan reads each source file once. Local progress counts matched turns. During API processing the progress bar counts completed batches. A sent request may incur charges. The first scan covers all available completed turns. Updates resume at the first unreviewed or invalidated batch. Review the cost estimate and remove sensitive content, preserving TURN numbers and batch boundaries. Each prompt and final reply is excerpted to about 3,000 UTF-16 units.
 
@@ -69,13 +77,13 @@ Expand chapters, jump to sources, confirm decisions and copy the editable handof
 
 If you use companions, you can also double-click one or click its finished result card. The reader, companion card and token bar now show elapsed time in the same format. A task under one second shows **&lt;1s**. A dash means the time is unknown.
 
-![A task result showing 1h 23m 45s, a code sample and the Continue chat button](docs/screenshots/v091-result.png)
+![Task result with context status and reply actions](docs/screenshots/v0100-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.2) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
-| ![A Claude Code companion reporting progress on a build comparison](docs/screenshots/v090-progress.png) | ![Search highlighting matching text in a completed task](docs/screenshots/v090-search.png) |
+| ![A Claude Code companion reporting progress on a build comparison](docs/screenshots/v0100-progress.png) | ![Search highlighting matching text in a completed task](docs/screenshots/v0100-search.png) |
 | Scroll up to pause. Choose **New messages** to catch up. Expand **Progress** after completion to revisit earlier updates. | Press **Ctrl+F** to search the reply and available progress. Use **F3** and **Shift+F3** to move between matches, including table cells and code. |
 
 - Use the header arrows to revisit earlier tasks in the same conversation. AI Monitor remembers where you stopped reading long replies.
@@ -143,7 +151,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.9.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.9.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. The language picker shows both language names in English for this guide.
+The [v0.10.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -157,7 +165,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 ## Pin a conversation
 
-<img src="docs/screenshots/v091-menu.png" width="310" align="right" alt="Glass menu for a Claude conversation with local pin, tint, quota and settings controls">
+<img src="docs/screenshots/v0100-menu.png" width="310" align="right" alt="Glass menu for a Claude conversation with local pin, tint, quota and settings controls">
 
 **Right-click a row** to [assign a companion](#task-companions), manage its pin, deepen the glass tint or toggle the quota rings. Right-click empty space to browse recent conversations by provider. Use the arrow keys to move, **Enter** to select and **Esc** to close.
 
@@ -238,7 +246,7 @@ The panel opens at the bottom-right of the tray monitor’s work area with an 8-
 
 Click **Codex** or **Claude**, then expand **Tasks** or **History**. Both sections start collapsed. Click the active section again or press **Esc** to collapse it.
 
-![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v092-usage.png)
+![Compact quota panel with five-hour and weekly percentages and reset times](docs/screenshots/v0100-usage.png)
 
 If Codex reports only a weekly quota, the panel shows a single larger ring. Claude keeps both slots. A missing reading is marked **—**. Zero usage with no reset time shows **100%** and **Timer not started**. Cached readings include the time they were obtained.
 
@@ -350,7 +358,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.9.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.9.2 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.10.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.0 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 

@@ -1,6 +1,6 @@
 # AI Monitor
 
-## Unreleased
+## v0.10.0 · Task companions and Work navigator
 
 - Assign an installed companion to a pinned conversation from the token bar. Change a visible companion in place or return to provider settings.
 - Open task results with one click. Browse earlier prompts with Ctrl+J, return to the original turn and open local work suggestions with F6.

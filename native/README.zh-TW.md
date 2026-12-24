@@ -1,8 +1,16 @@
-# AI Monitor 原生 C++ 版 v0.9.2
+# AI Monitor 原生 C++ 版 v0.10.0
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
 
 ## 這一版的改善
+
+- 在右側浮窗的任務卡按右鍵，選「指定精靈」。每個釘選對話可使用不同精靈，選「跟隨預設設定」即可恢復。詳見[浮窗操作說明](TOKENBAR.zh-TW.md)。
+- 單擊卡片開啟整合資訊，按 Ctrl+J 瀏覽工作導覽。按 F6 或點選健康度燈號，查看本機建議。Claude Code 的 Context 壓力可能為估計值。
+- 在「設定 → 一般」設定個人 OpenAI API 金鑰後，可選擇深入分析，整理章節、決策及交接摘要。送出的對話節錄可能包含 Claude Code 內容。預設關閉自動送出，請先核對資料與預估費用。
+
+[下載完整 ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/AIMonitor-win-x64.zip) · [核對 SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/SHA256SUMS.txt)
+
+## v0.9.2 的改善
 
 - 系統匣圖示左側是 Codex，右側是 Claude。水位代表每週剩餘額度，白色刻度代表 5 小時剩餘額度，越高表示剩得越多。只有週額度時不畫刻度，只有 5 小時讀值時只畫刻度。
 - 週額度低於 20% 時水位轉紅，用盡後顯示紅底橫線並隱藏 5 小時刻度。灰點表示沒有讀值。將滑鼠移到圖示上可查看百分比、重置時間或快取資訊。
