@@ -38,7 +38,8 @@ W recommendation(){
 }
 float stride(){return min(83.f,(height-firstY-(flow::book.feedback.empty()?55:86))/3);}
 bool open(){return flow::book.tip;}
-bool ready(){return navigator::available() && !flow::book.run;}
+bool browse(){return navigator::available() && !flow::book.run;}
+bool ready(){return !live && browse();}
 bool canResume(){return external && pref.navigate;}
 int hit(float x,float y){
     if(x<26 || x>width-26)return 0;
@@ -74,7 +75,7 @@ void launch(bool automatic,bool handoff=false){
 void review(){
     assist::init();
     if(!open())toggle();
-    if(!open() || !ambiguous())return;
+    if(!open() || !ready() || !ambiguous())return;
     if(!assist::prefs.configured){assist::settings();return;}
     if(assist::prefs.automatic && !flow::book.retry)launch(true);
 }
@@ -119,11 +120,11 @@ void draw(Color color){
     W deepName=!assist::prefs.configured?tr(L"Set up deep review",L"設定深入 AI 分析"):cached?tr(L"Reanalyze · API",L"重新深入分析 · API"):tr(L"Deep review · API",L"深入 AI 分析");
     if(b.retry && flow::missing())deepName=tr(L"Retry from #",L"從第 ")+to_wstring(b.covered+1)+tr(L" · API",L" 輪重試 · API");
     label(deepName,27,height-49,w,36,ready()?color:muted,13,true,1);
-    label(tr(L"Navigator",L"工作導覽"),width/2,height-49,width/2-145,36,hover==chapters || (!hover && b.focusAction==4)?color:ready()?ink:muted,12,true,1);
+    label(tr(L"Navigator",L"工作導覽"),width/2,height-49,width/2-145,36,hover==chapters || (!hover && b.focusAction==4)?color:browse()?ink:muted,12,true,1);
     label(tr(L"Back  Esc",L"返回  Esc"),width-145,height-49,110,37,hover==back?color:ink,13,true,2);
 }
 void activate(int id){
-    if(id==chapters && ready()){toggle();if(flow::book.covered)flow::book.ai=true;navigator::show(true);return;}
+    if(id==chapters && browse()){toggle();if(flow::book.covered)flow::book.ai=true;navigator::show(true);return;}
     if(id==settings){assist::settings();return;}
     if(id==deep){launch(false);return;}
     if(id==copyNext){
@@ -151,7 +152,7 @@ void keyDown(WPARAM k){
     if(k==VK_RETURN){activate(i==3?deep:i==4?chapters:i==5?copyNext:i==6?settings:compactAction+i);return;}
     if(k==VK_UP || k==VK_DOWN || k==VK_TAB){
         int step=k==VK_UP || (k==VK_TAB && GetKeyState(VK_SHIFT)<0)?-1:1;
-        do{i=(i+step+7)%7;}while(((i==1 || i==3 || i==4) && !ready()) || (i==5 && suggestion(true).empty()));
+        do{i=(i+step+7)%7;}while(((i==1 || i==3) && !ready()) || (i==4 && !browse()) || (i==5 && suggestion(true).empty()));
         hover=0;paint();
     }
 }

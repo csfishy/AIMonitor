@@ -12,7 +12,7 @@ struct Scan {
         for(size_t i=0;i<refs.size();i++)wanted[refs[i].session][refs[i].id]=i;
     }
     void check()const{
-        if(run.stop || ticket!=run.version || !running)throw 0;
+        if(run.stop || !running)throw 0;
     }
     void read(const fs::path &path,const S &id,bool claude){
         check();

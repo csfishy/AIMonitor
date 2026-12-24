@@ -61,7 +61,11 @@ W textOnly(const J &content) {
 bool showTrail{}, unread{}, following=true, easing{};
 LL liveStart{}, liveTokens=-1;
 float pulseY=-1;
-bool streaming(){return live && !waiting;}
+// live belongs to the task. Only page zero renders its clock and progress.
+int indexNow{};
+logs::Timeline parkedTrail;
+bool livePage(){return live && indexNow==0;}
+bool streaming(){return livePage() && !waiting;}
 void resetTrail() {
     showTrail=unread=easing=false;
     following=true;
@@ -988,7 +992,7 @@ void prepare() {
             document.append(entry.text,latest?0:L'd');
             document.append(latest?L"\n":L"\n\n");
         }
-        if(!streaming()) document.append(waiting?tr(L"Request\n",L"詢問內容\n"):tr(L"Task result\n",L"任務成果\n"),L'b');
+        if(!streaming()) document.append(livePage() && waiting?tr(L"Request\n",L"詢問內容\n"):tr(L"Task result\n",L"任務成果\n"),L'b');
     }
     search::bodyStart=UINT32(document.text.size());
     document.markdown(reply.body);
@@ -1036,7 +1040,6 @@ float top(){return contentY+(limit?offset/limit*(viewHeight()-thumb):0);}
 
 struct Page { S id,session; W prompt,stats; shared_ptr<PromptRef> deferred; LL time{}; LL tokens=-1; W signature; bool standalone{}; };
 vector<Page> pages;
-int indexNow{};
 Event source{};
 W stats(LL duration,LL tokens,bool partial=false) {
     W text=taskElapsed(duration);
@@ -1062,6 +1065,7 @@ void buildPages(const Event &e,const set<S> &ids) {
 constexpr int pinButton=18, trailButton=19;
 #include "result_actions.hpp"
 namespace search { void fitEditor(); void show(); }
+namespace flow { bool scanning(); }
 #include "work_navigator.hpp"
 #include "work_ai_api.hpp"
 #include "work_ai.hpp"
@@ -1121,7 +1125,7 @@ void draw(float scale) {
         line(28,96,width-28,96,ink,1,.15f);
         healthUI::draw(color);windowTools(color);surface.finish();return;
     }
-    if(!live && !pages.empty()){
+    if(!pages.empty()){
         if(hover==navigator::toggle || navigator::state.open) rect(counterX(),12,counterW(),34,10,color,.16f);
         chip(8,pageX(),12,arrowW(),L"",!navigator::state.open && indexNow+1<int(pages.size()));
         auto countText=to_wstring(pages.size()-indexNow)+(compactHeader()?L"/":L" / ")+to_wstring(pages.size())+L" ▾";
@@ -1138,7 +1142,7 @@ void draw(float scale) {
         label(expanded?L"⌄":L"›",31,100,19,36,color,19,true);
         label(tr(L"Prompt",L"提示詞"),56,100,90,36,color,13,true);
         if(!trailVisible() || width>=510) label(expanded?tr(L"Collapse",L"收合"):tr(L"Show original",L"展開原文"),150,100,width-193-(trailVisible()?180:0),36,muted,13);
-    }else label(loading?tr(L"Reading task…",L"正在讀取任務…"):waiting?tr(L"Request",L"詢問內容"):tr(L"Reply",L"回覆內容"),32,100,width-65,36,muted,13,true);
+    }else label(loading?tr(L"Reading task…",L"正在讀取任務…"):livePage() && waiting?tr(L"Request",L"詢問內容"):tr(L"Reply",L"回覆內容"),32,100,width-65,36,muted,13,true);
     if(!search::state.open && trailVisible()){
         bool jump=streaming() && !following;
         rect(trailX(),102,170,32,12,color,hover==trailButton?.24f:jump?.18f:.09f);
@@ -1171,7 +1175,7 @@ void draw(float scale) {
             rect(width-33,contentY,4,viewHeight(),2,ink,.09f);
             rect(width-34,top(),6,thumb,3,color,.72f);
         }
-    }else label(loading?L"…":live?tr(L"Working…",L"正在處理…"):tr(L"Reply unavailable. Check the original conversation.",L"找不到回覆，請查看原始對話。"),32,contentY+(viewHeight()-100)/2,width-71,100,muted,16,false,1);
+    }else label(loading?L"…":livePage()?tr(L"Working…",L"正在處理…"):tr(L"Reply unavailable. Check the original conversation.",L"找不到回覆，請查看原始對話。"),32,contentY+(viewHeight()-100)/2,width-71,100,muted,16,false,1);
     bool narrow=compactFooter();
     float divider=height-(narrow?101:76);
     line(28,divider,width-28,divider,ink,1,.15f);
@@ -1179,8 +1183,9 @@ void draw(float scale) {
     float space=narrow?width-60:actions::exportX()-38;
     label(hint.empty()?subtitle:hint,30,divider+(narrow?6:10),narrow && hint.empty()?space-160:space,23,
           hint.empty()?ink:copied<0 && copied!=actions::saved?Color(0xffbc92):color,13,true);
-    if(!narrow) label(context.model,30,height-43,space,21,muted,12);
-    else if(hint.empty()) label(context.model,width-185,divider+6,155,23,muted,12,false,2);
+    const auto &model=live && !livePage()?reply.context.model:context.model;
+    if(!narrow) label(model,30,height-43,space,21,muted,12);
+    else if(hint.empty()) label(model,width-185,divider+6,155,23,muted,12,false,2);
     actions::buttons(color);
     if(!reply.body.empty() || actions::selected()) chip(3,copyX(),height-60,copyW(),
         actions::selected()?tr(L"Copy selection",L"複製選取範圍"):tr(L"Copy reply",L"複製回覆"));
@@ -1324,6 +1329,7 @@ void fold() {
         POINT current{};
         if(tokenbar::cardCenter(pins::store.canonical(key),current)) origin=current;
     }
+    if(flow::book.run) flow::book.run->stop=true;
     flow::closeSheet();
     if(search::state.edit) ShowWindow(search::state.edit,SW_HIDE);
     ++ticket;
@@ -1343,8 +1349,8 @@ int hit(float x,float y) {
     if(navigator::state.open) return y>=12 && y<=46 && x>=width-64 && x<=width-26?1:0;
     if(y>=12 && y<=46) {
         if(x>=width-64 && x<=width-26) return 1;
-        if(!live && x>=pageX() && x<counterX() && indexNow+1<int(pages.size())) return 8;
-        if(!live && x>=nextX() && x<=nextX()+arrowW() && indexNow>0) return 9;
+        if(x>=pageX() && x<counterX() && indexNow+1<int(pages.size())) return 8;
+        if(x>=nextX() && x<=nextX()+arrowW() && indexNow>0) return 9;
     }
     if(y>=12 && y<=46 && x>=search::buttonX() && x<=search::buttonX()+38) return search::toggle;
     if(search::state.open && y>=100 && y<=136) return search::hitBar(x);
@@ -1542,6 +1548,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         sizing={};moving=dragging=selecting=false;
         ++ticket;
         window=nullptr;key.clear();turn.clear();source={};fromCard=false;
+        parkedTrail={};live=waiting=false;indexNow=0;
         viewer={};pressed=0;layout.Reset();reply={};pages.clear();photos.clear();document={};
         title.clear();subtitle.clear();closing=false;animation=0;
         return 0;
@@ -1571,7 +1578,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             paint();return 0;
         }
         if(a==5) {
-            if(!live || closing){KillTimer(w,5);return 0;}
+            if(!livePage() || closing){KillTimer(w,5);return 0;}
             auto next=stats(max(0LL,ms()-liveStart),liveTokens);
             bool changed=next!=subtitle;
             subtitle=move(next);
@@ -1614,7 +1621,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
             return 0;
         }
         if(a==VK_ESCAPE && search::state.open) {search::hide();return 0;}
-        if(!live && (a==VK_LEFT || a==VK_RIGHT)) {selectPage(indexNow+(a==VK_LEFT?1:-1));return 0;}
+        if(a==VK_LEFT || a==VK_RIGHT) {selectPage(indexNow+(a==VK_LEFT?1:-1));return 0;}
         if (a==VK_ESCAPE) fold();
         else if (a==VK_NEXT || a==VK_DOWN) scroll(offset+(a==VK_NEXT?viewHeight()*.85f:32));
         else if (a==VK_PRIOR || a==VK_UP) scroll(offset-(a==VK_PRIOR?viewHeight()*.85f:32));
@@ -1682,10 +1689,9 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(navigator::state.open && id!=1 && y>=96){
             if(id==navigator::organize){
                 if(flow::book.run)flow::cancel();else healthUI::review();
-            }else if(flow::book.run)return 0;
-            else if(id==flow::mode){flow::book.ai=!flow::book.ai;flow::save();hover=0;paint();}
+            }else if(id==flow::mode){flow::book.ai=!flow::book.ai;flow::save();hover=0;paint();}
             else if(id==flow::decisions || id==flow::transfer)flow::detail(id==flow::decisions?workAI::decisionTab:workAI::handoffTab);
-            else if(flow::book.ai){
+            else if(flow::book.ai && !flow::book.run){
                 if(id==68){flow::moveTo(int((y-navigator::top)/navigator::railHeight()*flow::book.list.size()));paint();}
                 else if(id>=navigator::rowBase)flow::activate(flow::book.start+id-navigator::rowBase);
             }
@@ -1889,7 +1895,8 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
         vector<DWORD>().swap(p.image.pixels);
     }
     if(initial && !reply.name.empty()) title=reply.name;
-    if(initial && !reply.match && !source.id.starts_with("rest:") && reply.body.empty()) {
+    bool sourcePage=indexNow<int(pages.size()) && pages[indexNow].id==turn && pages[indexNow].session==session;
+    if((initial || sourcePage) && !reply.match && !source.id.starts_with("rest:") && reply.body.empty()) {
         // A failed or stopped turn has no final reply of its own. Show what the
         // companion reported, never the answer of a neighbouring turn.
         reply.body=source.summary.empty()?
@@ -1919,14 +1926,14 @@ void applyPage(Reply result,vector<Photo> pics,bool initial) {
             indexNow=0;
         }else indexNow=int(at-pages.begin());
     }else if(initial) locatePage(reply);
-    if(indexNow<int(pages.size()) && !live) {
+    if(indexNow<int(pages.size()) && !livePage()) {
         auto &p=pages[indexNow];
         if(reply.prompt.empty()) reply.prompt=p.prompt;
         else if(p.prompt.empty()) p.prompt=reply.prompt.substr(0,220);
         if(!p.stats.empty()) subtitle=p.stats;
     }
     // A read that started before the latest Claude event must not undo it.
-    if(reply.context.claude ? !context.claude || reply.context.at>=context.at : !reply.context.model.empty()) context=reply.context;
+    if(!live && (reply.context.claude ? !context.claude || reply.context.at>=context.at : !reply.context.model.empty())) context=reply.context;
     if(reply.match && initial && reply.pageId().empty()) {pages.clear();indexNow=0;navigator::state={};}
     if(window) SetWindowTextW(window,title.c_str());
     if(initial){assist::init();flow::choice=assist::prefs.model;flow::load();}
@@ -1958,6 +1965,7 @@ struct PageReads {
     }
 } pageReads;
 void requestPage(Event e,set<S> ids,bool initial) {
+    if(initial && flow::book.run) flow::cancel();
     auto job=++ticket;
     loading=true;reply={};photos.clear();expanded=false;copied=0;
     prepare();
@@ -1980,15 +1988,39 @@ void requestPage(Event e,set<S> ids,bool initial) {
         applyPage({}, {}, initial);
     }
 }
+void showLive() {
+    ++ticket;  // A pending transcript read must never replace fresh progress.
+    loading=false;
+    subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
+    if(window) SetTimer(window,5,125,nullptr);
+    reply={};
+    reply.trail=move(parkedTrail);
+    reply.prompt=source.task;
+    reply.body=source.summary;
+    if(waiting && reply.body.empty()) reply.body=tr(L"Review this request in the original conversation.",L"請前往原始對話確認這次的要求。");
+    prepare();
+    if(search::state.open) {following=false;search::jump();search::fitEditor();}
+    else if(streaming()) offset=limit;
+}
 void selectPage(int next) {
-    if(live || next<0 || next>=int(pages.size()) || next==indexNow || closing) return;
+    if(next<0 || next>=int(pages.size()) || next==indexNow || closing) return;
     reading::leave();
     search::clear();
+    if(livePage()){
+        if(window) KillTimer(window,5);
+        parkedTrail=move(reply.trail);
+        if(!navigator::state.back) navigator::state.back=navigator::Bookmark{navigator::ref(pages.front())};
+    }
     resetTrail();
     reply.trail={};
     indexNow=next;photos.clear();
     auto &page=pages[next];
-    context={};subtitle=page.stats;expanded=false;copied=0;
+    if(!live) context={};
+    subtitle=page.stats;expanded=false;copied=0;
+    if(livePage()){
+        navigator::state.back.reset();
+        showLive();paint();return;
+    }
     if(demo || testing || turn.starts_with("sample-")) {
         if(next==0) {
             example();
@@ -2002,6 +2034,10 @@ void selectPage(int next) {
     }
     Event e=source;
     e.id=page.id;e.phase=Done;e.conversation=page.session;
+    if(e.id==turn && e.conversation==session && source.phase>=Done) {
+        e.phase=source.phase;
+        if(fromCard && e.phase==Done) pins::confirmResult(e);
+    }
     if(e.conversation!=source.conversation) e.transcript.clear();
     requestPage(e,{page.session},false);paint();
 }
@@ -2028,26 +2064,22 @@ void loadTask(const Event &e,bool active,LL started,const logs::Timeline &timeli
     flow::keep(context);
     reply={};photos.clear();expanded=false;loading=false;pages.clear();indexNow=0;
     waiting=live && e.phase==Wait;
-    if(live) {
-        liveStart=started?started:ms();
-        liveTokens=e.tokens;
-        subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
-        if(window) SetTimer(window,5,125,nullptr);
-        reply.trail=timeline;
-        reply.prompt=e.task;
-        reply.body=e.summary;
-        if(waiting && reply.body.empty()) reply.body=tr(L"Review this request in the original conversation.",L"請前往原始對話確認這次的要求。");
-        prepare();
-        if(search::state.open) {following=false;search::jump();search::fitEditor();}
-        else if(streaming()) offset=limit;
-        return;
-    }
-    if(demo || testing || turn.starts_with("sample-")) {
+    parkedTrail={};
+    if(!live && (demo || testing || turn.starts_with("sample-"))) {
         example();reply.trail=timeline;prepare();return;
     }
     auto ids=store.sessions(key);
     if(!session.empty() && !session.starts_with("local_")) ids.insert(session);
     buildPages(source,ids);
+    if(live) {
+        erase_if(pages,[](const Page &p){return p.id==turn && p.session==session;});
+        pages.insert(pages.begin(),{turn,session,e.task,{}});
+        parkedTrail=timeline;
+        liveStart=started?started:ms();
+        liveTokens=e.tokens;
+        showLive();
+        return;
+    }
     if(!turn.starts_with("rest:")) {
         auto it=find_if(pages.begin(),pages.end(),[](auto &page){return page.id==turn;});
         if(it==pages.end()) pages.insert(pages.begin(),{turn,session,e.task,subtitle});
@@ -2128,11 +2160,46 @@ bool openCard(const pins::Item &item,POINT point) {
     if(!pending.empty()) pets::readFromBar(pin,pending);
     return true;
 }
+// A task can pause, resume or finish while the reader is on an older reply.
+// Keep that reply, its async read, selection, and scroll position intact.
+void updateTask(const Event &e,bool active,LL started,const logs::Timeline &timeline) {
+    if(!live || indexNow<=0 || indexNow>=int(pages.size()) || turn!=e.id || session!=e.conversation) {
+        loadTask(e,active,started,timeline);
+        return;
+    }
+    W prompt=move(source.task);
+    source=e;
+    if(source.task.empty())source.task=move(prompt);
+    pendingQuestion=e.query;
+    live=active;
+    waiting=active && e.phase==Wait;
+    if(started)liveStart=started;
+    if(e.tokens>=0)liveTokens=e.tokens;
+    if(active) {
+        parkedTrail=timeline;
+        return;
+    }
+    parkedTrail={};
+    // Restore the model belonging to the selected reply after snapshotting
+    // the latest pressure in the conversation's review state.
+    auto &head=pages.front();
+    head.stats=stats(e.duration,e.tokens);
+    head.tokens=e.tokens;
+    head.signature=head.prompt;
+    // A completed turn is now eligible for local review and handoff.
+    bool inNavigator=navigator::state.open;
+    assist::init();flow::choice=assist::prefs.model;flow::load();
+    context=reply.context;
+    if(inNavigator)flow::book.ai=false;
+}
 void change(const Event &e) {
     if (!window || closing || !e.parent.empty()) return;
     if(e.who!=who || (e.id==turn && !e.conversation.empty() && !session.empty() && e.conversation!=session)) return;
     if(!e.update.empty()) {
-        if(e.id==turn && e.conversation==session) appendUpdate(e);
+        if(e.id==turn && e.conversation==session) {
+            if(live && indexNow>0) parkedTrail.add(e.updateAt,e.update);
+            else appendUpdate(e);
+        }
         return;
     }
     if (e.id==turn && e.phase==Detach) {
@@ -2155,6 +2222,8 @@ void change(const Event &e) {
     if (!waiting && (e.phase==Work || e.phase==Guide)) {
         if(live && turn==e.id) {
             if(e.tokens>=0) liveTokens=e.tokens;
+            if(!e.summary.empty())source.summary=e.summary;
+            if(!livePage()) return;
             subtitle=stats(max(0LL,ms()-liveStart),liveTokens);
             if(!e.summary.empty() && reply.body!=e.summary) {
                 float oldOffset=offset;reply.body=e.summary;prepare();
@@ -2181,7 +2250,7 @@ void change(const Event &e) {
         if (turn == e.id && waiting && e.phase == Wait && e.query==pendingQuestion &&
             (e.summary.empty() || e.summary == reply.body)) return;
 
-        loadTask(p->e,!p->finished && !p->sleeping(),p->taskStarted,p->timeline);
+        updateTask(p->e,!p->finished && !p->sleeping(),p->taskStarted,p->timeline);
         paint();
     } else if(fromCard && pref.tokenBar && !e.id.empty() &&
               pins::conversationKey(e)==pins::store.canonical(key)) {
@@ -2202,9 +2271,9 @@ void change(const Event &e) {
         next.task=v.task;
         next.tokens=v.tokens;
         if(v.ended) next.duration=v.elapsedMs(ms());
-        loadTask(next,v.active(),v.started,v.progress);
+        updateTask(next,v.active(),v.started,v.progress);
         paint();
-        if(e.phase==Done && GetForegroundWindow()==window) pins::confirmResult(e);
+        if(e.phase==Done && GetForegroundWindow()==window && (pages.empty() || (indexNow<int(pages.size()) && pages[indexNow].id==turn))) pins::confirmResult(e);
     }
 }
 void dismiss(S id, unsigned long long generation) {

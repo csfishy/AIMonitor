@@ -15,12 +15,17 @@
         check(saveFile(path,log),"Create review fixture");
         f::Run local;
         f::Scan scan(local,refs);
+        ++uiFlow::ticket; // Simulate a page read after starting a local review.
         auto before=ms();
         scan.read(path,id,false);scan.read(path,id,false);
         scan.pack(0);
         report<<"257 review turns, "<<scan.reads<<" read, "<<ms()-before<<" ms"<<endl;
         check(scan.reads==1 && local.progress==257 && local.packed==257 && local.batches.size()==22 &&
             local.batches.back().text.find(L"Answer 257")!=W::npos,"257 turns in one pass, ordered and batched");
+        local.stop=true;
+        bool stopped=false;
+        try{scan.check();}catch(int){stopped=true;}
+        check(stopped,"Page changes keep scans alive, an explicit stop still cancels them");
         vector<uiFlow::navigator::Ref> tail{refs.back()};
         f::Run inc;f::Scan delta(inc,tail);delta.read(path,id,false);delta.pack(256);
         check(inc.batches.size()==1 && inc.batches.front().first==257 &&
@@ -156,12 +161,55 @@
         "Narrow review footer separates model and actions, no header switch");
     b.run=make_shared<f::Run>();b.run->stage=f::Stage::Read;b.run->progress=16;b.run->total=257;
     uiFlow::draw(2);glassTest::example(uiFlow::surface,L"review-scan.png",2);
+    namespace navReview=uiFlow::navigator;
+    check(navReview::top+navReview::railHeight()<=uiFlow::height-117 &&
+        uiFlow::hit(115,navReview::top+9)==navReview::rowBase &&
+        uiFlow::hit(uiFlow::width-33,navReview::top+9)==navReview::track &&
+        uiFlow::hit(uiFlow::width-81,uiFlow::height-43)==navReview::organize &&
+        !f::keypress(VK_DOWN) && !f::keypress(VK_RETURN),
+        "Scanning leaves list rows, rail, keyboard and cancel accessible without overlap");
     b.run->sent=true;b.run->online=true;b.run->stage=f::Stage::Analyze;b.run->progress=3;b.run->total=22;
     uiFlow::draw(1);glassTest::example(uiFlow::surface,L"review-sent.png");
     uiFlow::width=uiFlow::defaultW;uiFlow::height=uiFlow::defaultH;
-    uiFlow::navigator::show(false);
+    auto reviewing=b.run;
+    reviewing->handoff=true;
+    navReview::visit(2);
+    ++uiFlow::ticket;
+    f::tick();
+    check(uiFlow::indexNow==11 && !navReview::state.open && f::currentRun(reviewing) &&
+          b.readerNotice.find(L"3/22")!=W::npos,"API review continues while a historical reply is open");
+    uiFlow::workAI::Batch sourceBatch{3,{navReview::ref(uiFlow::pages[11])},L""};
+    check(f::sameSources(sourceBatch),"A page change keeps the original batch references");
+    sourceBatch.refs.front().session="different";
+    check(!f::sameSources(sourceBatch),"A changed session cannot receive another review's result");
     uiFlow::draw(1);glassTest::example(uiFlow::surface,L"review-heading.png");
-    b.run.reset();
+    auto oldOffset=uiFlow::offset;
+    f::resultPage();
+    check(!f::currentRun(reviewing) && !b.tip && !f::sheet.tab && !b.readerNotice.empty() &&
+          uiFlow::indexNow==11 && uiFlow::offset==oldOffset,"Background handoff completion preserves the reader");
+    auto manual=b.run=make_shared<f::Run>();
+    manual->batches.push_back({3,{navReview::ref(uiFlow::pages[11])},L"TURN 3"});
+    manual->done=true;
+    f::tick();
+    check(!manual->online && !manual->sent && !manual->token && manual->stage==f::Stage::Confirm &&
+          !f::sheet.tab && !b.tip,"Hidden manual review waits for preview and explicit submission");
+    f::cancel();
+    check(manual->stop && !f::scanning(),"Cancel detaches a pending review");
+    navReview::goBack();
+    check(uiFlow::indexNow==3,"Returning to the original reply survives a background review");
+    {
+        auto wasWho=uiFlow::who;
+        uiFlow::live=true;uiFlow::waiting=true;uiFlow::who=1;
+        uiFlow::width=uiFlow::minW;uiFlow::height=uiFlow::minH;
+        f::HealthBadge badge(f::signal().name);
+        b.notice.clear();f::start();
+        check(badge.x+badge.w<uiFlow::pageX() && !b.run && b.notice.empty() &&
+            uiFlow::hit(uiFlow::counterX()+8,29)==navReview::toggle,
+            "Live narrow reader keeps paging controls clear and cannot start a new review");
+        uiFlow::draw(1.25f);glassTest::example(uiFlow::surface,L"live-history-header.png");
+        uiFlow::who=wasWho;uiFlow::live=uiFlow::waiting=false;
+        uiFlow::width=uiFlow::defaultW;uiFlow::height=uiFlow::defaultH;
+    }
     #include "health_actions_test.hpp"
     f::reset();uiFlow::pages.back().id="changed";f::recover(saved);
     check(b.changed && !b.covered,"Edited history invalidates dependent batches");

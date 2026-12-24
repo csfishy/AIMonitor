@@ -31,9 +31,9 @@ struct State {
     optional<Bookmark> back;
 } state;
 int count(){return int(pages.size());}
-int capacity(){return max(1,int((height-top-60)/pitch));}
+int capacity(){return max(1,int((height-top-(flow::scanning()?117:60))/pitch));}
 int lastStart(){return max(0,count()-capacity());}
-bool available(){return !live && !loading && indexNow>=0 && indexNow<count();}
+bool available(){return !loading && indexNow>=0 && indexNow<count();}
 int pageAt(int ordinal){return count()-1-ordinal;}
 void focus(int ordinal) {
     state.cursor=clamp(ordinal,0,max(0,count()-1));
@@ -59,7 +59,7 @@ void beginDrag(float y){
     scrollTrack(y);
 }
 float backX(){return width-158;}
-bool canReturn(){return state.back && available() &&
+bool canReturn(){return state.back && indexNow>=0 && indexNow<count() &&
     (pages[indexNow].id!=state.back->target.id || pages[indexNow].session!=state.back->target.session);}
 int hit(float x,float y) {
     if(available() && y>=12 && y<=46 && x>=counterX() && x<nextX()) return toggle;
@@ -75,7 +75,9 @@ int hit(float x,float y) {
 void header(Color color){
     if(!canReturn()) return;
     rect(backX(),53,130,32,11,color,hover==resume?.23f:.1f);
-    label(tr(L"← Back to turn",L"← 返回原輪次"),backX(),53,130,32,color,13,true,1);
+    auto name=live?(waiting?tr(L"Needs input",L"回到待回覆"):tr(L"Back to live",L"回到進行中")):
+        state.back->target.id==turn?tr(L"Latest reply",L"回到最新回覆"):tr(L"← Back to turn",L"← 返回原輪次");
+    label(name,backX(),53,130,32,color,13,true,1);
 }
 void draw(Color color) {
     focus(state.cursor);
@@ -97,7 +99,10 @@ void draw(Color color) {
         for(auto &c:text) if(c<32) c=L' ';
         if(text.empty() || text==L"—") text=tr(L"Prompt unavailable",L"無法讀取提問");
         label(text,85,y,width-245,pitch-3,ink,14,current);
-        label(current?tr(L"Reading",L"閱讀中"):p.time?date(p.time):L"",width-160,y,103,pitch-3,current?color:muted,12,current,2);
+        bool active=live && index==0;
+        W status=active?(waiting?tr(L"Needs input",L"等待回覆"):tr(L"Live",L"進行中")):
+            current?tr(L"Reading",L"閱讀中"):p.time?date(p.time):L"";
+        label(status,width-160,y,103,pitch-3,current || active?color:muted,12,current || active,2);
     }
     if(lastStart()){
         float h=railHeight(), bar=thumbSize();

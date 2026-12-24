@@ -5,7 +5,7 @@ constexpr int linkFailed=-1, copyFailed=-2, saveFailed=-3, saved=-4, missing=-5;
 float exportX(){return copyX()-88;}
 float folderX(){return copyX()-44;}
 bool selected(){return anchor!=caret;}
-bool canExport(){return !live && !loading && !reply.body.empty();}
+bool canExport(){return !livePage() && !loading && !reply.body.empty();}
 W copyValue() {
     if(!selected()) return reply.body;
     return document.selection(min(anchor,caret),max(anchor,caret));
@@ -123,7 +123,7 @@ S identity(int provider,const S &conversation,const S &result) {
     return updates::hash(J::array({provider,conversation,result}).dump());
 }
 S current(){
-    if(live || loading || !layout || !reply.match || reply.body.empty()) return {};
+    if(livePage() || loading || !layout || !reply.match || reply.body.empty()) return {};
     return identity(who,reply.session.empty()?session:reply.session,reply.pageId());
 }
 struct Mark {

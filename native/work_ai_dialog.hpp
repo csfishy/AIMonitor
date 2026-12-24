@@ -142,7 +142,7 @@ void switchModel(){
 }
 void submitPreview(){
     auto j=book.run;
-    if(!j || j->version!=ticket || testing || demo)return;
+    if(!currentRun(j) || j->online || sheet.tab!=inputTab || testing || demo)return;
     auto secret=make_shared<workAI::Secret>();
     secret->value=value(sheet.secret);
     if(secret->value.empty() && assist::prefs.configured)secret=assist::key();
@@ -178,7 +178,7 @@ void sheetAction(int id){
     if(sheet.tab==inputTab){
         if(id==changeModel){
             auto j=book.run;
-            if(!j || ticket!=j->version)return;
+            if(!currentRun(j) || j->online)return;
             if(j->batches.front().first>1){
                 sheet.message=tr(L"Incremental review. Go back to switch.",L"增量分析請返回目錄切換模型。");paint();return;
             }

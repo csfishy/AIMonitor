@@ -613,14 +613,26 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                              r::reply.trail.rows.size()==1 && r::reply.prompt==event.task &&
                              r::liveStart==s.live.at(key).started && pets::pool.empty(),
                              "Card reader restores earlier progress and task clock");
+                        reader=r::window;
+                        r::pages.push_back({"cx:earlier",id,L"Previous task",L"20s"});
+                        SendMessageW(reader,WM_KEYDOWN,VK_LEFT,0);
+                        auto prior=r::reply.body;
+                        auto background=update;background.update=L"Background progress";background.updateAt=124;
+                        activity(background);
+                        SendMessageW(reader,WM_TIMER,5,0);
+                        test(r::live && r::indexNow==1 && !prior.empty() && r::reply.body==prior && r::subtitle==L"20s" &&
+                             r::reply.trail.rows.empty() && r::parkedTrail.rows.size()==2,"Live history ignores foreground clock and progress");
+                        SendMessageW(reader,WM_KEYDOWN,VK_RIGHT,0);
+                        test(r::livePage() && r::reply.trail.rows.size()==2 && r::reply.trail.rows.back().text==background.update,
+                             "Live history returns to the latest progress with the right arrow");
                         update.update=L"Ready";activity(update);activity(update);
                         auto foreign=update;foreign.conversation=s.items[1].key.substr(6);
                         foreign.update=L"Unrelated";activity(foreign);
-                        test(r::reply.trail.rows.size()==2,"Card reader deduplicates and isolates progress");
+                        test(r::reply.trail.rows.size()==3,"Card reader deduplicates and isolates progress");
                         event.phase=Wait;event.summary=L"Which build?";activity(event);
                         test(r::waiting && r::reply.body==event.summary,"Card reader displays the original question");
                         event.phase=Work;event.summary.clear();activity(event);
-                        test(r::live && !r::waiting && r::reply.trail.rows.size()==2,"Card reader resumes after a question");
+                        test(r::live && !r::waiting && r::reply.trail.rows.size()==3,"Card reader resumes after a question");
                         event.phase=Done;event.tokens=1234;event.duration=512000;activity(event);
                         test(!r::live && r::turn==event.id && r::subtitle==r::stats(512000,1234) &&
                              !r::reply.body.empty() && pets::pool.empty(),"Card reader switches from live to finished");
@@ -690,18 +702,71 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                             auto edit=inlineAI::sheet.edit;
                             auto layout=[&]{return editRail::measure(edit,integrated::dpi);};
                             test(!(GetWindowLongPtrW(edit,GWL_STYLE)&WS_VSCROLL) && !layout().limit,"Short review hides native and glass tracks");
+                            inlineAI::leave();
+                            auto checkRail=[&](const wchar_t *file){
+                                RECT box{},area{},outer{};
+                                if(!GetWindowRect(edit,&outer)){test(false,"Review field exists");return;}
+                                SendMessageW(edit,EM_GETRECT,0,LPARAM(&box));
+                                GetClientRect(edit,&area);
+                                auto track=layout();
+                                // Include the non-client strip so a Windows scrollbar cannot hide outside the capture.
+                                Surface shot;
+                                shot.resize(outer.right-outer.left,outer.bottom-outer.top);
+                                test(track.limit && box.right<=track.x && area.right==shot.w &&
+                                     !(GetWindowLongPtrW(edit,GWL_STYLE)&WS_VSCROLL),"Review text wraps before the glass track");
+                                test(PrintWindow(edit,shot.dc,0)!=FALSE,"Print full review field");
+                                GdiFlush();
+                                int accentPixels=0;
+                                bool white=false;
+                                auto accent=tokenbar::accent(integrated::who);
+                                for(int row=0;row<shot.h;++row)for(int col=0;col<shot.w;++col){
+                                    auto &pixel=shot.row(row)[col];
+                                    pixel|=0xff000000;
+                                    if(col<track.x)continue;
+                                    if((pixel&0xffffff)==accent)++accentPixels;
+                                    if((pixel&0xe0e0e0)==0xe0e0e0)white=true;
+                                }
+                                saveFile(file,shot.png());
+                                test(!white && accentPixels>track.thumb,"Review rail paints provider thumb without a white strip");
+                            };
+                            // The offline smoke runner stops before scanning. Supply completed batches at that boundary.
+                            namespace health=integrated::healthUI;
+                            auto &configured=integrated::assist::prefs.configured;
+                            bool savedKeyState=exchange(configured,true);
+                            health::toggle();
+                            health::activate(health::handoffAction);
+                            configured=savedKeyState;
+                            test(!health::open() && !inlineAI::book.run && !inlineAI::book.notice.empty(),
+                                 "Generate handoff requests an offline preview");
+                            inlineAI::book.notice.clear();
+                            sampleRun=make_shared<inlineAI::Run>();
+                            sampleRun->handoff=true;
+                            for(int n=1;n<=26;++n)
+                                sampleRun->batches.push_back({n,{},L"TURN "+to_wstring(n)+L"\r\nUSER\r\n"+
+                                    tr(L"Check the market guide on mobile.",L"請核對市集導覽的手機版。")+L"\r\nASSISTANT\r\n"+
+                                    tr(L"Keep the single column layout and preserve form entries.",L"採用單欄排版，返回修改時保留表單資料。")});
+                            sampleRun->done=true;
+                            inlineAI::book.run=sampleRun;
+                            inlineAI::tick();
+                            if(!inlineAI::sheet.tab && !inlineAI::showReviewResult()){
+                                test(sampleRun->stage==inlineAI::Stage::Confirm && !sampleRun->sent,
+                                     "Background review waits for preview without sending");
+                                inlineAI::preview();
+                            }
+                            edit=inlineAI::sheet.edit;
+                            test(edit && inlineAI::sheet.tab==inlineAI::inputTab && !sampleRun->online &&
+                                 inlineAI::value(edit).find(L"TURN 26\r\n")!=W::npos,"Handoff preview contains all batches without sending");
+                            checkRail(L"preview-scroll.png");
                             W sample;
                             for(int line=0;line<120;++line) sample+=L"Review line\r\n";
-                            inlineAI::sheetText(sample);
                             auto rail=layout();
                             SendMessageW(edit,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
-                            test(rail.limit>0 && layout().first==3,"Preview wheel moves the glass thumb");
+                            test(rail.limit>0 && layout().first==3 && layout().top>rail.top,"Preview wheel moves the glass thumb");
                             int down=layout().top+2;
                             SendMessageW(edit,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(rail.x+2,down));
                             SendMessageW(edit,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(rail.x+2,rail.height));
                             SendMessageW(edit,WM_LBUTTONUP,0,MAKELPARAM(rail.x+2,rail.height));
                             test(layout().first==rail.limit && GetCapture()!=edit,"Preview thumb drags to end and releases");
-                            inlineAI::sheetText(sampleRun->batches.front().text);
                             inlineAI::sheetAction(inlineAI::changeModel);
                             test(inlineAI::choice==1 && sampleRun->modelIndex==1 && inlineAI::sheet.bytes>0,"Preview switches to mini without sending");
                             inlineAI::sheetAction(inlineAI::changeModel);
@@ -713,19 +778,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                                 inlineAI::sheetText(L"冬日小巷市集｜活動網站\r\n\r\n"
                                     L"已定案\r\n手機版採單欄排版，返回修改時保留資料。\r\n\r\n"
                                     L"下一步\r\n核對報名確認信與集合路線。\r\n\r\n"+sample);
-                                RECT box{},area{};
-                                SendMessageW(edit,EM_GETRECT,0,LPARAM(&box));
-                                GetClientRect(edit,&area);
-                                auto track=layout();
-                                test(track.limit && box.right<=track.x && !(GetWindowLongPtrW(edit,GWL_STYLE)&WS_VSCROLL),
-                                     "Review text wraps before the glass track");
-                                Surface shot;
-                                shot.resize(area.right,area.bottom);
-                                PrintWindow(edit,shot.dc,0);
-                                GdiFlush();
-                                for(int row=0;row<shot.h;++row)for(int col=0;col<shot.w;++col)
-                                    shot.row(row)[col]|=0xff000000;
-                                saveFile(tab==inlineAI::handoffTab?L"handoff-scroll.png":L"decision-scroll.png",shot.png());
+                                checkRail(tab==inlineAI::handoffTab?L"handoff-scroll.png":L"decision-scroll.png");
                                 SendMessageW(reader,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
                                 test(layout().first==3,"Reader forwards wheel to review field");
                                 inlineAI::leave();

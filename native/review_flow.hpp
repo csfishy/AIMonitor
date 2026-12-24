@@ -14,7 +14,7 @@ struct Run {
     atomic<Stage> stage{Stage::Locate};
     atomic<bool> sent{};
     atomic<int> packed{};
-    unsigned version=ticket.load();
+    // A review belongs to the conversation. Turning pages only cancels page reads.
     atomic<bool> stop{},done{};
     atomic<int> progress{};
     vector<workAI::Batch> batches;
@@ -35,9 +35,22 @@ struct Book {
     LL usage=-1,capacity{};
     ContextInfo ctx; // Claude: latest state of the conversation, not of the page.
     shared_ptr<Run> run;
-    W notice;
+    W notice,readerNotice;
     bool retry=false;
 } book;
+bool scanning(){return bool(book.run);}
+bool currentRun(const shared_ptr<Run> &job){
+    return job && job==book.run && !job->stop && !closing && running;
+}
+bool sameSources(const workAI::Batch &batch){
+    if(batch.refs.empty() || batch.first<1 || batch.last()>navigator::count())return false;
+    int ordinal=batch.first-1;
+    for(auto &r:batch.refs){
+        auto &p=pages[pageAt(ordinal++)];
+        if(r.provider!=who || r.session!=p.session || r.id!=p.id)return false;
+    }
+    return true;
+}
 int total(){return navigator::count();}
 int missing(){return max(0,total()-book.covered);}
 J signature(const Page &p){
@@ -209,15 +222,23 @@ struct HealthBadge {
     bool narrowHeader=compactHeader();
     float left=narrowHeader?18.f:29.f;
     float x=left+(who?(narrowHeader?76.f:95.f):(narrowHeader?48.f:58.f));
+    float end=pages.empty()?width-166:pageX()-6;
     float w;
     explicit HealthBadge(const W &name){
         float text=zh()?float(name.size())*(narrowHeader?11.f:12.f):
             name==L"High"?30.f:name==L"Watch"?39.f:name==L"Healthy"?47.f:
             name==L"Unknown"?58.f:name==L"Limit only"?59.f:70.f;
-        w=min((live || pages.empty()?width-166:pageX()-6)-x,text+(narrowHeader?28.f:36.f));
+        w=min(end-x,text+(narrowHeader?28.f:36.f));
     }
     bool contains(float mx,float my)const{return mx>=x && mx<x+w && my>=12 && my<=41;}
 };
+W reviewProgress(const Run &j){
+    auto stage=j.stage.load();
+    if(stage==Stage::Confirm)return tr(L"Preview ready · Ctrl+J",L"預覽就緒 · Ctrl+J 查看");
+    int n=stage==Stage::Pack?j.packed.load():j.progress.load();
+    W label=j.sent?tr(L"API sent",L"API 已送出"):j.online?tr(L"Sending",L"送出中"):tr(L"Local scan",L"本機掃描");
+    return label+L"  "+to_wstring(n)+L"/"+to_wstring(j.total)+L"  ·  Ctrl+J";
+}
 void heading(Color color){
     auto s=signal();
     HealthBadge badge(s.name);
@@ -231,9 +252,15 @@ void heading(Color color){
     float textPad=badge.narrowHeader?22.f:27.f;
     float size=badge.narrowHeader?(!zh() && s.name.size()>=9 && span<94?10.f:11.f):12.f;
     label(s.name,x+textPad,14,span-textPad-4,26,ink,size,true,1);
-    if(live || waiting)label(waiting?tr(L"Needs input",L"等待回覆"):L"Live",x+span+10,14,
-        (live || pages.empty()?width-166:pageX()-6)-x-span-10,26,waiting?0xffcf75:muted,12,true);
-    auto sub=(hover==health || book.tip)?s.why:chapter();
+    W sub=hot?s.why:W{};
+    if(live || waiting){
+        W status=waiting?tr(L"Needs input",L"等待回覆"):tr(L"Live",L"執行中");
+        float room=badge.end-x-span-10;
+        if(room>=(waiting?82.f:43.f))label(status,x+span+10,14,room,26,waiting?0xffcf75:muted,12,true);
+        else if(!hot)sub=status;
+    }else if(!hot && !navigator::state.open)
+        sub=book.run?reviewProgress(*book.run):book.readerNotice;
+    if(sub.empty())sub=chapter();
     if(sub.empty() && !live)sub=advice();
     float w=width-(canReturn()?198:60);
     if((hover==health || book.tip) && !s.basis.empty()){
@@ -260,13 +287,13 @@ W excerpt(W s){
 }
 #include "review_scan.hpp"
 void start(bool full=false){
-    if(book.run || !available())return;
+    if(live || book.run || !available())return;
     if(testing || demo){book.notice=tr(L"Offline demo",L"離線展示");paint();return;}
     auto job=make_shared<Run>();
     int from=!full && missing()?book.covered:0;
     vector<Ref> refs;
     for(int i=from;i<total();i++)refs.push_back(navigator::ref(pages[pageAt(i)]));
-    job->total=int(refs.size());book.notice.clear();book.retry=false;
+    job->total=int(refs.size());book.notice.clear();book.readerNotice.clear();book.retry=false;
     if(!SetTimer(window,8,50,nullptr))return;
     book.run=job;
     auto e=source;
@@ -288,9 +315,24 @@ void commit(J result,int first,int last){
     refresh();save();
 }
 void detail(int tab);
+bool showReviewResult(){
+    return navigator::state.open && !navigator::state.sliding && !hiddenForSettings &&
+        !closing && !loading && (!window || GetForegroundWindow()==window);
+}
 void resultPage(W message={}){
-    book.run.reset();KillTimer(window,8);
-    book.tip=true;book.focusAction=2;hover=0;book.feedback=move(message);
+    bool handoff=book.run && book.run->handoff;
+    book.run.reset();
+    if(window)KillTimer(window,8);
+    if(!showReviewResult()){
+        // Never replace a reply, its selection, or an open search with a modal.
+        if(!message.empty())book.notice=message;
+        book.readerNotice=!message.empty()?tr(L"Review stopped · Ctrl+J",L"分析停止 · Ctrl+J 查看原因"):
+            handoff?tr(L"Handoff ready · Ctrl+J",L"交接就緒 · Ctrl+J 查看"):
+                    tr(L"Review ready · Ctrl+J",L"整理完成 · Ctrl+J 查看");
+    }else if(handoff && message.empty())detail(workAI::handoffTab);
+    else{
+        book.tip=true;book.focusAction=2;hover=0;book.feedback=move(message);
+    }
     paint();
 }
 double price(const Run &j,int i){
@@ -304,6 +346,10 @@ bool budget(const Run &j,int i){
     return assist::fits(remaining,p) && j.billed+remaining<=assist::limits[p.once]+1e-9;
 }
 void next(shared_ptr<Run> j){
+    if(!currentRun(j))return;
+    if(!sameSources(j->batches[j->progress])){
+        resultPage(tr(L"Conversation changed · stopped",L"對話紀錄異動，已停止分析"));return;
+    }
     if(!budget(*j,j->progress)){
         resultPage(tr(L"Estimate exceeds limit · Settings",L"預估超出上限，請查看設定"));return;
     }
@@ -330,7 +376,7 @@ void next(shared_ptr<Run> j){
         Failure why=Failure::None;
         atomic<bool> batchSent{};
         try{
-            if(!j->stop && ticket==j->version){
+            if(!j->stop && running){
                 result=workAI::send(*j->token,move(payload),&batchSent,&usage,-1,&why,&j->sent);
                 if(why==Failure::None){
                     const auto &b=j->batches[i];
@@ -352,9 +398,12 @@ void next(shared_ptr<Run> j){
                 if(!assist::write(p) && charge>held)assist::prefs.used=p.used;
             }
             j->billed+=charge;
-            if(j!=book.run || j->stop || ticket!=j->version)return;
+            if(!currentRun(j))return;
             j->stage=Stage::Verify;
             auto &b=j->batches[i];
+            if(!sameSources(b)){
+                resultPage(tr(L"Conversation changed · stopped",L"對話紀錄異動，已停止分析"));return;
+            }
             if(why!=workAI::Failure::None || !workAI::valid(result,b.first,b.last())){
                 book.retry=true;
                 book.notice=L"#"+to_wstring(b.first)+L"–"+to_wstring(b.last())+L" · "+workAI::describe(why,err);
@@ -364,10 +413,8 @@ void next(shared_ptr<Run> j){
                 commit(move(result),b.first,b.last());
                 if(++j->progress<j->total)next(j);
                 else{
-                    book.run.reset();KillTimer(window,8);
                     j->token.reset();
-                    if(j->handoff && navigator::state.open)detail(workAI::handoffTab);
-                    else resultPage();
+                    resultPage();
                 }
             }
             paint();
@@ -380,26 +427,35 @@ void cancel(){
         book.run->stop=true;
     }
     book.run.reset();
+    book.readerNotice.clear();
     if(window)KillTimer(window,8);
     paint();
 }
 void tick(){
     auto j=book.run;
-    if(!j || ticket!=j->version || closing){cancel();return;}
-    if(!j->online && j->done && navigator::state.open){
-        KillTimer(window,8);
+    if(!j)return;
+    if(!currentRun(j)){cancel();return;}
+    if(!j->online && j->done){
         if(!j->error.empty() || j->batches.empty()){
-            book.notice=tr(L"Read failed · free",L"讀取失敗，未送出");cancel();return;
+            book.notice=tr(L"Read failed · free",L"讀取失敗，未送出");
+            if(showReviewResult())cancel();else resultPage(book.notice);
+            return;
         }
         if(j->automatic){
             auto token=assist::key();
             if(!assist::prefs.automatic || !token->ok()){resultPage(tr(L"Check API settings",L"請檢查 API 設定"));return;}
             j->token=move(token);j->total=int(j->batches.size());j->progress=0;
             j->online=true;
-            if(!SetTimer(window,8,50,nullptr)){cancel();return;}
             next(j);
-        }else{j->stage=Stage::Confirm;preview();}
+        }else{
+            j->stage=Stage::Confirm;
+            if(showReviewResult()){KillTimer(window,8);preview();return;}
+        }
     }
     if(navigator::state.open)paint();
+    else if(currentRun(j)){
+        auto status=reviewProgress(*j);
+        if(status!=book.readerNotice){book.readerNotice=move(status);paint();}
+    }
 }
 } // namespace flow

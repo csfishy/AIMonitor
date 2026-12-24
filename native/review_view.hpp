@@ -36,8 +36,15 @@ void draw(Color color){
         rect(x,y,w,34,11,color,hover==id?.26f:selected?.19f:.09f);
         label(name,x,y,w,34,color,13,true,1);
     };
-    if(!book.ai || j){
+    if(!book.ai || j || live){
         navigator::draw(color);
+    }
+    if(!j)book.readerNotice.clear();
+    if(live){
+        label(tr(L"AI review is available when this task ends.",L"這項任務完成後即可使用 AI 整理。"),
+              30,height-49,width-201,34,muted,13);
+        button(toggle,width-163,height-49,135,tr(L"Close   Esc",L"返回訊息   Esc"));
+        return;
     }
     if(j){
         bool sent=j->sent.load();
@@ -127,9 +134,11 @@ void draw(Color color){
     for(int i=0;i<3;i++)button(ids[i],bar.rest+i*bar.step,height-49,bar.step-5,names[i]);
 }
 int hit(float x,float y){
-    if(y>=12 && y<=41 && (live || pages.empty() || x<pageX()) && HealthBadge(signal().name).contains(x,y))return health;
+    if(y>=12 && y<=41 && HealthBadge(signal().name).contains(x,y))return health;
     if(!navigator::state.open)return 0;
-    if(book.run && y>=96)return y>=height-60 && y<=height-26 && x>=width-152 && x<=width-37?organize:69;
+    // The local list stays interactive above the progress panel.
+    if(book.run)return y>=height-60 && y<=height-26 && x>=width-152 && x<=width-37?organize:0;
+    if(live)return y>=height-49 && y<=height-15 && x>=width-163 && x<=width-28?toggle:0;
     if(y>=height-52 && y<=height-12)return Footer{}.hit(x);
     if(!book.covered)return 0;
     if(y>=103 && y<=137 && x>=width-122 && x<=width-27)return mode;
@@ -141,8 +150,7 @@ int hit(float x,float y){
 }
 bool keypress(WPARAM k){
     if(k==VK_ESCAPE)return false;
-    if(book.run)return true;
-    if(!book.ai)return false;
+    if(live || book.run || !book.ai)return false;
     if(k==VK_RETURN)activate(book.cursor);
     else if(k==VK_HOME)moveTo(0);
     else if(k==VK_END)moveTo(int(book.list.size()));
