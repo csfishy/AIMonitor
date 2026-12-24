@@ -255,29 +255,6 @@ bool visibleInCreator(const View &v, int id) {
         return v.detail != 0 && !v.guide.active();
     return true;
 }
-// Keep the IME, selection and native scrolling of multiline edits. Hide the
-// empty track when all wrapped lines fit in the current formatting rectangle.
-void updateScroll(HWND edit) {
-    RECT box{};
-    SendMessageW(edit, EM_GETRECT, 0, LPARAM(&box));
-    auto font = HFONT(SendMessageW(edit, WM_GETFONT, 0, 0));
-    if (!font || box.bottom <= box.top)
-        return;
-    auto dc = GetDC(edit);
-    if (!dc)
-        return;
-    auto old = SelectObject(dc, font);
-    TEXTMETRICW metric{};
-    GetTextMetricsW(dc, &metric);
-    SelectObject(dc, old);
-    ReleaseDC(edit, dc);
-    if (metric.tmHeight <= 0)
-        return;
-    auto lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
-    bool overflow = lines > (box.bottom - box.top) / metric.tmHeight;
-    if (overflow != bool(GetWindowLongPtrW(edit, GWL_STYLE) & WS_VSCROLL))
-        ShowScrollBar(edit, SB_VERT, overflow);
-}
 void layout(HWND w, View &v) {
     RECT r{};
     auto parent = GetParent(w);
@@ -344,8 +321,6 @@ void layout(HWND w, View &v) {
         if (old)
             DeleteObject(old);
     }
-    for (int id : {320, 321})
-        updateScroll(GetDlgItem(w, id));
     RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 Color providerColor(int who) {
@@ -628,8 +603,6 @@ LRESULT CALLBACK notesHint(HWND edit, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DW
         InvalidateRect(edit, nullptr, TRUE);
     }
     auto result = DefSubclassProc(edit, m, wp, lp);
-    if (m == WM_SETTEXT)
-        updateScroll(edit);
     if ((m == WM_PAINT || m == WM_PRINTCLIENT) && v.imageMode && !v.composing && !GetWindowTextLengthW(edit)) {
         auto dc = m == WM_PRINTCLIENT ? HDC(wp) : GetDC(edit);
         if (dc) {
@@ -851,8 +824,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (v->detail == 1)
             text = compose(w, true);
         SetDlgItemTextW(w, 321, text.c_str());
-        if (v->detail)
-            updateScroll(GetDlgItem(w, 321));
     };
     auto put = [&](int i, W s) {
         if (i == 321) {
@@ -861,8 +832,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             InvalidateRect(w, nullptr, FALSE);
         }
         SetDlgItemTextW(w, i, s.c_str());
-        if (i == 321)
-            updateScroll(GetDlgItem(w, i));
     };
     try {
         if (m == WM_INITDIALOG || (m == languageChanged && v && v->ready)) {
@@ -874,6 +843,11 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
                 for (int j = 302; j <= 323; j++)
                     if (j <= 311 || j >= 322)
                         SetWindowSubclass(GetDlgItem(w, j), control, 1, DWORD_PTR(v));
+                for (int id : {320, 321})
+                    require(editRail::attach(GetDlgItem(w, id), [](HWND edit) {
+                        auto pageView = view(GetParent(edit));
+                        return editRail::Style{pageView ? pageView->scale : 1.f, ui::colors.field, ui::colors.accent};
+                    }), "Cannot initialize creator scroll track");
                 SendDlgItemMessageW(w, 321, EM_SETLIMITTEXT, 131072, 0);
                 SetWindowSubclass(GetDlgItem(w, 320), notesHint, 1, DWORD_PTR(v));
                 SendDlgItemMessageW(w, 320, EM_SETLIMITTEXT, 2047, 0);
@@ -1200,7 +1174,6 @@ INT_PTR CALLBACK dialog(HWND w, UINT m, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         if (id == 320 && HIWORD(wp) == EN_CHANGE) {
-            updateScroll(GetDlgItem(w, 320));
             if (v->imageMode)
                 InvalidateRect(GetDlgItem(w, 320), nullptr, TRUE);
         }

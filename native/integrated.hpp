@@ -1626,7 +1626,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         return 0;
     case WM_MOUSEWHEEL:
-        if(flow::sheet.tab){SendMessageW(flow::sheet.edit,EM_LINESCROLL,0,-3*GET_WHEEL_DELTA_WPARAM(a)/WHEEL_DELTA);return 0;}
+        if(flow::sheet.tab){SendMessageW(flow::sheet.edit,WM_MOUSEWHEEL,a,b);return 0;}
         if(healthUI::open())return 0;
         if(navigator::state.open){
             auto &wheel=navigator::state.wheel;

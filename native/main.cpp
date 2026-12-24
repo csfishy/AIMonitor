@@ -22,6 +22,7 @@ namespace integrated { void close(); }
 #include "tokenbar.hpp"
 #include "draft.hpp"
 #include <optional>
+#include "edit_rail.hpp"
 #include "integrated.hpp"
 #include "pet_menu.hpp"
 #include "bar_menu.hpp"
@@ -686,11 +687,49 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                             inlineAI::preview();
                             test(inlineAI::sheet.edit && GetParent(inlineAI::sheet.edit)==reader &&
                                  GetParent(inlineAI::sheet.secret)==reader && IsWindowVisible(inlineAI::sheet.edit), "Review embeds preview and key in reader");
+                            auto edit=inlineAI::sheet.edit;
+                            auto layout=[&]{return editRail::measure(edit,integrated::dpi);};
+                            test(!(GetWindowLongPtrW(edit,GWL_STYLE)&WS_VSCROLL) && !layout().limit,"Short review hides native and glass tracks");
+                            W sample;
+                            for(int line=0;line<120;++line) sample+=L"Review line\r\n";
+                            inlineAI::sheetText(sample);
+                            auto rail=layout();
+                            SendMessageW(edit,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+                            test(rail.limit>0 && layout().first==3,"Preview wheel moves the glass thumb");
+                            int down=layout().top+2;
+                            SendMessageW(edit,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(rail.x+2,down));
+                            SendMessageW(edit,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(rail.x+2,rail.height));
+                            SendMessageW(edit,WM_LBUTTONUP,0,MAKELPARAM(rail.x+2,rail.height));
+                            test(layout().first==rail.limit && GetCapture()!=edit,"Preview thumb drags to end and releases");
+                            inlineAI::sheetText(sampleRun->batches.front().text);
                             inlineAI::sheetAction(inlineAI::changeModel);
                             test(inlineAI::choice==1 && sampleRun->modelIndex==1 && inlineAI::sheet.bytes>0,"Preview switches to mini without sending");
                             inlineAI::sheetAction(inlineAI::changeModel);
                             inlineAI::leave();
                             test(!inlineAI::sheet.edit && !inlineAI::book.run && !inlineAI::choice,"Review back restores navigator without sending");
+                            for(int tab:{inlineAI::handoffTab,inlineAI::decisionTab}){
+                                if(!inlineAI::beginSheet(tab)){test(false,"Open multiline review field");break;}
+                                edit=inlineAI::sheet.edit;
+                                inlineAI::sheetText(L"冬日小巷市集｜活動網站\r\n\r\n"
+                                    L"已定案\r\n手機版採單欄排版，返回修改時保留資料。\r\n\r\n"
+                                    L"下一步\r\n核對報名確認信與集合路線。\r\n\r\n"+sample);
+                                RECT box{},area{};
+                                SendMessageW(edit,EM_GETRECT,0,LPARAM(&box));
+                                GetClientRect(edit,&area);
+                                auto track=layout();
+                                test(track.limit && box.right<=track.x && !(GetWindowLongPtrW(edit,GWL_STYLE)&WS_VSCROLL),
+                                     "Review text wraps before the glass track");
+                                Surface shot;
+                                shot.resize(area.right,area.bottom);
+                                PrintWindow(edit,shot.dc,0);
+                                GdiFlush();
+                                for(int row=0;row<shot.h;++row)for(int col=0;col<shot.w;++col)
+                                    shot.row(row)[col]|=0xff000000;
+                                saveFile(tab==inlineAI::handoffTab?L"handoff-scroll.png":L"decision-scroll.png",shot.png());
+                                SendMessageW(reader,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);
+                                test(layout().first==3,"Reader forwards wheel to review field");
+                                inlineAI::leave();
+                            }
                             integrated::navigator::show(false);
                             auto &find=integrated::search::state;
                             SendMessageW(reader,WM_KEYDOWN,VK_F3,0);

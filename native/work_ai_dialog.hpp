@@ -83,9 +83,10 @@ bool beginSheet(int tab){
         }
         return h;
     };
-    sheet.edit=make(ES_MULTILINE|ES_WANTRETURN|ES_AUTOVSCROLL|WS_VSCROLL|(tab==decisionTab?ES_READONLY:0),760);
+    sheet.edit=make(ES_MULTILINE|ES_WANTRETURN|ES_AUTOVSCROLL|(tab==decisionTab?ES_READONLY:0),760);
     if(tab==inputTab)sheet.secret=make(ES_PASSWORD|ES_AUTOHSCROLL,761);
-    if(!sheet.edit || (tab==inputTab && !sheet.secret)){
+    if(!sheet.edit || (tab==inputTab && !sheet.secret) ||
+       !editRail::attach(sheet.edit, [](HWND){return editRail::Style{dpi,0x13283c,tokenbar::accent(who)};})){
         closeSheet();book.notice=tr(L"Editor failed",L"無法建立輸入欄");cancel();return false;
     }
     SendMessageW(sheet.edit,EM_SETLIMITTEXT,0,0);

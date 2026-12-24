@@ -2192,7 +2192,9 @@ int selfTest() {
         };
         capture(false);
         auto hasScroll = [&](int id) {
-            return (GetWindowLongPtrW(GetDlgItem(dialog, id), GWL_STYLE) & WS_VSCROLL) != 0;
+            auto edit = GetDlgItem(dialog, id);
+            check(!(GetWindowLongPtrW(edit, GWL_STYLE) & WS_VSCROLL), "No system scrollbar on creator fields");
+            return editRail::measure(edit, creator::view(dialog)->scale).limit > 0;
         };
         wchar_t shortDraft[128]{};
         GetDlgItemTextW(dialog, 320, shortDraft, 128);
