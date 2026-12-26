@@ -53,18 +53,6 @@ inline Life probe(DWORD pid, ULONGLONG created, LL startedMs) {
     return startMatches(c, startedMs) ? Life::Alive : Life::Exited;
 }
 
-// Claude Code rewrites and deletes these files at any time. Reading one must
-// not get in its way, and an entry caught halfway through a write is ignored.
-inline J readEntry(const fs::path &p, size_t size) {
-    Handle file(CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-    S bytes(size, '\0');
-    DWORD n = 0;
-    if (file.h == INVALID_HANDLE_VALUE || !ReadFile(file.h, bytes.data(), DWORD(size), &n, nullptr)) return {};
-    bytes.resize(n);
-    auto j = parse(bytes);
-    return j.is_discarded() ? J() : j;
-}
 // Returns false on directory errors (caller fails closed). A missing directory cannot prove that no CLI is running.
 template <class F> bool scan(F f) {
     if (claudeRoot.empty()) return false;
@@ -79,9 +67,8 @@ template <class F> bool scan(F f) {
         if (p.extension() != L".json") continue;
         if (!it->is_regular_file(e2) || e2) return false;
         if (DWORD pid = stemPid(p)) {
-            const auto size = it->file_size(e2);
-            if (e2 || size > 1024 * 1024) return false;
-            f(pid, readEntry(p, size_t(size)));
+            if (it->file_size(e2) > 1024 * 1024 || e2) return false;
+            f(pid, loadShared(p, 1024 * 1024));
         }
     }
     return !ec && it == end;

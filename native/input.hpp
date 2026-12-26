@@ -179,6 +179,10 @@ void act(Action id) {
         break;
     case HelpC:
     case HelpA:
+        if (id == HelpA && pref.claudeStatusLine) {
+            post(statusLine::setup);
+            break;
+        }
         dialog = id == HelpC ? 2 : 3;
         focus = Docs;
         break;

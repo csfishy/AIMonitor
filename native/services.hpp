@@ -228,6 +228,7 @@ Quota claudeQuota(const J &j) {
     }
     return q;
 }
+#include "claude_statusline.hpp"
 Quota query(int who) {
     Quota q;
     q.error = 1;
@@ -301,15 +302,20 @@ void refresh(int who) {
         return;
     quotaRetry[who].due=0;
     busy[who] = true;
-    thread([who] {
+    const bool statusLineOnly = who && pref.claudeStatusLine;
+    thread([who, statusLineOnly] {
         Quota q;
         q.error = 4;
         try {
-            q = query(who);
+            q = statusLineOnly ? statusLine::read(epoch()) : query(who);
         } catch (...) {
         }
-        post([who, q] {
+        post([who, statusLineOnly, q] {
             busy[who] = false;
+            if (statusLineOnly != (who && pref.claudeStatusLine)) {
+                refresh(who); // The source was switched in the meantime.
+                return;
+            }
             quotaRetry[who].result(q.error,ms());
             onQuota(who, q);
             if(quotaRetry[who].due && host) SetTimer(host,13,1000,nullptr);
@@ -346,7 +352,7 @@ bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
     }
     for (int i = 0; i < 2; ++i) {
         auto &v = q.period[i];
-        if (v.left >= 0) {
+        if (v.left >= 0 && v.state != LimitState::Cached) {
             if (fallback) {
                 v.source = LimitSource::Desktop;
                 v.state = LimitState::Value;
@@ -366,6 +372,9 @@ bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
             v = previous;
             continue;
         }
+        // An older status line report stands in until something newer is known.
+        if (v.left >= 0 && acquired <= v.at)
+            continue;
         bool idle = previous.state == LimitState::Idle ||
                     (previous.state == LimitState::Cached && previous.cachedIdle);
         bool recentIdle = idle && !previous.reset && acquired > 0 && now >= acquired && now - acquired <= 5 * 3600;
