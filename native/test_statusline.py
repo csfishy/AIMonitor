@@ -15,14 +15,14 @@ def session(number):
     return f'{number:08d}-0000-4000-8000-000000000000'
 
 
-def details(number=1, api=0, five=None, week=None, five_reset=SOON, **extra):
-    """What Claude Code passes to the script."""
+def details(number=1, api=0, five=None, week=None, five_reset=SOON, minutes=90, **extra):
+    """What Claude Code passes to the script, for a session that started some minutes ago."""
     limits = {}
     if five is not None:
         limits['five_hour'] = {'used_percentage': five, 'resets_at': five_reset}
     if week is not None:
         limits['seven_day'] = {'used_percentage': week, 'resets_at': NEXT_WEEK}
-    return {'session_id': session(number), 'cwd': 'C:\\Users\\許功蓋', 'cost': {'total_duration_ms': 5, 'total_api_duration_ms': api},
+    return {'session_id': session(number), 'cwd': 'C:\\Users\\許功蓋', 'cost': {'total_duration_ms': minutes * 60000, 'total_api_duration_ms': api},
             'context_window': {'used_percentage': 77}, **({'rate_limits': limits} if limits else {}), **extra}
 
 
@@ -94,6 +94,7 @@ def check_statusline(name, launch):
         assert script.report.read_bytes() == before, 'A reached limit is reported once'
         step('larger plan', details(7, 2600, 20.25, 7, LATER), 'Left: 5h 79% | Week 93%', (20.25, 7))
         step('limit reached before that', details(4, 5900, 62, 100), 'Left: 5h 38% | Week 0%', (20.25, 7))
+        step('new session after a switch to another account', details(10, 900, 3, 2, LATER, minutes=2), 'Left: 5h 97% | Week 98%', (3, 2))
         title = '"session_id":"x" "five_hour":{"used_percentage":1,"resets_at":2} "total_api_duration_ms":5'
         step('misleading title', details(7, 2700, 21, 8, LATER, session_name=title), 'Left: 5h 79% | Week 92%', (21, 8))
         step('indented input', json.dumps(details(7, 2800, 99.6, 99.6, LATER), indent=2), 'Left: 5h 0% | Week 0%', (99.6, 99.6))
