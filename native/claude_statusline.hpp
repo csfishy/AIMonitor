@@ -25,9 +25,9 @@ foreach ($name in 'five_hour', 'seven_day') {
         if ($used -ge 100 -and -not $last.Contains($Matches[0])) { $new = $true }
     }
 }
-# An idle session runs this too when its mode changes or a new conversation starts.
-# It repeats the limits of its last reply, and another session may know newer ones.
-# Every reply adds API time, so a known time means that there was no reply since.
+# An idle session runs this too, for example when its mode changes or its prompt
+# cache expires. It repeats the limits of its last reply, and another session may
+# know newer ones. Every reply adds API time, so a known time means no new reply.
 $replies = @(if ($last -match '"replies":\[([0-9,]+)\]') { $Matches[1] -split ',' })
 if ($text -match '"total_api_duration_ms"\s*:\s*([1-9][0-9]*)' -and $Matches[1] -notin $replies) {
     $replies = @($Matches[1]) + $replies | Select-Object -First 1000

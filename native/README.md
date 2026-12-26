@@ -23,7 +23,7 @@ Drag either horizontal edge of the token bar to resize it. Double-click that edg
 | Symptom | What to try |
 | --- | --- |
 | Missing quota | Open **Setup help** on the provider card. Follow the sign-in instructions, then select **Retry**. |
-| Claude access expired | Open Claude Code in PowerShell and sign in again if prompted. [See fallback behavior](../README.md#recover-claude-quota-readings). |
+| Claude access expired | Open Claude Code in PowerShell and sign in again if prompted. [See fallback behavior](../README.md#recover-claude-quota-readings) or [read the limits from the status line](../README.md#read-claude-limits-from-the-status-line) instead. |
 | A task is missing | Check that the coding client saved a local transcript. General desktop chats show elapsed time only. |
 | No token bar | Turn on **Settings → Token bar → Show token bar**, then use **+** to choose a conversation. |
 | A new character has not appeared | Apply it to the correct provider, dismiss the old companion and start another task. |
