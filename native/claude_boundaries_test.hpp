@@ -41,14 +41,18 @@ struct ClaudeScript {
             r.line(rows[i].dump());
         return events;
     }
+    // What the history scan keeps of the finished transcript.
     static logs::Tasks history(const vector<J> &rows) {
-        logs::Tasks tasks;
-        logs::Reader r;
-        r.claude = true;
-        r.tasks = &tasks;
+        const auto file = fs::absolute(L"claude-boundaries-fixture.jsonl");
+        S lines;
         for (auto &row : rows)
-            r.line(row.dump());
-        return tasks;
+            lines += row.dump() + "\n";
+        saveFile(file, lines);
+        logs::Cached parsed;
+        logs::parseHistoryFile(file, 1, false, parsed);
+        error_code ec;
+        fs::remove(file, ec);
+        return parsed.tasks;
     }
     integrated::Reply read(const vector<J> &rows, S wanted) const {
         integrated::Reply r;
@@ -130,13 +134,8 @@ void testClaudeBoundaries(auto &check) {
         rows.resize(2);
         {
             const LL last = isoTime(str(rows.back(), "timestamp"));
-            const auto file = fs::absolute(L"claude-cut-fixture.jsonl");
-            ofstream(file, ios::binary) << rows[0].dump() << "\n" << rows[1].dump() << "\n";
-            logs::Cached parsed;
-            check(logs::parseHistoryFile(file, 1, false, parsed) && parsed.tasks["u1"].failed && parsed.tasks["u1"].end == last && parsed.tasks["u1"].known,
-                  "History closes a turn that ends on a cut message");
-            error_code ec;
-            fs::remove(file, ec);
+            auto turn = c.history(rows)["u1"];
+            check(turn.failed && turn.end == last && turn.known, "History closes a turn that ends on a cut message");
             logs::Reader reader;
             events.clear();
             reader.claude = reader.live = true;
@@ -185,7 +184,7 @@ void testClaudeBoundaries(auto &check) {
         check(count(events, Abort) == 1 && !count(events, Guide) && events.back().phase == Done && events.back().id == c.key + "u2" &&
                   events.back().task == L"Fix the typo" && events.back().duration < 10000,
               "A resubmitted prompt replaces the cancelled one");
-        check(!tasks["u1"].end && tasks["u2"].end && !tasks["u2"].failed && !c.read(rows, c.key + "u1").match && c.read(rows, {}).prompt == L"Fix the typo",
+        check(tasks.size() == 1 && tasks["u2"].end && !tasks["u2"].failed && !c.read(rows, c.key + "u1").match && c.read(rows, {}).prompt == L"Fix the typo",
               "A cancelled prompt gets no reply and is not a task with unknown usage");
         // The command in between gets no reply, and the next request follows it.
         auto quiet = rows;
@@ -194,7 +193,7 @@ void testClaudeBoundaries(auto &check) {
         quiet[3] = c.ask("b1", "q1", "<command-name>/compact</command-name>");
         quiet.insert(quiet.begin() + 4, c.ask("u2", "b1", "Fix the typo"));
         events = c.live(quiet);
-        check(count(events, Begin) == 2 && count(events, Abort) == 1 && events.back().id == c.key + "u2" && events.back().phase == Done && c.history(quiet).size() == 2 &&
+        check(count(events, Begin) == 2 && count(events, Abort) == 1 && events.back().id == c.key + "u2" && events.back().phase == Done && c.history(quiet).size() == 1 &&
                   !c.read(quiet, c.key + "u1").match && c.read(quiet, {}).prompt == L"Fix the typo",
               "A command without a reply also replaces a cancelled prompt");
         rows.insert(rows.begin() + 1, c.say("a0", "u1", "tool_use", call("Read")));
@@ -257,8 +256,15 @@ void testClaudeBoundaries(auto &check) {
         };
         check(own(c.live(after(held)), Done) && own(c.live(notice(after(held))), Done), "A shell command during a background agent is its own turn");
         events = c.live(notice(after(held, 2)));
-        check(count(events, Begin) == 1 && events.back().id == c.key + "u1" && events.back().phase == Done && events.back().summary == L"The agent finished. All good.",
-              "A shell command without a reply leaves the waiting turn open");
+        auto kept = [&] {
+            return count(events, Begin) == 1 && events.back().id == c.key + "u1" && events.back().phase == Done && events.back().summary == L"The agent finished. All good.";
+        };
+        check(kept(), "A shell command without a reply leaves the waiting turn open");
+        auto desktop = notice(after(held, 2));
+        auto report = find_if(desktop.begin(), desktop.end(), [](auto &row) { return row["uuid"] == "n1"; });
+        *report = c.ask("n1", "o1", "A subagent sent a message. Agent " + task + " reports:", {{"isMeta", true}});
+        events = c.live(desktop);
+        check(kept(), "A report from Claude Desktop does not answer an earlier command");
         auto quiet = held;
         quiet.push_back(c.ask("q1", "a2", note, {{"isMeta", true}}));
         quiet.push_back(shell[0]);
@@ -276,7 +282,11 @@ void testClaudeBoundaries(auto &check) {
         held.push_back(c.ask("u2", "r3", "Also check the tests"));
         held.push_back(c.say("a4", "u2", "end_turn", text("Done")));
         events = c.live(held);
-        check(count(events, Begin) == 1 && count(events, Guide) == 1 && events.back().id == c.key + "u1", "Guidance after an agent reported back stays in its turn");
+        tasks = c.history(held);
+        auto reply = c.read(held, c.key + "u1");
+        check(count(events, Begin) == 1 && count(events, Guide) == 1 && events.back().id == c.key + "u1" && reply.body == L"Done" &&
+                  reply.trail.rows.front().text == L"Running in the background." && tasks.size() == 1 && tasks["u1"].used.total == 44,
+              "Guidance after an agent reported back stays in its turn");
     }
     // Titles are verified against a digest after a restart.
     {

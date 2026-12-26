@@ -531,14 +531,14 @@ struct Reader {
     LL earlySince = 0;
     map<S, LL> cuts, lastAt; // History: cut messages, and the last activity of each turn.
     map<S, LL> cutTurns;     // History: turns whose last message was cut, and when.
+    set<S> unanswered;       // History: turns that were stopped before any reply.
     map<S, S> asked;         // History: the latest prompt that follows each record.
     set<S> quiet;            // Notes that the command after each of them gets no reply.
     set<S> agentCalls, waitingAgents;
     map<S,set<S>> seedCalls;
-    // Seed only. Commands a turn left running, and turns whose reply had ended
-    // but which such a command's notice has since continued.
+    // Seed only. Commands and agents a turn left running.
     map<S,set<S>> seedShells, seedCommands, seedAgents;
-    set<S> continued;
+    set<S> continued; // History: turns that work on after a reply had ended them.
     set<S> deliveredGuides;
     bool holding = false;
     LL heldSince = 0;
@@ -1070,18 +1070,23 @@ struct Reader {
             finish(codexEnd(k, str(p, "status")), val(p, "completed_at", at), val(p, "duration_ms", -1));
         }
     }
-    // History only: the turn never got a final answer. Without any reply it stays
-    // open, so a cancelled prompt is not counted as a task with unknown usage.
+    // History only: the turn never got a final answer.
     void stopped(const S &id, LL when) {
         auto it = tasks->find(id);
-        if (it == tasks->end() || it->second.end || !it->second.known) return;
+        if (it == tasks->end() || it->second.end) return;
+        if (!it->second.known) unanswered.insert(id);
         it->second.failed = true;
         it->second.end = max(it->second.began, when);
         it->second.waiting = false;
     }
-    // The log ends on a cut message. If Claude Code goes on after all, the file
-    // changes and is read again.
-    void closeCuts() {
+    // History only: the log ends here.
+    void settle() {
+        // A prompt cancelled before any reply is not a task. Its unknown usage
+        // would turn the totals of the conversation into lower bounds.
+        for (auto &id : unanswered)
+            if (auto it = tasks->find(id); it != tasks->end() && !it->second.known) tasks->erase(it);
+        // Nothing continued the last message. If Claude Code goes on after all,
+        // the file changes and is read again.
         for (auto &[id, when] : cutTurns) stopped(id, when);
     }
     void anthropic(const J &r, const S &type, LL at) {
@@ -1151,6 +1156,11 @@ struct Reader {
             if (typed && text.empty() && c.is_array() && !c.empty())
                 text = L"Attachment";
             const bool request = !text.empty() && !interruption(text) && !injected(text) && !(command(text) && quiet.contains(parent));
+            // Two prompts after the same record: Esc cancelled the first one before
+            // any reply, or the conversation was rewound. A command without a reply
+            // replaces it in the same way.
+            if (auto it = asked.find(parent); it != asked.end() && it->second != uuid && (request || quiet.contains(uuid)))
+                stopped(it->second, lastAt[it->second]);
             // A request right after a cut message: nothing continued it.
             auto unfinished = cuts.find(parent);
             const bool abandoned = unfinished != cuts.end() && request;
@@ -1169,18 +1179,13 @@ struct Reader {
                         t.end = at;
                         t.waiting = false;
                     }
-                } else if (request && inLoop && !group.empty() &&
-                           tasks->contains(group) && !tasks->at(group).end) {
+                } else if (request && inLoop && !group.empty() && tasks->contains(group) &&
+                           (!tasks->at(group).end || continued.contains(group))) {
                     prompt = true;
                     looping.insert(uuid);
                 } else if (request) {
                     prompt = true;
-                    group = uuid;
-                    // Two prompts after the same record: Esc cancelled the first
-                    // one before any reply, or the conversation was rewound.
-                    auto &latest = asked[parent];
-                    if (latest != uuid) stopped(latest, lastAt[latest]);
-                    latest = uuid;
+                    group = asked[parent] = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
                     t.prompt = commandPrompt(text);
@@ -1221,8 +1226,10 @@ struct Reader {
                     if (t.failed || stop == "end_turn" || stop == "stop_sequence") {
                         t.end = at;
                         continued.erase(group);
-                    } else
+                    } else {
                         looping.insert(uuid); // a non-terminal assistant record continues the turn
+                        if (t.end) continued.insert(group);
+                    }
                     if (claudeCut(r, stop)) cuts[uuid] = cutTurns[group] = at;
                     else cutTurns.erase(group);
                 }
@@ -1320,6 +1327,7 @@ struct Reader {
                     } else
                         ++it;
                 if (reported) {
+                    pending.clear();
                     send(Work);
                     return;
                 }
@@ -1789,7 +1797,8 @@ bool parseHistoryFile(const fs::path &file, int who, bool side, Cached &next) {
     }
     if (!scanFile(file, r))
         return false;
-    r.closeCuts();
+    if (who)
+        r.settle();
     if (side) {
         auto &b = next.billing;
         b.session = utf(subagentOwner(file).filename().wstring());

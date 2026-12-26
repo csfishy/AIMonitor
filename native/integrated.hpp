@@ -106,8 +106,9 @@ struct Reply {
     S quiet; // The note before a command that gets no reply (see logs::quietNote).
     void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; carry.clear(); cut = false; }
     // Commands the current or last finished turn left running. Their notice
-    // reopens that turn, unless a new request came first. alias: the turn that
-    // a wanted assistant record turned out to belong to.
+    // reopens that turn, unless a new request came first. reopened: the active
+    // turn works on after its result. alias: the turn that a wanted assistant
+    // record turned out to belong to.
     set<S> shells, commands;
     S lastTurn, alias;
     W lastPrompt;
@@ -238,6 +239,8 @@ struct Reply {
                     if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
                     else if (logs::shellCall(b)) shells.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
+                // The background agent reported back, and the turn goes on.
+                if (holding) { holding = false; reopened = true; }
                 // Older versions log the first lines of a message before its stop
                 // reason is known, so the cut text may still belong to the answer.
                 if (!carry.empty() && stop.empty() && !logs::has(content,"tool_use")) return;
