@@ -24,7 +24,7 @@ void testStatusLine(auto &check) {
     }
     {
         const LL later = now + statusLine::current;
-        const auto stale = statusLine::quota(report(now - minute, both), later);
+        const Quota stale = statusLine::quota(report(now - minute, both), later); // MSVC 19.50 cannot deduce auto here.
         check(stale.error == 5 && stale.period[0].state == LimitState::Cached && stale.period[0].at == now - minute &&
                   stale.period[0].left == 76 && !freshPeriod(stale.period[0], later),
               "An old status line report is shown as cached");
