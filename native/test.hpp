@@ -1007,6 +1007,7 @@ void testTide(auto &check) {
 #include "claude_continuation_test.hpp"
 #include "claude_boundaries_test.hpp"
 #include "claude_registry_test.hpp"
+#include "claude_branches_test.hpp"
 #include "context_claude_test.hpp"
 int selfTest() {
     ofstream report("selftest.txt");
@@ -1233,6 +1234,7 @@ int selfTest() {
     testClaudeContinuation(check);
     testClaudeBoundaries(check);
     testClaudeRegistry(check);
+    testClaudeBranches(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
     check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==

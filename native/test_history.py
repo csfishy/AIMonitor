@@ -138,10 +138,54 @@ def check_history(app=APP):
         child['agentId'] = agent
         write_log(cl / session / 'subagents' / f'agent-{agent}.jsonl', timed([child], 33))
 
+        # Case C: a workflow keeps its helpers one folder deeper. Another turn
+        # runs in the meantime, so only the run ID links them to their own.
+        session = str(UUID(int=5))
+        run = 'wf_0123abcd-e45'
+        write_log(cl / f'{session}.jsonl', timed([
+            claude('user', 'uC', content='Case C'),
+            claude('assistant', 'w1', 'uC', id='msgC1', stop_reason='tool_use',
+                   content=[{'type': 'tool_use', 'id': 'call-flow', 'name': 'Workflow'}],
+                   usage={'input_tokens': 100, 'output_tokens': 10}),
+            {**claude('user', 'w2', 'w1', content=[{'type': 'tool_result', 'tool_use_id': 'call-flow'}]),
+             'toolUseResult': {'status': 'async_launched', 'taskType': 'local_workflow',
+                               'taskId': 'w349n2ada', 'runId': run}},
+            claude('assistant', 'w3', 'w2', id='msgC2', stop_reason='end_turn', content='Running',
+                   usage={'input_tokens': 100, 'output_tokens': 20}),
+            claude('user', 'uC2', 'w3', content='Meanwhile'),
+            claude('assistant', 'w4', 'uC2', id='msgC3', stop_reason='end_turn', content='Sure',
+                   usage={'input_tokens': 200, 'output_tokens': 1}),
+        ], 40))
+        helper = {**claude('assistant', 'f1', id='flow-msg', stop_reason='end_turn',
+                           usage={'input_tokens': 1000, 'output_tokens': 7}),
+                  'isSidechain': True, 'agentId': 'a5b6c7d8e9f0'}
+        folder = cl / session / 'subagents' / 'workflows' / run
+        write_log(folder / 'agent-a5b6c7d8e9f0.jsonl', timed([helper], 44))
+        write_log(folder / 'journal.jsonl', [{'type': 'result', 'agentId': 'a5b6c7d8e9f0'}])
+
+        # Case D: a branch repeats the earlier records under a new session ID.
+        # The shared turn is listed and charged once.
+        session = str(UUID(int=6))
+        shared = timed([
+            claude('user', 'uD', content='Case D'),
+            claude('assistant', 'd1', 'uD', id='msgD', stop_reason='end_turn', content='First',
+                   usage={'input_tokens': 300, 'output_tokens': 3}),
+        ], 50)
+        write_log(cl / f'{session}.jsonl', shared)
+        source, session = session, str(UUID(int=7))
+        copies = [{**row, 'sessionId': session, 'forkedFrom': {'sessionId': source, 'messageUuid': row['uuid']}}
+                  for row in shared]
+        write_log(cl / f'{session}.jsonl', [*copies, *timed([
+            claude('user', 'uD2', 'd1', content='On the branch'),
+            claude('assistant', 'd2', 'uD2', id='msgD2', stop_reason='end_turn', content='Second',
+                   usage={'input_tokens': 400, 'output_tokens': 4}),
+        ], 52)])
+
         subprocess.run([app, '--scan-check'], cwd=root, env=env, timeout=45, check=True)
         results = (root / 'scan.txt').read_text().splitlines()
         expected = [{now + 11: 29, now + 21: -1, now + 31: 4, now + 41: 5, now + 61: 12},
-                    {now + 5: 23, now + 14: 32, now + 22: 67113, now + 36: 247470}]
+                    {now + 5: 23, now + 14: 32, now + 22: 67113, now + 36: 247470,
+                     now + 43: 1237, now + 45: 201, now + 51: 303, now + 53: 404}]
         for index, turns in enumerate(expected):
             actual = (root / f'scan{index}.txt').read_text().splitlines()
             want = sorted(f'{at} {amount}' for at, amount in turns.items())

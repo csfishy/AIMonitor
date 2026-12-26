@@ -356,6 +356,7 @@ struct LedgerIndex {
 LedgerIndex ledgerIndex[2];
 struct LedgerBuilder {
     map<S, const Billing *> winners;
+    map<S, LL> ages; // Creation time of each winner's file.
     map<string_view, size_t> repeated;
     set<S> charged;
     LedgerIndex index;
@@ -369,6 +370,26 @@ struct LedgerBuilder {
             origin.conflict |= bill.origin.conflict;
         }
     }
+    // /branch and --fork-session copy whole turns into the new transcript. One
+    // file owns the turn and its cost: the most complete record, or the oldest
+    // file among equals. The other conversations stay listed in its copies.
+    void claim(TaskRow &owner, const TaskRow &row, const Billing &bill, LL created) {
+        auto weight = [](const TaskRow &t) { return tuple(t.end != 0, t.known, t.used.total); };
+        const bool wins = owner.id.empty() || weight(row) > weight(owner) ||
+                          (weight(row) == weight(owner) && created < ages[row.id]);
+        auto copies = move(owner.copies);
+        copies.push_back(wins ? owner.session : row.session);
+        if (wins) {
+            owner = row;
+            winners[row.id] = &bill;
+            ages[row.id] = created;
+        }
+        owner.copies.clear();
+        for (auto &id : copies)
+            if (!id.empty() && sessionKey(id) != sessionKey(owner.session) &&
+                none_of(owner.copies.begin(), owner.copies.end(), [&](auto &other) { return sessionKey(other) == sessionKey(id); }))
+                owner.copies.push_back(move(id));
+    }
     void build(const vector<TaskRow> &history) {
         // A file-local ordinal identifies the owning user turn. Only the
         // winning copy of a prompt UUID contributes its final message costs.
@@ -377,6 +398,8 @@ struct LedgerBuilder {
             const auto &row = history[i];
             if (!row.session.empty())
                 index.sessions[sessionKey(row.session)].push_back(i);
+            for (const auto &id : row.copies)
+                index.sessions[sessionKey(id)].push_back(i);
             if (!repeated.empty() && winners.contains(row.id))
                 owners[winners.at(row.id)][row.sequence] = i;
         }
@@ -491,6 +514,10 @@ struct Reader {
     LL touched = 0;      // Last record of the running turn, for turns cut off without an event.
     bool cut = false;    // Its last message stopped early and has not been continued yet.
     optional<S> askedUnder; // The record its prompt follows, until a reply is logged.
+    LL copiedBefore = 0; // Older records in this file were copied from another conversation.
+    bool oldReplies = false; // Such records include a reply, which proves the copy.
+    vector<J> early;         // Such records before any reply, and when the last one arrived.
+    LL earlySince = 0;
     map<S, LL> cuts, lastAt; // History: cut messages, and the last activity of each turn.
     map<S, S> asked;         // History: the latest prompt that follows each record.
     set<S> agentCalls, waitingAgents;
@@ -645,6 +672,11 @@ struct Reader {
     void primeClaude(const S &line) {
         if (line.find("\"uuid\"") == S::npos)
             return;
+        auto r = parse(line);
+        if (r.is_object())
+            prime(r, str(r, "type"), isoTime(str(r, "timestamp")));
+    }
+    void prime(const J &r, const S &type, LL at) {
         if (!seed) {
             seedTasks = make_shared<Tasks>();
             seed = make_shared<Reader>();
@@ -653,9 +685,31 @@ struct Reader {
             seed->tasks = seedTasks.get();
         }
         try {
-            seed->line(line);
+            seed->anthropic(r, type, at);
         } catch (...) {
         }
+    }
+    // /branch and --fork-session start a new transcript with the earlier
+    // records, under their original IDs and times. Those turns were announced
+    // when they ran; here they are only the background of the next one.
+    bool copied(const J &r, LL at) const {
+        return claude && live && !child &&
+               (field(r, "forkedFrom").is_object() || (at > 0 && at < copiedBefore));
+    }
+    // Prompt hooks run before the transcript exists. When they are slow, the
+    // first prompt of a new conversation is older than its file as well. Without
+    // any reply that old it was not copied, so treat it as the new turn it is.
+    void adopt(LL now) {
+        if (early.empty() || now - earlySince < 1000)
+            return;
+        auto records = move(early);
+        early.clear();
+        if (!turn.id.empty())
+            return;
+        seed.reset();
+        seedTasks.reset();
+        for (auto &r : records)
+            anthropic(r, str(r, "type"), isoTime(str(r, "timestamp")));
     }
     // A turn that began before the attach point keeps its prompt UUID, so the
     // pet, the result reader and the history ledger all name the same turn.
@@ -1160,9 +1214,13 @@ struct Reader {
                     for (auto &b : c)
                         if (str(b, "type") == "tool_use" && !str(b, "id").empty())
                             bill->owners["t:" + str(b, "id")] = group;
-                auto agent = str(field(r, "toolUseResult"), "agentId");
+                const auto &launch = field(r, "toolUseResult");
+                auto agent = str(launch, "agentId"), run = str(launch, "runId");
                 if (!agent.empty())
                     bill->owners["a:" + agent] = group;
+                // Workflow helpers name no tool call, but their folder is the run ID.
+                if (!run.empty() && str(launch, "taskType") == "local_workflow")
+                    bill->owners["t:" + run] = group;
             }
             turn.id = ancestry[uuid] = group;
             if (!group.empty() && at && !placeholder) lastAt[group] = max(lastAt[group], at);
@@ -1508,7 +1566,17 @@ struct Reader {
                 hasLast = false;
             return;
         }
-        if (claude)
+        if (copied(r, at)) {
+            prime(r, k, at);
+            if (seed) context = seed->context;
+            oldReplies |= k == "assistant" || field(r, "forkedFrom").is_object();
+            if (oldReplies) {
+                early.clear();
+            } else {
+                early.push_back(move(r));
+                earlySince = ms();
+            }
+        } else if (claude)
             anthropic(r, k, at);
         else if (tasks)
             rollout(r, k, at);
@@ -1603,9 +1671,12 @@ bool scanFile(fs::path path, Reader &r) {
 // safe only for a single possible parent. Never charge ambiguous concurrent turns.
 void mergeChildren(Tasks &all, const map<S, S> &links, const vector<const Billing *> &children, set<S> seen) {
     map<S, vector<const TaskRow *>> sessions;
-    for (auto &[id, t] : all)
+    for (auto &[id, t] : all) {
         if (!t.session.empty())
             sessions[sessionKey(t.session)].push_back(&t);
+        for (auto &copy : t.copies)
+            sessions[sessionKey(copy)].push_back(&t);
+    }
     for (auto child : children) {
         set<S> candidates;
         for (auto k : {"u:" + child->source, "u:" + child->parent, "t:" + child->tool, "a:" + child->agent})
@@ -1626,12 +1697,24 @@ void mergeChildren(Tasks &all, const map<S, S> &links, const vector<const Billin
             continue;
         }
         auto &t = all.at(*candidates.begin());
-        if (!child->session.empty() && sessionKey(child->session) != sessionKey(t.session))
+        const auto home = sessionKey(child->session);
+        if (!home.empty() && home != sessionKey(t.session) &&
+            none_of(t.copies.begin(), t.copies.end(), [&](auto &copy) { return sessionKey(copy) == home; }))
             continue;
         for (auto &[key, cost] : child->messages)
             if (seen.insert(key).second)
                 t.child = t.child + cost;
     }
+}
+// Helper transcripts: <project>/<session>/subagents/agent-*.jsonl, and
+// .../subagents/workflows/<run>/agent-*.jsonl. Returns the <session> folder.
+fs::path subagentOwner(const fs::path &file) {
+    if (!file.filename().wstring().starts_with(L"agent-"))
+        return {};
+    for (auto dir = file.parent_path(); dir.has_relative_path(); dir = dir.parent_path())
+        if (dir.filename() == L"subagents")
+            return dir.parent_path();
+    return {};
 }
 // The only file-derived values reused after a restart are per-file contributions.
 bool parseHistoryFile(const fs::path &file, int who, bool side, Cached &next) {
@@ -1652,7 +1735,10 @@ bool parseHistoryFile(const fs::path &file, int who, bool side, Cached &next) {
         return false;
     if (side) {
         auto &b = next.billing;
-        b.session = utf(file.parent_path().parent_path().filename().wstring());
+        b.session = utf(subagentOwner(file).filename().wstring());
+        auto folder = file.parent_path();
+        if (b.tool.empty() && folder.parent_path().filename() == L"workflows")
+            b.tool = utf(folder.filename().wstring());
         if (b.agent.empty()) {
             auto name = utf(file.filename().wstring());
             if (name.starts_with("agent-"))
@@ -1687,8 +1773,8 @@ void scan(HistoryIndex *isolated = nullptr) {
             int bad = 0;
             auto process = [&](fs::path file) {
                 auto folder = file.parent_path();
-                bool side = who && folder.filename() == L"subagents" &&
-                            folder.parent_path().parent_path().parent_path() == claudeRoot / L"projects";
+                auto owner = who ? subagentOwner(file) : fs::path{};
+                bool side = !owner.empty() && owner.parent_path().parent_path() == claudeRoot / L"projects";
                 if (who && !side && folder.parent_path() != claudeRoot / L"projects")
                     return;
                 Cached *entry = nullptr;
@@ -1712,12 +1798,11 @@ void scan(HistoryIndex *isolated = nullptr) {
                 }
                 for (auto &[id, t] : ref.tasks) {
                     auto &o = all[id];
-                    if (o.id.empty() || (!o.end && t.end) ||
-                        (!!o.end == !!t.end && ((!o.known && t.known) || o.used.total < t.used.total))) {
+                    if (who)
+                        builder.claim(o, t, ref.billing, ref.stamp.created);
+                    else if (o.id.empty() || (!o.end && t.end) ||
+                             (!!o.end == !!t.end && ((!o.known && t.known) || o.used.total < t.used.total)))
                         o = t;
-                        if (who)
-                            builder.winners[id] = &ref.billing;
-                    }
                 }
             };
             auto publish = [&](bool complete = true) {
@@ -1885,6 +1970,9 @@ struct Watch {
     void tail(fs::path p) {
         if (p.extension() != L".jsonl")
             return;
+        // <session>.orphaned-<time>-<suffix>.jsonl: a transcript set aside, not a live one.
+        if (cl && p.filename().wstring().find(L".orphaned-") != W::npos)
+            return;
         error_code ec;
         auto size = fs::file_size(p, ec);
         if (ec) {
@@ -1928,6 +2016,11 @@ struct Watch {
             r.transcript = p;
             if (cl)
                 if (auto id = utf(p.stem().wstring()); nav::uuid(id)) r.contextSession = id;
+            // A transcript that appears while watching starts with its own
+            // first prompt, logged as the file is created. Older records were
+            // copied, or had to wait for a prompt hook: see adopt().
+            if (cl && !r.child && !t.offset && stamped)
+                r.copiedBefore = nav::cl::unixMs(stamp.created) / 1000 - 2;
             r.emit = notify;
             if (t.offset) {
                 t.offset = completePrefix(f, t.offset);
@@ -2079,6 +2172,8 @@ struct Watch {
         }
         if (cl && !testing && ms() >= listDue) {
             listDue = ms() + 1500;
+            for (auto &[path, t] : files)
+                t.reader.adopt(ms());
             checkSessions();
         }
     }

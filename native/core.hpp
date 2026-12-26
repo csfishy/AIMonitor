@@ -391,6 +391,9 @@ struct TaskRow {
     shared_ptr<PromptRef> deferred;
     S creationId;
     bool delegated = false;
+    // Claude only: other conversations that contain a copy of this turn. A
+    // branch starts with the earlier records of the original.
+    vector<S> copies;
     LL durationMs() const {
         if (began <= 0 || end < began || end - began > LLONG_MAX / 1000) return -1;
         return (end - began) * 1000;

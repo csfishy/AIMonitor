@@ -1076,16 +1076,21 @@ void buildPages(const Event &e,const set<S> &ids) {
     pages.clear(); indexNow=0;
     set<S> seen;
     for(auto &t:rows[e.who]) {
-        if(!ids.contains(t.session)||t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
-        S id=e.who?"cl:"+t.session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
+        if(t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
+        // A turn copied into a branch is shown as part of the conversation being
+        // viewed, and is read from that conversation's own transcript.
+        const S *session=ids.contains(t.session)?&t.session:nullptr;
+        for(auto &copy:t.copies) if(!session && ids.contains(copy)) session=&copy;
+        if(!session) continue;
+        S id=e.who?"cl:"+*session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
         if(!seen.insert(id).second) continue;
         LL duration=t.durationMs();
         // Missing timestamps and whole-second ties must not erase a measured turn.
-        const bool same=id==e.id && t.session==e.conversation;
+        const bool same=id==e.id && *session==e.conversation;
         if(same && duration<=0 && e.duration>=0) duration=e.duration;
         auto tokens=t.measured();
         if(same && tokens<0) tokens=e.tokens;
-        pages.push_back({id,t.session,t.prompt,stats(duration,tokens,t.lowerBound()),t.deferred,t.began?t.began:t.end,t.lowerBound()?-1:tokens,t.prompt});
+        pages.push_back({id,*session,t.prompt,stats(duration,tokens,t.lowerBound()),t.deferred,t.began?t.began:t.end,t.lowerBound()?-1:tokens,t.prompt});
     }
 }
 constexpr int pinButton=18, trailButton=19;
