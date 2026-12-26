@@ -61,11 +61,14 @@ if ($stream) {
     $replies = @([regex]::Matches($last, '"([0-9A-Za-z-]*:[0-9]+)"') | ForEach-Object { $_.Groups[1].Value })
     $repeat = -not $reply -or $replies -contains $reply
     # The first report of a session can come from an old reply as well, unless the
-    # session started within the last five minutes.
-    $fresh = $text -match '"total_duration_ms"\s*:\s*([0-9]+)' -and [double]$Matches[1] -lt 300000
-    $current = if ($repeat) { $full -and -not $older } else { $newer -or -not $older -or $fresh -or $last.Contains('"' + $session + ':') }
+    # session started after the last report.
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $started = if ($text -match '"total_duration_ms"\s*:\s*([0-9]+)') { $now - [double]$Matches[1] / 1000 } else { 0 }
+    $current = if ($repeat) { $full -and -not $older } else {
+        $newer -or -not $older -or $started -gt $at -or $last.Contains('"' + $session + ':')
+    }
     if ($current) {
-        $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $at = $now
         $kept = @($limits.Values | ForEach-Object { $_.text }) -join ','
     }
     if (-not $repeat) { $replies = @($reply) + $replies | Select-Object -First 200 }
