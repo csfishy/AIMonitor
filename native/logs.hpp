@@ -1,4 +1,5 @@
 #pragma once
+#include "claude_registry.hpp"
 #include <optional>
 namespace updates {
 S hash(const S &bytes);
@@ -514,6 +515,46 @@ struct Reader {
         finish(Done, at);
         doneKey = resultKey;
     }
+    // What Claude Code's own session list says about this conversation while a
+    // turn is open. It covers what the transcript never records: a closed
+    // terminal, a prompt cancelled before any reply and a permission prompt.
+    nav::cl::Owner owner;
+    nav::cl::Presence listed = nav::cl::Presence::Unknown;
+    LL listedSince = 0;
+    static constexpr LL askAfter = 1000, overAfter = 5000, quietHelpers = 2 * 60 * 1000;
+    // The list and the transcript are written separately, so one answer proves
+    // nothing. Act once it has stayed the same with no new record in between.
+    void presence(const nav::cl::Report &report, LL now) {
+        using nav::cl::Presence;
+        if (!claude || !live || child || !active)
+            return;
+        auto state = report.state;
+        if (state == Presence::Idle && report.since / 1000 < touched)
+            state = Presence::Unknown; // It went idle before this turn's last record.
+        if (state != listed) {
+            listed = state;
+            listedSince = now;
+        }
+        const LL steady = now - listedSince;
+        if (state == Presence::Busy) {
+            if (holding)
+                heldSince = now;
+            if (waiting && approval) {
+                answered();
+                send(Work);
+            }
+        } else if (state == Presence::Waiting) {
+            // AskUserQuestion is logged, and already shown with its question.
+            if (!waiting && steady >= askAfter)
+                ask(J(), {}, true);
+        } else if (state == Presence::Idle && holding) {
+            if (steady >= quietHelpers && now - lastHelperSign() >= quietHelpers) {
+                finish(Done, max(started, touched));
+                doneKey = resultKey;
+            }
+        } else if (state != Presence::Unknown && steady >= overAfter)
+            finish(Abort, max(started, touched));
+    }
     W pendingPrompt; // The readable form of the slash command in pending.
     W result, originalDirectory;
     S entrypoint;
@@ -653,6 +694,8 @@ struct Reader {
         terminal = Detach;
         cut = false;
         askedUnder.reset();
+        owner = {};
+        listed = nav::cl::Presence::Unknown;
         partial = mid;
         started = at;
         shape.clear();
@@ -1135,6 +1178,7 @@ struct Reader {
         const LL previous = touched; // When the running turn was last heard of.
         if (at)
             touched = at;
+        listed = nav::cl::Presence::Unknown;
         // A local prompt delivered inside a CLI tool loop can be represented
         // solely by a queued_command attachment. Queue operations themselves
         // do not prove delivery. Never forward the attachment payload.
@@ -1785,7 +1829,7 @@ struct Watch {
     OVERLAPPED ov{};
     alignas(DWORD) BYTE buf[32768]{};
     map<fs::path, Tail> files;
-    LL since = epoch(), recheck = 0;
+    LL since = epoch(), recheck = 0, listDue = 0;
     bool armed = false;
     function<void(Event)> notify = [generation = scanId.load()](Event e) {
         post([generation, e = move(e)]() mutable {
@@ -1963,6 +2007,39 @@ struct Watch {
                 ++it;
         }
     }
+    // Compare the open Claude turns with Claude Code's own session list. Runs
+    // only while such a turn exists, and never keeps entries between passes.
+    void checkSessions() {
+        namespace cc = nav::cl;
+        vector<pair<S, fs::path>> open;
+        for (auto &[path, t] : files)
+            if (auto &r = t.reader; r.active && r.live && !r.child)
+                open.emplace_back(r.contextSession.empty() ? r.threadId : r.contextSession, path);
+        if (open.empty())
+            return;
+        vector<cc::Listed> list;
+        const bool complete = cc::scan([&](DWORD pid, const J &j) {
+            cc::Listed entry{pid, str(j, "sessionId"), str(j, "status"), val(j, "statusUpdatedAt")};
+            if (val(j, "pid") != LL(pid) || !nav::uuid(entry.session))
+                return;
+            if (any_of(open.begin(), open.end(), [&](auto &o) { return cc::sameId(o.first, entry.session); }) &&
+                cc::probe(pid, 0, val(j, "startedAt")) == cc::Life::Alive)
+                entry.created = nav::processStart(pid);
+            list.push_back(move(entry));
+        });
+        for (auto &[session, path] : open) {
+            // The transcript comes first: it may already hold the end of the turn.
+            tail(path);
+            auto it = files.find(path);
+            if (it == files.end())
+                continue;
+            auto &r = it->second.reader;
+            cc::Report report;
+            if (complete)
+                report = cc::assess(list, session, r.owner, cc::probe(r.owner.pid, r.owner.created, 0));
+            r.presence(report, ms());
+        }
+    }
     void poll() {
         auto resume=resumeGeneration.load();
         if(resume!=observedResume) {
@@ -1999,6 +2076,10 @@ struct Watch {
             rescan();
             for (auto &[path, t] : files)
                 t.reader.expire(ms(), epoch());
+        }
+        if (cl && !testing && ms() >= listDue) {
+            listDue = ms() + 1500;
+            checkSessions();
         }
     }
 };
