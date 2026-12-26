@@ -96,12 +96,14 @@ struct Reply {
     set<S> agentCalls, waitingAgents;
     bool holding{};
     // cut: the last message stopped at the output limit, and Claude Code goes on
-    // by itself. carry: its text so far, until the continuation completes it.
-    W carry;
+    // by itself. carry: the text of such messages, until another one completes
+    // it. lead: the carried text that the result starts with.
+    W carry, lead;
     bool cut{};
     // The record the active prompt follows, until a reply is logged. After Esc
     // the next prompt follows the same record and replaces the cancelled one.
     optional<S> askedUnder;
+    S quiet; // The note before a command that gets no reply (see logs::quietNote).
     void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; carry.clear(); cut = false; }
     // Commands the current or last finished turn left running. Their notice
     // reopens that turn, unless a new request came first. alias: the turn that
@@ -115,7 +117,10 @@ struct Reply {
         auto id = str(m,"id");
         if (id.empty()) id = str(row,"requestId");
         auto uuid = str(row,"uuid");
-        if (id.empty() || id != answerId) { parts.clear(); answerId = id; }
+        if (id.empty() || id != answerId) {
+            if (cut) carry += answer();
+            parts.clear(); answerId = id;
+        }
         auto text = textOnly(field(m,"content"));
         if (text.empty()) return;
         for (auto &p : parts)
@@ -168,17 +173,23 @@ struct Reply {
                     if (erase_if(waitingAgents,[&](const S &agent){ return logs::mentionsAgent(content,agent,flag(row,"isMeta")); }))
                         return;
                 }
-                if (!logs::typedRecord(row,content)) return;
+                const auto parent = str(row,"parentUuid");
+                const bool replaced = !active.empty() && askedUnder == parent;
+                if (logs::quietNote(row,content)) {
+                    quiet = str(row,"uuid");
+                    if (replaced) { active.clear(); release(); }
+                    return;
+                }
+                if (!logs::typedRecord(row,content) || (logs::command(text) && !quiet.empty() && parent == quiet)) return;
                 auto id = "cl:" + session + ":" + str(row,"uuid");
                 if (logs::interruption(text)) {
                     if ((holding || reopened) && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
                     active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release(); forget();
                 }
                 else if (!logs::injected(text)) {
-                    const auto parent = str(row,"parentUuid");
                     // The running turn is over: its message had ended or was cut
                     // for good, or its prompt was cancelled before any reply.
-                    if (holding || cut || (!active.empty() && askedUnder == parent)) { active.clear(); release(); }
+                    if (holding || cut || replaced) { active.clear(); release(); }
                     if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))) {
                         if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); }
                         active = id;
@@ -213,14 +224,13 @@ struct Reply {
             collect(row,m);
             cut = logs::claudeCut(row,stop);
             if (cut && !active.empty()) {
-                if (auto text = answer(); !text.empty()) carry += text;
-                parts.clear(); answerId.clear();
+                building.excludeAnswer(answerId);
                 return;
             }
             // A later line of the message that produced the result (thinking
             // first, text after, both marked end_turn) completes the same result.
             if (active.empty() && match && !doneKey.empty() && answerId == doneKey) {
-                if (auto text = answer(); !text.empty()) body = move(text);
+                if (auto text = answer(); !text.empty()) body = lead + text;
                 return;
             }
             if (!active.empty() && content.is_array())
@@ -228,10 +238,14 @@ struct Reply {
                     if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
                     else if (logs::shellCall(b)) shells.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
+                // Older versions log the first lines of a message before its stop
+                // reason is known, so the cut text may still belong to the answer.
+                if (!carry.empty() && stop.empty() && !logs::has(content,"tool_use")) return;
                 if(!emit && !active.empty() && (target.empty() || active==target)) {
+                    const LL at = isoTime(str(row,"timestamp"));
                     // The cut text led to more work: it is progress, not the answer.
-                    if (!carry.empty()) building.add(isoTime(str(row,"timestamp")),move(carry));
-                    building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
+                    const bool more = building.add(at,move(carry));
+                    building.add(at,more ? answer() : logs::narration(row,true),answerId);
                 }
                 carry.clear();
                 return;
@@ -245,7 +259,8 @@ struct Reply {
                 auto interim = body;
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
-                body.insert(0, exchange(carry, {}));
+                if (answerId.empty() || answerId != doneKey) lead = exchange(carry, {});
+                body.insert(0, lead);
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 building.excludeAnswer(answerId);
                 if (continued) {

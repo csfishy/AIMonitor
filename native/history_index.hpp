@@ -141,9 +141,10 @@ bool decodeFile(const J &record, const fs::path &path, bool claude, Cached &file
 struct HistoryIndex {
     static constexpr auto name = L"history-index.bin";
     // Rebuild contributions recorded before fork ownership and gap handling (2),
-    // before Claude guidance stayed inside its running turn (3), and before
-    // interrupted, cut and shell-mode turns were told apart (4).
-    static constexpr int version = 4;
+    // before Claude guidance stayed inside its running turn (3), before
+    // interrupted, cut and shell-mode turns were told apart (4), and before
+    // logs that end on a cut message closed their turn (5).
+    static constexpr int version = 5;
     static constexpr size_t maxBytes = 64 * 1024 * 1024;
     fs::path path;
     J records = J::object();

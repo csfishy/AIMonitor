@@ -68,6 +68,7 @@ void testClaudeBoundaries(auto &check) {
     auto call = [](S name) { return ClaudeScript::call(move(name)); };
     auto count = [](const vector<Event> &events, Phase phase) { return ClaudeScript::count(events, phase); };
     const J api{{"isApiErrorMessage", true}};
+    const S note = "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>";
     // Resuming an interrupted session first writes a placeholder reply.
     {
         vector<J> rows{c.ask("u1", "", "Refactor"), c.say("a1", "u1", "tool_use", call("Read")),
@@ -107,12 +108,60 @@ void testClaudeBoundaries(auto &check) {
         events = c.live(rows);
         check(count(events, Fail) == 1 && !count(events, Done) && c.history(rows)["u1"].failed && !c.read(rows, c.key + "u1").match,
               "Giving up after the output limit fails the turn once");
+        // One message is logged line by line, each with the same ID and stop reason.
+        rows.back() = c.say("a2", "c1", "end_turn", J::array({{{"type", "thinking"}, {"thinking", ""}}}));
+        rows.push_back(c.say("a3", "a2", "end_turn", text("second half.")));
+        rows.back()["message"]["id"] = "m-a2";
+        // Older versions leave the stop reason out of all but the last line.
+        auto old = rows, more = rows;
+        old[3]["message"]["stop_reason"] = nullptr;
+        more[3] = c.say("a2", "c1", "", text("second half."));
+        more[4]["message"]["content"] = call("Read");
+        more[4]["message"]["stop_reason"] = "tool_use";
+        more.push_back(c.result("r3", "a3", "Read", {{"stdout", "ok"}}));
+        more.push_back(c.say("a4", "r3", "end_turn", text("Finished.")));
+        for (auto &log : {rows, old})
+            check(c.read(log, c.key + "u1").body == L"First half, second half." && c.read(log, {}).body == L"First half, second half.",
+                  "A reply keeps its first part when the rest has several lines");
+        reply = c.read(more, c.key + "u1");
+        check(reply.body == L"Finished." && reply.trail.rows.size() == 2 && reply.trail.rows[0].text == L"First half," && reply.trail.rows[1].text == L"second half.",
+              "Progress after a cut message stays in order");
+        // The log can also end here: the terminal was closed, or an older version stopped.
+        rows.resize(2);
+        {
+            const LL last = isoTime(str(rows.back(), "timestamp"));
+            const auto file = fs::absolute(L"claude-cut-fixture.jsonl");
+            ofstream(file, ios::binary) << rows[0].dump() << "\n" << rows[1].dump() << "\n";
+            logs::Cached parsed;
+            check(logs::parseHistoryFile(file, 1, false, parsed) && parsed.tasks["u1"].failed && parsed.tasks["u1"].end == last && parsed.tasks["u1"].known,
+                  "History closes a turn that ends on a cut message");
+            error_code ec;
+            fs::remove(file, ec);
+            logs::Reader reader;
+            events.clear();
+            reader.claude = reader.live = true;
+            reader.emit = [&](Event e) { events.push_back(move(e)); };
+            for (auto &row : rows)
+                reader.line(row.dump());
+            reader.expire(ms(), last + 60);
+            reader.listed = nav::cl::Presence::Busy;
+            reader.expire(ms(), last + 3600);
+            check(reader.active, "A cut message may take a while to continue");
+            reader.listed = nav::cl::Presence::Unknown;
+            reader.expire(ms(), last + 3600);
+            check(!reader.active && count(events, Fail) == 1 && events.back().duration < 10000, "A cut message that nothing continues fails in the end");
+        }
         // Older versions stopped here and waited for the user.
-        for (bool summary : {false, true}) {
+        for (int between : {0, 1, 2}) {
             rows.resize(2);
             c.clock = isoTime(str(rows.back(), "timestamp")) + 1;
-            if (summary)
+            if (between == 1)
                 rows.push_back(c.record("system", "d1", "a1", J::object(), {{"subtype", "turn_duration"}}));
+            if (between == 2) {
+                rows.push_back(c.ask("q1", "a1", note, {{"isMeta", true}}));
+                rows.push_back(c.ask("l1", "q1", "<command-name>/context</command-name>"));
+                rows.push_back(c.ask("l2", "l1", "<local-command-stdout>2k tokens</local-command-stdout>"));
+            }
             c.clock += 600;
             rows.push_back(c.ask("u2", str(rows.back(), "uuid"), "Something else"));
             rows.push_back(c.say("a2", "u2", "end_turn", text("Other answer")));
@@ -136,9 +185,18 @@ void testClaudeBoundaries(auto &check) {
         check(count(events, Abort) == 1 && !count(events, Guide) && events.back().phase == Done && events.back().id == c.key + "u2" &&
                   events.back().task == L"Fix the typo" && events.back().duration < 10000,
               "A resubmitted prompt replaces the cancelled one");
-        check(tasks["u1"].failed && tasks["u1"].durationMs() < 10000 && !tasks["u2"].failed && !c.read(rows, c.key + "u1").match &&
-                  c.read(rows, {}).prompt == L"Fix the typo",
-              "A reply is never paired with a cancelled prompt");
+        check(!tasks["u1"].end && tasks["u2"].end && !tasks["u2"].failed && !c.read(rows, c.key + "u1").match && c.read(rows, {}).prompt == L"Fix the typo",
+              "A cancelled prompt gets no reply and is not a task with unknown usage");
+        // The command in between gets no reply, and the next request follows it.
+        auto quiet = rows;
+        quiet[2] = c.ask("q1", parent, note, {{"isMeta", true}});
+        quiet.push_back(quiet[3]);
+        quiet[3] = c.ask("b1", "q1", "<command-name>/compact</command-name>");
+        quiet.insert(quiet.begin() + 4, c.ask("u2", "b1", "Fix the typo"));
+        events = c.live(quiet);
+        check(count(events, Begin) == 2 && count(events, Abort) == 1 && events.back().id == c.key + "u2" && events.back().phase == Done && c.history(quiet).size() == 2 &&
+                  !c.read(quiet, c.key + "u1").match && c.read(quiet, {}).prompt == L"Fix the typo",
+              "A command without a reply also replaces a cancelled prompt");
         rows.insert(rows.begin() + 1, c.say("a0", "u1", "tool_use", call("Read")));
         rows[2] = c.result("r0", "a0", "Read", {{"stdout", "ok"}});
         rows[3]["parentUuid"] = "r0";
@@ -159,6 +217,66 @@ void testClaudeBoundaries(auto &check) {
         rows.push_back(c.say("a2", "u2", "end_turn", text("Answer")));
         events = c.live(rows);
         check(events.front().task == L"Real question" && events.back().id == c.key + "u2", "A shell command without a reply does not hide the next request");
+    }
+    // The reply to a command never joins an earlier turn that was only waiting.
+    {
+        const vector<J> shell{c.ask("b1", "", "<bash-input>git status</bash-input>"), c.ask("o1", "b1", "<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"),
+                              c.say("a8", "o1", "end_turn", text("Nothing")), c.say("a9", "a8", "end_turn", text("to commit"))};
+        auto after = [&](vector<J> rows, size_t take = 4) {
+            auto parent = rows.size() == 1 ? str(rows[0], "parentUuid") : str(rows.back(), "uuid");
+            for (size_t i = 0; i < take; ++i)
+                rows.push_back(shell[i]);
+            rows[rows.size() - take]["parentUuid"] = parent.empty() ? J(nullptr) : J(parent);
+            if (take > 3)
+                rows.back()["message"]["id"] = "m-a8";
+            return rows;
+        };
+        auto own = [&](const vector<Event> &events, Phase before) {
+            auto end = find_if(events.begin(), events.end(), [&](auto &e) { return e.phase == before; });
+            auto &last = events.back();
+            return end != events.end() && end->id == c.key + "u1" && count(events, Begin) == 2 && last.id == c.key + "b1" && last.phase == Done &&
+                   last.task == L"! git status" && last.summary == L"Nothing to commit";
+        };
+        check(own(c.live(after({c.ask("u1", "", "Fix the tpyo")})), Abort), "A shell command after Esc is its own turn");
+        vector<J> cut{c.ask("u1", "", "Write it"), c.say("a1", "u1", "max_tokens", text("First half"))};
+        check(own(c.live(after(cut)), Fail), "A shell command after a cut message is its own turn");
+        cut.push_back(c.ask("l1", "a1", "<command-name>/context</command-name>"));
+        cut.push_back(c.ask("l2", "l1", "<local-command-stdout>2k tokens</local-command-stdout>"));
+        cut.push_back(c.say("a2", "l2", "end_turn", text("second half")));
+        auto events = c.live(cut);
+        check(count(events, Begin) == 1 && events.back().phase == Done && events.back().id == c.key + "u1", "A local command does not end a cut turn that continues");
+        const S task = "a5b6c7d8e9f0";
+        vector<J> held{c.ask("u1", "", "Audit"), c.say("a1", "u1", "tool_use", call("Agent")),
+                       c.result("r1", "a1", "Agent", {{"isAsync", true}, {"status", "async_launched"}, {"agentId", task}}), c.say("a2", "r1", "end_turn", text("Running in the background."))};
+        auto notice = [&](vector<J> rows) {
+            rows.push_back(c.notice("n1", str(rows.back(), "uuid"), task));
+            rows.push_back(c.say("a3", "n1", "end_turn", text("The agent finished.")));
+            rows.push_back(c.say("a4", "a3", "end_turn", text("All good.")));
+            rows.back()["message"]["id"] = "m-a3";
+            return rows;
+        };
+        check(own(c.live(after(held)), Done) && own(c.live(notice(after(held))), Done), "A shell command during a background agent is its own turn");
+        events = c.live(notice(after(held, 2)));
+        check(count(events, Begin) == 1 && events.back().id == c.key + "u1" && events.back().phase == Done && events.back().summary == L"The agent finished. All good.",
+              "A shell command without a reply leaves the waiting turn open");
+        auto quiet = held;
+        quiet.push_back(c.ask("q1", "a2", note, {{"isMeta", true}}));
+        quiet.push_back(shell[0]);
+        quiet.back()["parentUuid"] = "q1";
+        quiet.push_back(shell[1]);
+        quiet = notice(quiet);
+        events = c.live(quiet);
+        auto tasks = c.history(quiet);
+        check(count(events, Begin) == 1 && events.back().phase == Done && c.read(quiet, c.key + "u1").body == L"The agent finished.\nAll good." && tasks.size() == 1 &&
+                  tasks["u1"].used.total == 33,
+              "The turn keeps its final reply and usage after such a command");
+        held.push_back(c.notice("n1", "a2", task));
+        held.push_back(c.say("a3", "n1", "tool_use", call("Read")));
+        held.push_back(c.result("r3", "a3", "Read", {{"stdout", "ok"}}));
+        held.push_back(c.ask("u2", "r3", "Also check the tests"));
+        held.push_back(c.say("a4", "u2", "end_turn", text("Done")));
+        events = c.live(held);
+        check(count(events, Begin) == 1 && count(events, Guide) == 1 && events.back().id == c.key + "u1", "Guidance after an agent reported back stays in its turn");
     }
     // Titles are verified against a digest after a restart.
     {
