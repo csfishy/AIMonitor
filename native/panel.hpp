@@ -110,6 +110,9 @@ W status(int i) {
         return tr(L"Rate limited. Try again later.", L"查詢次數過多，請稍後重試。");
     if (q.error == 4)
         return tr(L"Connection failed. Will retry automatically.", L"連線失敗，稍後會自動重試。");
+    if (q.error == 5)
+        return tr(L"No recent limits from the Claude Code status line.",
+                  L"Claude Code 狀態列近期沒有回報額度。");
     if (q.error)
         return tr(L"Quota unavailable. Select Setup help.", L"無法取得額度，請查看設定說明。");
     if (i == 1 && q.persistentMissingFive())

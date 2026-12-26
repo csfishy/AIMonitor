@@ -353,7 +353,8 @@ void testClaudeTurns(auto &check) {
         auto guide = attach(tail,{user("g","r","Check it"),said("b","g","n","end_turn","Done",2)});
         check(guide.size()>=3 && guide[1].phase==Guide && guide.back().id=="cl:s:u" &&
               guide.back().reported.total==8,"First guidance after attach keeps the original prompt and costs");
-        auto failure = attach(tail,{said("b","r","n","refusal","Refused",2)});
+        auto failure = attach(tail,{row("assistant","b","r",R"({"id":"n","model":"<synthetic>","stop_reason":"refusal","content":[{"type":"text","text":"API Error"}]})",
+                                        R"(,"isApiErrorMessage":true)")});
         check(failure.size()>=2 && failure.back().id=="cl:s:u" && failure.back().phase==Fail,
               "First failure after attach ends only the seeded turn");
         auto unseen = attach({tool("n-a1", "n-u1", "nm1", 4), result("n-r1", "n-a1")},
@@ -504,12 +505,9 @@ void testClaudeReplyText(auto &check) {
 // Preview 6.1: final message lines, background agents, Desktop chat completion
 // and mid-turn attach. Synthetic records only; thinking blocks are empty.
 void testClaudePreview61(auto &check) {
-    int second = 0;
+    LL clock = epoch(); // The watcher takes records older than their file for copies.
     auto rec = [&](S session, S type, S uuid, S parent, J message, J extra = J::object()) {
-        char at[40];
-        snprintf(at, sizeof at, "2026-12-20T11:%02d:%02dZ", (second / 60) % 60, second % 60);
-        ++second;
-        J r{{"type", type}, {"uuid", uuid}, {"sessionId", session}, {"timestamp", at}, {"message", move(message)}};
+        J r{{"type", type}, {"uuid", uuid}, {"sessionId", session}, {"timestamp", iso(clock++)}, {"message", move(message)}};
         r["parentUuid"] = parent.empty() ? J(nullptr) : J(parent);
         for (auto &[k, v] : extra.items())
             r[k] = v;
@@ -1004,6 +1002,10 @@ void testTide(auto &check) {
     }
 }
 #include "claude_continuation_test.hpp"
+#include "claude_boundaries_test.hpp"
+#include "claude_registry_test.hpp"
+#include "claude_branches_test.hpp"
+#include "claude_statusline_test.hpp"
 #include "context_claude_test.hpp"
 int selfTest() {
     ofstream report("selftest.txt");
@@ -1228,6 +1230,10 @@ int selfTest() {
     testClaudePreview61(check);
     testClaudeContext(check);
     testClaudeContinuation(check);
+    testClaudeBoundaries(check);
+    testClaudeRegistry(check);
+    testClaudeBranches(check);
+    testStatusLine(check);
     S guid = "12345678-1234-1234-1234-123456789abc";
     const W unified = LR"(C:\Program Files\OpenAI.Codex\app\ChatGPT.exe)";
     check((fs::path(LR"(C:\Program Files\OpenAI.Codex)") / L"app/ChatGPT.exe").make_preferred().wstring() ==

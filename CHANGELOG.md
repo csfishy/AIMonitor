@@ -1,5 +1,17 @@
 # AI Monitor
 
+## Unreleased
+
+- See when Claude Code waits for a permission decision. A companion also stops when its terminal closes, instead of working on forever.
+- Follow Claude Code turns more reliably after an interruption, a canceled prompt, a reply that reached the output limit, or guidance sent while it works. Shell commands started with `!` and slash commands appear the way they were typed.
+- Keep a turn open while its background agents or workflow are still running, and include the tokens of workflow agents.
+- Branching a Claude Code conversation no longer replays earlier notifications or counts the shared turns twice.
+- Recognize more kinds of credentials before an AI review. When one is found, automatic sending stops and the preview opens.
+- Read Claude limits from the Claude Code status line instead of the saved sign-in. This is off by default. Choose **Claude quota source** from the tray menu.
+- Fixed updates that kept failing after the app was closed between a download and its installation.
+
+The local history index is rebuilt once after this update.
+
 ## v0.10.0 · Task companions and Work navigator
 
 - Assign an installed companion to a pinned conversation from the token bar. Change a visible companion in place or return to provider settings.

@@ -190,6 +190,14 @@ void menu() {
         if (!AppendMenuW(h, MF_POPUP, reinterpret_cast<UINT_PTR>(view), tr(L"Tray icon", L"系統匣圖示").c_str()))
             DestroyMenu(view);
     }
+    if (auto source = CreatePopupMenu()) {
+        AppendMenuW(source, MF_STRING, 13, tr(L"Claude Code sign-in", L"Claude Code 登入授權").c_str());
+        AppendMenuW(source, MF_STRING, 14, tr(L"Claude Code status line…", L"Claude Code 狀態列…").c_str());
+        CheckMenuRadioItem(source, 13, 14, pref.claudeStatusLine ? 14 : 13, MF_BYCOMMAND);
+        if (!AppendMenuW(h, MF_POPUP | (demo ? MF_GRAYED : 0), reinterpret_cast<UINT_PTR>(source),
+                         tr(L"Claude quota source", L"Claude 額度來源").c_str()))
+            DestroyMenu(source);
+    }
     AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
     add(4, tr(L"Check for updates", L"檢查更新"), false, demo || updates::busy);
     add(5, tr(L"Automatic update checks", L"自動檢查更新"), pref.autoCheck, demo);
@@ -244,6 +252,14 @@ void menu() {
     case 11:
     case 12:
         setTrayView(i - 10);
+        break;
+    case 13:
+        pref.claudeStatusLine = false;
+        ui::save();
+        refresh(1);
+        break;
+    case 14:
+        statusLine::setup();
         break;
     }
 }
@@ -1605,6 +1621,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
             tokenbar::tick();
             return 0;
         }
+        if (a == 3 && pref.claudeStatusLine && statusLine::changed())
+            refresh(1);
         if (a == 1)
             pollData();
         else if (a == 2)
@@ -1910,6 +1928,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 tokenbar::configure();
             thread(logs::monitor).detach();
             thread(chat::monitor).detach();
+            if (pref.claudeStatusLine)
+                statusLine::install(); // An update may have changed the script.
             pollData();
             manager::portal::startup();
             SetTimer(host, 11, 60000, nullptr);

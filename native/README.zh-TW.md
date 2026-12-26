@@ -118,6 +118,18 @@
 
 若 Codex 或 Claude 卡片顯示「無法取得額度」，請按該卡片的「設定說明」。可以開啟「官方說明」或使用「複製指令」；Codex 請用 ChatGPT 帳號登入 Codex 桌面版或 CLI，Claude 請在 Windows 版 Claude Code 登入訂閱帳號。完成後回到設定說明按「重試」，重新查詢該服務的額度。
 
+### 改讀 Claude Code 狀態列的額度
+
+AI Monitor 預設用 Claude Code 已儲存的登入授權查詢額度，也可以改讀 Claude Code 傳給[狀態列](https://code.claude.com/docs/zh-TW/statusline)的額度。啟用後不會讀取登入權杖，也不會連線查詢用量。
+
+1. 在系統匣圖示按右鍵，選「Claude 額度來源 → Claude Code 狀態列…」，再按「複製設定並啟用」。
+2. 用文字編輯器打開對話框列出的 `settings.json`，將設定貼到最外層的大括號內，並用逗號和其他設定分開。
+3. 在終端機使用 Claude Code。收到回覆後，輸入區下方和 AI Monitor 都會顯示剩餘額度。
+
+這個來源需要 Pro、Max 或 Ultra 訂閱。Claude Desktop 不會執行狀態列，所以只有終端機的對話會更新數值。超過 15 分鐘沒有新回覆時，數值會標示「快取」。這時若 Claude Desktop 的 Code 分頁顯示可辨識的英文用量標示，會改用該數值。
+
+要切換回來，請在同一個選單選「Claude Code 登入授權」。終端機裡的那一行會保留，移除 `statusLine` 設定後才會消失。已有自訂狀態列時請保留原本的設定，並參考[英文說明的範例](../README.md#read-claude-limits-from-the-status-line)，把收到的內容轉給 AI Monitor 的腳本。
+
 ## 體驗精靈互動
 
 1. 先用示範模式觀察兩隻主精靈、迷你精靈、引導紙飛機、完工及音效。把兩隻拖近，確認結果卡可以各自關閉。移入、移出精靈確認瞇眼。保留結果約 45 秒與 2 分鐘觀察提醒。
@@ -130,7 +142,7 @@
 
 ## 資料與更新
 
-一般模式首次啟動會從 `%LOCALAPPDATA%\AiMonitor` 複製已有的面板偏好、額度歷史、通知與更新設定至 `%LOCALAPPDATA%\AiMonitorNative`，缺少的檔案才會複製。開機啟動分開使用目前使用者的 Run 項目 `AIMonitorNative`。程式使用原有 Codex / Claude 登入環境，與原版共用供應商的登入狀態。Claude 到期時會嘗試透過已安裝的 CLI 更新授權。任務內容不會上傳到 GitHub。
+一般模式首次啟動會從 `%LOCALAPPDATA%\AiMonitor` 複製已有的面板偏好、額度歷史、通知與更新設定至 `%LOCALAPPDATA%\AiMonitorNative`，缺少的檔案才會複製。開機啟動分開使用目前使用者的 Run 項目 `AIMonitorNative`。程式使用原有 Codex / Claude 登入環境，與原版共用供應商的登入狀態。Claude 到期時會嘗試透過已安裝的 CLI 更新授權。改讀 Claude Code 狀態列時，不會使用 Claude 的登入授權。任務內容不會上傳到 GitHub。
 
 保留自動及手動檢查 GitHub 發行版本的功能。只接受版本較新的 `AIMonitor-win-x64.exe`，須有相符的大小與 SHA-256，並由使用者選擇安裝。更新需使用可寫入的資料夾。新版成功啟動後，會檢查並清理這次替換的舊執行檔。檔案使用中或無法確認來源時會保留，以免誤刪。尚未以實際的新原生發行版驗證線上替換與重啟。
 
@@ -146,7 +158,7 @@ Start-Process .\bin\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 
 - `--self-test` 使用模擬資料，在目前目錄產生測試報告、面板與精靈預覽 PNG，並測量 1、10、30 隻精靈的離屏繪製時間。數值不代表實際常駐 CPU 使用率。
 - `--smoke-test` 會短暫開啟靜音示範視窗並自行關閉。確認 `smoke.log` 與 `selftest.txt` 最後一行均為 PASS。
-- `python test_history.py` 將 Codex 與 Claude 資料路徑指向暫存目錄，用模擬紀錄驗證分支對話、子任務、取消、重複訊息與用量缺漏。另可分別執行 `python test_packs.py`、`python test_creator.py` 和 `python test_startup.py`。
+- `python test_history.py` 將 Codex 與 Claude 資料路徑指向暫存目錄，用模擬紀錄驗證分支對話、子任務、Workflow、取消、重複訊息與用量缺漏。`python test_statusline.py` 用虛構的對話驗證 Claude Code 狀態列腳本，需要 PowerShell，也會測試已安裝的 Git Bash。另可分別執行 `python test_packs.py`、`python test_creator.py` 和 `python test_startup.py`。
 - 直接執行 `--scan-check` 會讀取本機真實紀錄，輸出 `scan.txt` 及兩份僅含完成時間與 Token 數的清單。請只在私人測試目錄執行，避免散布這些紀錄。
 
 ### 本機測試版封裝

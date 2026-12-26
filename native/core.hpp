@@ -220,6 +220,7 @@ struct Prefs {
     bool light = true, pets = true, sound = true, navigate = true, autoCheck = true;
     bool tokenBar = false, barAutoHide = false, barQuota = false;
     bool syncCodexPins = true, syncClaudeCodePins = false;
+    bool claudeStatusLine = false; // Claude limits come from Claude Code's status line.
     int alpha = 75, lang = 0, limit = 10;
     int trayView = 0; // 0 both, 1 Codex, 2 Claude. Presentation only.
     S notified;
@@ -249,6 +250,7 @@ bool savePrefs() {
                                                           {"BarQuota", pref.barQuota},
                                                           {"SyncCodexPins", pref.syncCodexPins},
                                                           {"SyncClaudeCodePins", pref.syncClaudeCodePins},
+                                                          {"ClaudeStatusLine", pref.claudeStatusLine},
                                                           {"IdleCompanionLimit", pref.limit}}
                                                             .dump()) &&
            saveFile(storage / L"updates.json",
@@ -259,7 +261,7 @@ struct Sample {
     int left;
 };
 enum class LimitState { Unknown, Value, Idle, NotReported, Cached };
-enum class LimitSource { Unknown, Api, Desktop };
+enum class LimitSource { Unknown, Api, Desktop, StatusLine };
 struct Limit {
     int left = -1;
     LL reset = 0;
@@ -330,6 +332,7 @@ void initData(bool galleryDemo) {
     pref.barQuota = flag(j, "BarQuota");
     pref.syncCodexPins = flag(j, "SyncCodexPins", true);
     pref.syncClaudeCodePins = flag(j, "SyncClaudeCodePins");
+    pref.claudeStatusLine = flag(j, "ClaudeStatusLine");
     pref.sound = flag(j, "CompanionSounds", true);
     pref.limit = clamp(int(val(j, "IdleCompanionLimit", 10)), 1, 30);
     auto u = loadJson(storage / L"updates.json");
@@ -391,6 +394,9 @@ struct TaskRow {
     shared_ptr<PromptRef> deferred;
     S creationId;
     bool delegated = false;
+    // Claude only: other conversations that contain a copy of this turn. A
+    // branch starts with the earlier records of the original.
+    vector<S> copies;
     LL durationMs() const {
         if (began <= 0 || end < began || end - began > LLONG_MAX / 1000) return -1;
         return (end - began) * 1000;
@@ -518,6 +524,22 @@ struct Handle {
     }
     ~Handle() { close(); }
 };
+// For a small file that another program rewrites or deletes at any time. Reading
+// it must not get in the way, and a half-written file is the same as none.
+J loadShared(const fs::path &p, size_t limit) {
+    Handle file(CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    LARGE_INTEGER size{};
+    if (file.h == INVALID_HANDLE_VALUE || !GetFileSizeEx(file.h, &size) || size.QuadPart > LL(limit))
+        return {};
+    S bytes(size_t(size.QuadPart), '\0');
+    DWORD n = 0;
+    if (!ReadFile(file.h, bytes.data(), DWORD(bytes.size()), &n, nullptr))
+        return {};
+    bytes.resize(n);
+    auto j = parse(bytes);
+    return j.is_discarded() ? J() : j;
+}
 struct Resource {
     BYTE *data;
     DWORD size;

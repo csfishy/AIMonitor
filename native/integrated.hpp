@@ -95,10 +95,20 @@ struct Reply {
     S doneKey;
     set<S> agentCalls, waitingAgents;
     bool holding{};
-    void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; }
+    // cut: the last message stopped at the output limit, and Claude Code goes on
+    // by itself. carry: the text of such messages, until another one completes
+    // it. lead: the carried text that the result starts with.
+    W carry, lead;
+    bool cut{};
+    // The record the active prompt follows, until a reply is logged. After Esc
+    // the next prompt follows the same record and replaces the cancelled one.
+    optional<S> askedUnder;
+    S quiet; // The note before a command that gets no reply (see logs::quietNote).
+    void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; carry.clear(); cut = false; }
     // Commands the current or last finished turn left running. Their notice
-    // reopens that turn, unless a new request came first. alias: the turn that
-    // a wanted assistant record turned out to belong to.
+    // reopens that turn, unless a new request came first. reopened: the active
+    // turn works on after its result. alias: the turn that a wanted assistant
+    // record turned out to belong to.
     set<S> shells, commands;
     S lastTurn, alias;
     W lastPrompt;
@@ -108,7 +118,10 @@ struct Reply {
         auto id = str(m,"id");
         if (id.empty()) id = str(row,"requestId");
         auto uuid = str(row,"uuid");
-        if (id.empty() || id != answerId) { parts.clear(); answerId = id; }
+        if (id.empty() || id != answerId) {
+            if (cut) carry += answer();
+            parts.clear(); answerId = id;
+        }
         auto text = textOnly(field(m,"content"));
         if (text.empty()) return;
         for (auto &p : parts)
@@ -161,18 +174,27 @@ struct Reply {
                     if (erase_if(waitingAgents,[&](const S &agent){ return logs::mentionsAgent(content,agent,flag(row,"isMeta")); }))
                         return;
                 }
-                if (!logs::typedRecord(row,content)) return;
+                const auto parent = str(row,"parentUuid");
+                const bool replaced = !active.empty() && askedUnder == parent;
+                if (logs::quietNote(row,content)) {
+                    quiet = str(row,"uuid");
+                    if (replaced) { active.clear(); release(); }
+                    return;
+                }
+                if (!logs::typedRecord(row,content) || (logs::command(text) && !quiet.empty() && parent == quiet)) return;
                 auto id = "cl:" + session + ":" + str(row,"uuid");
                 if (logs::interruption(text)) {
                     if ((holding || reopened) && resultId == active) { match=false; body.clear(); trail={}; resultId.clear(); }
                     active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release(); forget();
                 }
                 else if (!logs::injected(text)) {
-                    // The held turn's message had ended; a new request is a new turn.
-                    if (holding) { active.clear(); release(); }
+                    // The running turn is over: its message had ended or was cut
+                    // for good, or its prompt was cancelled before any reply.
+                    if (holding || cut || replaced) { active.clear(); release(); }
                     if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))) {
                         if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); }
                         active = id;
+                        askedUnder = parent;
                         pendingPrompt = logs::commandPrompt(textOnly(content));
                     }
                 }
@@ -189,6 +211,11 @@ struct Reply {
             }
             const S &target = alias.empty() ? wanted : alias;
             auto stop = str(m,"stop_reason");
+            askedUnder.reset();
+            // Written when an interrupted session is resumed. Not a reply.
+            if (logs::claudePlaceholder(row)) {
+                active.clear(); building={}; pendingPrompt.clear(); parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); return;
+            }
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
             if (logs::claudeFailure(row,stop)) {
@@ -196,10 +223,15 @@ struct Reply {
                 active.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); return;
             }
             collect(row,m);
+            cut = logs::claudeCut(row,stop);
+            if (cut && !active.empty()) {
+                building.excludeAnswer(answerId);
+                return;
+            }
             // A later line of the message that produced the result (thinking
             // first, text after, both marked end_turn) completes the same result.
             if (active.empty() && match && !doneKey.empty() && answerId == doneKey) {
-                if (auto text = answer(); !text.empty()) body = move(text);
+                if (auto text = answer(); !text.empty()) body = lead + text;
                 return;
             }
             if (!active.empty() && content.is_array())
@@ -207,8 +239,18 @@ struct Reply {
                     if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
                     else if (logs::shellCall(b)) shells.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
-                if(!emit && !active.empty() && (target.empty() || active==target))
-                    building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
+                // The background agent reported back, and the turn goes on.
+                if (holding) { holding = false; reopened = true; }
+                // Older versions log the first lines of a message before its stop
+                // reason is known, so the cut text may still belong to the answer.
+                if (!carry.empty() && stop.empty() && !logs::has(content,"tool_use")) return;
+                if(!emit && !active.empty() && (target.empty() || active==target)) {
+                    const LL at = isoTime(str(row,"timestamp"));
+                    // The cut text led to more work: it is progress, not the answer.
+                    const bool more = building.add(at,move(carry));
+                    building.add(at,more ? answer() : logs::narration(row,true),answerId);
+                }
+                carry.clear();
                 return;
             }
             if (target.empty() || active == target) {
@@ -220,6 +262,8 @@ struct Reply {
                 auto interim = body;
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
+                if (answerId.empty() || answerId != doneKey) lead = exchange(carry, {});
+                body.insert(0, lead);
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 building.excludeAnswer(answerId);
                 if (continued) {
@@ -406,7 +450,7 @@ bool claudeRelevant(const S &line, const S &session) {
     if (line.find("\"toolUseResult\"") == S::npos) return true;
     // The launch record of a background command is short; see launchedCommand.
     if (line.size() < 65536 && line.find("\"backgroundTaskId\":\"") != S::npos) return true;
-    if (line.find("\"agentId\"") == S::npos || line.find("\"tool_use_id\"") == S::npos ||
+    if ((line.find("\"agentId\"") == S::npos && line.find("\"local_workflow\"") == S::npos) || line.find("\"tool_use_id\"") == S::npos ||
         (line.find("\"async_launched\"") == S::npos && line.find("\"isAsync\"") == S::npos)) return false;
     auto row = parse(line);
     return str(row,"type") == "user" && (session.empty() || str(row,"sessionId") == session) &&
@@ -1050,16 +1094,21 @@ void buildPages(const Event &e,const set<S> &ids) {
     pages.clear(); indexNow=0;
     set<S> seen;
     for(auto &t:rows[e.who]) {
-        if(!ids.contains(t.session)||t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
-        S id=e.who?"cl:"+t.session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
+        if(t.failed||!t.end||!t.parent.empty()||t.id.empty()) continue;
+        // A turn copied into a branch is shown as part of the conversation being
+        // viewed, and is read from that conversation's own transcript.
+        const S *session=ids.contains(t.session)?&t.session:nullptr;
+        for(auto &copy:t.copies) if(!session && ids.contains(copy)) session=&copy;
+        if(!session) continue;
+        S id=e.who?"cl:"+*session+":"+t.id:(t.id.starts_with("cx:")?t.id:"cx:"+t.id);
         if(!seen.insert(id).second) continue;
         LL duration=t.durationMs();
         // Missing timestamps and whole-second ties must not erase a measured turn.
-        const bool same=id==e.id && t.session==e.conversation;
+        const bool same=id==e.id && *session==e.conversation;
         if(same && duration<=0 && e.duration>=0) duration=e.duration;
         auto tokens=t.measured();
         if(same && tokens<0) tokens=e.tokens;
-        pages.push_back({id,t.session,t.prompt,stats(duration,tokens,t.lowerBound()),t.deferred,t.began?t.began:t.end,t.lowerBound()?-1:tokens,t.prompt});
+        pages.push_back({id,*session,t.prompt,stats(duration,tokens,t.lowerBound()),t.deferred,t.began?t.began:t.end,t.lowerBound()?-1:tokens,t.prompt});
     }
 }
 constexpr int pinButton=18, trailButton=19;

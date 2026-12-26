@@ -185,6 +185,8 @@ void install() {
                             r.size);
             if (resp.status == 200 && resp.body.size() == r.size && hash(resp.body) == r.digest &&
                 resp.body.starts_with("MZ")) {
+                // Closing the app before the installation leaves this file behind.
+                DeleteFileW(stage.c_str());
                 Handle h(CreateFileW(stage.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
                                      nullptr));
                 DWORD n{};

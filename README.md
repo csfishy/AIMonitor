@@ -67,11 +67,11 @@ Completed companion notes stay centered above their owners where space permits. 
 | --- | --- |
 | ![Personal key and estimated limits](docs/screenshots/v0100-settings.png) | ![Example review with two new turns](docs/screenshots/v0100-book.png) |
 
-Click the health light or press F6 for work suggestions. Copy /compact for use in a supported CLI, generate a handoff after reviewing any pending API requests, or resume the conversation. Hover over the source indicator for estimated usage pressure and local warnings. It does not measure actual remaining context. Open the page counter or press **Ctrl+J** and choose **AI review**. Local rules and up-to-date reviews are used first. Deep review opens an editable preview. Each scan reads each source file once. Local progress counts matched turns. During API processing the progress bar counts completed batches. A sent request may incur charges. The first scan covers all available completed turns. Updates resume at the first unreviewed or invalidated batch. Review the cost estimate and remove sensitive content, preserving TURN numbers and batch boundaries. Each prompt and final reply is excerpted to about 3,000 UTF-16 units.
+Click the health light or press F6 for work suggestions. Copy /compact for use in a supported CLI, generate a handoff after reviewing any pending API requests, or resume the conversation. Hover over the source indicator for estimated usage pressure and local warnings. It does not measure actual remaining context. Open the page counter or press **Ctrl+J** and choose **AI review**. Local rules and up-to-date reviews are used first. Deep review opens an editable preview. Each scan reads each source file once. Local progress counts matched turns. During API processing the progress bar counts completed batches. A sent request may incur charges. The first scan covers all available completed turns. Updates resume at the first unreviewed or invalidated batch. Review the cost estimate and remove sensitive content, preserving TURN numbers and batch boundaries. Each prompt and final reply is excerpted to about 3,000 UTF-16 units. Code blocks, key files and lines with a likely credential or a local path are left out. This check can miss a secret, so read the preview.
 
 AI review opens inside the reader. The initial default is **gpt-6-luna**. Click the model name beside AI review in the lower left to switch to **gpt-5.4-mini**. Each model keeps separate results and progress for the same conversation. In a full preview, click the model or press F4 to recalculate the estimate for the edited text. For incremental reviews, return to the navigator before switching. The amount on the completed suggestions page uses reported token usage for saved batches only. Older reviews may lack usage records. Check OpenAI billing for actual charges.
 
-In **Settings → General → AI assistance**, set the model, key and estimated limits. Test access queries the model without sending a conversation. Automatic sending is off by default. When enabled, explicitly clicking AI review may send excerpts without preview for warning signs, changed history, repeated fixes or 20+ unreviewed turns. Clear local advice takes priority. Otherwise use Deep review and **Send to OpenAI**. Manual review uses the saved key unless overridden. Each batch can include up to 12 turns, including Claude Code content, plus a short previous summary. Requests use the selected model with store=false and at most 2,000 output tokens per batch. Cancellation cannot reverse submitted charges. The saved key uses Windows DPAPI in review-settings.dat. Choose Remove and Save to clear it. Local estimated caps default to USD 0.05 per review and USD 5 per calendar month. Each batch reserves its estimate until usage is returned. Missing usage leaves the reservation in place. These checks cannot guarantee an invoice limit. See [API data controls](https://developers.openai.com/api/docs/guides/your-data).
+In **Settings → General → AI assistance**, set the model, key and estimated limits. Test access queries the model without sending a conversation. Automatic sending is off by default. When enabled, explicitly clicking AI review may send excerpts without preview for warning signs, changed history, repeated fixes or 20+ unreviewed turns. If an excerpt contained a likely credential, the preview opens instead and nothing is sent until you confirm. Clear local advice takes priority. Otherwise use Deep review and **Send to OpenAI**. Manual review uses the saved key unless overridden. Each batch can include up to 12 turns, including Claude Code content, plus a short previous summary. Requests use the selected model with store=false and at most 2,000 output tokens per batch. Cancellation cannot reverse submitted charges. The saved key uses Windows DPAPI in review-settings.dat. Choose Remove and Save to clear it. Local estimated caps default to USD 0.05 per review and USD 5 per calendar month. Each batch reserves its estimate until usage is returned. Missing usage leaves the reservation in place. These checks cannot guarantee an invoice limit. See [API data controls](https://developers.openai.com/api/docs/guides/your-data).
 
 Expand chapters, jump to sources, confirm decisions and copy the editable handoff before closing it. Draft edits are temporary. Reviews and mode are stored per conversation and language using Windows DPAPI. To clear all new reviews, close the app and remove navigator-*.dat from %LOCALAPPDATA%\AiMonitorNative. Older batch reviews remain separate.
 
@@ -313,7 +313,7 @@ Codex and Claude Code desktop sessions use conversation IDs when available. Chat
 
 **Idle companion limit** keeps 1–30 finished companions, with a default of 10. When a main task starts or a new result arrives, the oldest excess results close first. Active tasks, tasks waiting for your input and mini helpers are excluded. Switch the feature off to stop monitoring and remove every companion. Task text may be visible to anyone viewing your desktop.
 
-The feature follows local JSONL updates while enabled. Timing, steering, waiting states and subagent links depend on the events written by the client. The result card uses local text and requires no extra model requests. Elapsed time falls back to the observed interval if the log omits timing information.
+The feature follows local JSONL updates while enabled. Timing, steering, waiting states and subagent links depend on the events written by the client. Claude Code transcripts do not show an open permission prompt or a closed terminal. For those, AI Monitor checks the list of running sessions that Claude Code keeps on your PC. The companion shows a question mark while a prompt is open and stops shortly after its terminal closes. The result card uses local text and requires no extra model requests. Elapsed time falls back to the observed interval if the log omits timing information.
 
 For regular chats in the Windows ChatGPT and Claude desktop apps, AI Monitor watches the visible chat composer's send and stop buttons through Windows accessibility. The companion appears during generation. The card shows when the reply ended and the observed duration. Keep the chat visible while sending a message. Very short replies may finish between checks.
 
@@ -325,6 +325,31 @@ When the saved Claude Code access expires, AI Monitor runs `claude -p /usage` in
 
 If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 seconds for a supported English usage label beside the message box in the visible **Claude Desktop → Code** tab. This fallback updates one quota window at a time and retains readings with a known reset time until that time. Weekly history records fallback samples at most once every five minutes. Open Claude Code to restore both quota readings.
 
+## Read Claude limits from the status line
+
+By default, AI Monitor uses the saved Claude Code sign-in to request your limits. It can read the limits that Claude Code passes to its [status line](https://code.claude.com/docs/en/statusline) instead. AI Monitor then neither reads the access token nor sends usage requests to Anthropic.
+
+1. Right-click the tray icon and choose **Claude quota source → Claude Code status line…**. Select **Copy setting and switch**.
+2. Paste the setting inside the outermost braces of the `settings.json` file shown in the dialog. Separate it from other settings with a comma.
+3. Use Claude Code in a terminal. After its next reply, the remaining limits appear below the prompt and in AI Monitor.
+
+This source needs a Pro, Max or Ultra subscription. Only terminal sessions update it, because Claude Desktop does not run the status line. After 15 minutes without a new reply, the reading is shown as cached, and a usage label that is visible in Claude Desktop can fill in as described above. To switch back, choose **Claude Code sign-in** from the same menu. The line in the terminal stays until you remove the `statusLine` setting.
+
+If you already use a custom status line, keep your setting and pass the same input on to the script that AI Monitor saves when you switch. In a Bash script:
+
+```bash
+input=$(cat)
+printf '%s' "$input" | powershell -NoProfile -ExecutionPolicy Bypass \
+  -File "$LOCALAPPDATA/AiMonitorNative/claude-statusline.ps1" > /dev/null
+```
+
+In a PowerShell script:
+
+```powershell
+$text = @($input) -join "`n"
+$text | & "$env:LOCALAPPDATA\AiMonitorNative\claude-statusline.ps1" | Out-Null
+```
+
 ## Data sources and privacy
 
 | Data | Source |
@@ -333,15 +358,16 @@ If Claude Code quota cannot be refreshed, AI Monitor checks about every 20 secon
 | AI review | Local suggestions work offline. Optional OpenAI analysis sends excerpts from the selected conversation and may incur API charges. [Review controls and storage](#ai-review-with-a-personal-openai-api-key). |
 | Companion Gallery | Explore requests the selected Official or Community catalog and missing previews from GitHub. Opening Companions can also refresh a missing or stale catalog for recognized gallery packs when automatic checks are enabled. Downloads use GitHub Releases. The gallery sends no prompts, account credentials or usage history. |
 | Codex quota | The CLI bundled with the registered Codex Desktop installation, or a standalone Codex CLI on PATH. It reads rate limits using your existing ChatGPT sign-in. |
-| Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app reads the access token for Anthropic's quota request and leaves the credentials file unchanged. Only Claude Code renews it. If that fails, AI Monitor reads the visible Code usage label through Windows accessibility. |
+| Claude quota | The saved Claude Code sign-in under %USERPROFILE%\.claude, or the directory in CLAUDE_CONFIG_DIR. The app reads the access token for Anthropic's quota request and leaves the credentials file unchanged. Only Claude Code renews it. If that fails, AI Monitor reads the visible Code usage label through Windows accessibility. With the optional [status line source](#read-claude-limits-from-the-status-line), AI Monitor reads claude-statusline.json in its own data folder instead of the access token. That file holds the usage limits, API times and session IDs that Claude Code reports, and no conversation content. |
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
-| Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Linked subagent usage is included when the owner can be identified. |
+| Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Linked subagent and workflow usage is included when the owner can be identified. Turns that a branched conversation shares with its original are counted once. |
+| Claude sessions | Process ID, session ID and status from the sessions folder in the Claude Code config directory. Read-only. Used to notice permission prompts and closed terminals while a task is running, and to find the right window or workspace. |
 | Codex pins | Read from the local desktop app server. AI Monitor follows the built-in pinned section without changing it. |
 | Claude pins | Read from local Code session metadata for one account and workspace. New pins append to the local order. General chats and Cowork are excluded. |
 
 The first scan builds a local index. Later launches reuse unchanged transcripts and can show the last saved Codex trend while checking for changes. Files in `%LOCALAPPDATA%\AiMonitorNative` include conversation IDs, pin titles, display order, token counts and references to source records. Task details can show a prompt excerpt. Hide the token bar before sharing your screen if the titles or prompts are sensitive.
 
-A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
+A task needs an eligible local transcript to appear. Task token counts describe recorded model usage, while quota percentages come from the subscription services. Quota checks do not send model prompts. Claude Code deletes terminal transcripts after 30 days by default, and their tasks then disappear from AI Monitor. Raise [`cleanupPeriodDays`](https://code.claude.com/docs/en/settings-reference#cleanupperioddays) in Claude Code's settings to keep them longer. The app keeps task previews in memory and saves appearance preferences and quota samples under `%LOCALAPPDATA%\AiMonitorNative`. On the first launch after upgrading, existing preferences, weekly samples, and alert state are copied from the previous data location if the new files are missing.
 
 ## Updates
 

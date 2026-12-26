@@ -12,7 +12,7 @@ W extract(const S &line, bool claude) {
             flag(r, "isCompactSummary") || r.contains("toolUseResult") || has(content, "tool_result") ||
             str(r, "promptSource") == "system" || str(field(r, "origin"), "kind", "human") != "human")
             return {};
-        auto text = excerpt(content);
+        auto text = commandPrompt(excerpt(content));
         return text.empty() && content.is_array() && !content.empty() ? L"Attachment" : text;
     }
     auto &p = field(r, "payload");
