@@ -16,6 +16,8 @@ struct Run {
     atomic<int> packed{};
     // A review belongs to the conversation. Turning pages only cancels page reads.
     atomic<bool> stop{},done{};
+    // A line that looked like a credential was removed while packing.
+    atomic<bool> secrets{};
     atomic<int> progress{};
     vector<workAI::Batch> batches;
     shared_ptr<workAI::Secret> token;
@@ -276,8 +278,8 @@ void heading(Color color){
     label(title,29,44,w,sub.empty()?51.f:28.f,ink,title.size()>size_t(w/15)?15.f:19.f,true,0,sub.empty());
     if(!sub.empty())label(sub,30,70,w,22,hover==health || book.tip?s.color:color,12,true);
 }
-W excerpt(W s){
-    s=workAI::filter(s);
+W excerpt(W s,bool *secret=nullptr){
+    s=workAI::filter(s,secret);
     if(s.size()>3000){
         s.resize(3000);
         if(IS_HIGH_SURROGATE(s.back()))s.pop_back();
@@ -441,6 +443,9 @@ void tick(){
             if(showReviewResult())cancel();else resultPage(book.notice);
             return;
         }
+        // One credential was caught, so another may have gone unnoticed. Nobody
+        // reads the text of an automatic review: show it before it is sent.
+        if(j->secrets)j->automatic=false;
         if(j->automatic){
             auto token=assist::key();
             if(!assist::prefs.automatic || !token->ok()){resultPage(tr(L"Check API settings",L"請檢查 API 設定"));return;}

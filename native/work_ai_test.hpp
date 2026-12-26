@@ -9,6 +9,42 @@
     auto clean=ai::filter(L"summary\n~~~cpp\nprivateData\n~~~\nBearer ABC123\nC:\\Users\\private\nend");
     check(clean.find(L"private")==W::npos && clean.find(L"ABC123")==W::npos &&
           clean.find(L"end")!=W::npos,"AI preview removes fences, credentials and paths");
+    {
+        // Invented values in the formats that real credentials use. Some are
+        // split so that secret scanners do not report this file.
+        bool hidden=true,noticed=true,kept=true;
+        for(auto line:{L"key AKIA" L"IOSFODNN7EXAMPLE",L"xoxb-000000000000-fake",L"AIza" L"SyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0",
+                       L"glpat" L"-FAKEFAKEFAKEFAKEFAKE",L"gho" L"_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE",L"npm_FAKE0FAKE0FAKE0FAKE0FAKE0",
+                       L"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.ZmFrZQ",L"用這把金鑰sk-proj-FAKE1234FAKE1234FAKE",
+                       L"aws_secret_access_key: abc/def+ghi",L"\"token\": \"fake\"",L"client_secret: fake",L"密碼：fake1234",L"密碼是 fake1234",
+                       L"**Password**: hunter2",L"deploy --token abcdef",L"config['token'] = 'fakefake'",L"The passphrase is correct-horse-9",
+                       L"Set-Cookie: sid=fake",L"curl with Bearer fake12345678",L"postgres://user:fake@db.example/x",L"redis://:fake@host:6379"}){
+            bool secret=false;
+            hidden&=ai::filter(line,&secret)==L"[redacted]\r\n";
+            noticed&=secret;
+        }
+        check(hidden && noticed,"AI preview removes common credential formats");
+        for(auto line:{L"the task-list is ready",L"check disk-usage first",L"import sk-learn-compatible estimators",L"Tokens: 1234 used",
+                       L"總 token：12,345",L"token = 3.2k",L"token is expired",L"The tokenizer: bert",L"權杖用量：12345",
+                       L"see https://example.com:8080/path@v2",L"ASIAPACIFICREGIONREPORT"}){
+            bool secret=false;
+            kept&=ai::filter(line,&secret)==W(line)+L"\r\n" && !secret;
+        }
+        check(kept,"AI preview keeps ordinary words and usage figures");
+        bool secret=false;
+        auto pem=ai::filter(L"before\n-----BEGIN PRIVATE KEY-----\nMIIEfake\nfakefake\n-----END PRIVATE KEY-----\nafter",&secret);
+        check(pem==L"before\r\n[redacted]\r\nafter\r\n" && secret,"AI preview removes a key file as a whole");
+        secret=false;
+        check(ai::filter(L"Token:\n  fake12345\nnext",&secret)==L"Token:\r\n[redacted]\r\nnext\r\n" && secret,
+              "AI preview removes a value on the line after its name");
+        secret=false;
+        check(ai::filter(L"C:\\Users\\demo\n/home/demo\n~/.ssh/config\nAdd a password field",&secret)==
+                  L"[redacted]\r\n[redacted]\r\n[redacted]\r\n[redacted]\r\n" && !secret,
+              "Local paths and mere mentions are removed without counting as credentials");
+        W wide;
+        while(wide.size()<6000)wide+=L"sk-token:";
+        check(ai::filter(W(6000,L'a')).starts_with(L"aaa") && ai::filter(wide)==L"[redacted]\r\n","AI preview handles one very long line");
+    }
     auto data=J::parse(R"json({"chapters":[{"first":7,"last":8,"title":"Review","summary":"Revisit the design"}],
       "decisions":[{"source":8,"statement":"Use native UI","reason":"Keyboard","status":"explicit"}],
       "handoff":[{"kind":"open","source":7,"text":"Check a narrow window"}]})json");

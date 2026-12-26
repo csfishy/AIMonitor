@@ -22,9 +22,122 @@ struct Batch {
     }
     int last() const {return first+int(refs.size())-1;}
 };
-W filter(const W &value) {
+// Credentials are recognized by their shape, or by the name in front of them.
+// Matched by hand: std::regex can exhaust the stack on one very long line.
+struct Secrets {
+    static bool letter(wchar_t c){return (c>=L'a' && c<=L'z') || (c>=L'A' && c<=L'Z');}
+    static bool digit(wchar_t c){return c>=L'0' && c<=L'9';}
+    static bool part(wchar_t c){return letter(c) || digit(c) || c==L'_' || c==L'-';}
+    static size_t skip(const W &s,size_t at,wstring_view set){
+        while(at<s.size() && set.find(s[at])!=wstring_view::npos)++at;
+        return at;
+    }
+    // Issued keys: a fixed prefix at the start of a word, then a long random part.
+    static bool shaped(const W &line){
+        struct Shape{wstring_view prefix;size_t rest;bool number=false;};
+        static constexpr Shape shapes[]={{L"sk-",16,true},{L"sk-ant-",4},{L"sk-proj-",4},{L"sk_live_",8},{L"rk_live_",8},{L"sk_test_",8},{L"whsec_",8},
+            {L"xox",12},{L"xapp-",12},{L"AIza",20},{L"GOCSPX-",12},{L"ya29.",20},{L"SG.",20},{L"glpat-",12},{L"ghp_",8},
+            {L"gho_",8},{L"ghu_",8},{L"ghs_",8},{L"ghr_",8},{L"github_pat_",8},{L"npm_",20,true},{L"pypi-",20,true},
+            {L"hf_",20,true},{L"eyJ",12}};
+        // Length of the token from a position, and whether it holds a digit.
+        auto measure=[&](size_t from){
+            auto end=from;
+            while(end<line.size() && part(line[end]))++end;
+            return pair(end-from,any_of(line.begin()+from,line.begin()+end,digit));
+        };
+        auto inWord=[&](size_t at){return at && (letter(line[at-1]) || digit(line[at-1]));}; // task-list, disk-usage
+        for(auto &shape:shapes)
+            for(size_t at=0;(at=line.find(shape.prefix,at))!=W::npos;++at)
+                if(!inWord(at))
+                    if(auto [size,number]=measure(at+shape.prefix.size());size>=shape.rest && (number || !shape.number))
+                        return true;
+        // AWS access key IDs: 20 capitals and digits.
+        for(auto prefix:{L"AKIA",L"ASIA"})
+            for(size_t at=0;(at=line.find(prefix,at))!=W::npos;++at)
+                if(!inWord(at) && measure(at).first==20 &&
+                   all_of(line.begin()+at,line.begin()+at+20,[](wchar_t c){return digit(c) || (c>=L'A' && c<=L'Z');}))
+                    return true;
+        // scheme://user:password@host
+        for(size_t at=0;(at=line.find(L"://",at))!=W::npos;){
+            at+=3;
+            auto end=min(line.find_first_of(L"/ \t\"'`<>",at),line.size());
+            auto colon=line.find(L':',at),sign=line.find(L'@',at);
+            if(colon<end && sign<end && colon+1<sign)return true;
+        }
+        return false;
+    }
+    // "Token: 12,345" and "token = 3.2k" are usage, not a credential.
+    static bool amount(const W &s,size_t at){
+        auto end=skip(s,at,L"0123456789.,"),unit=end;
+        while(unit<s.size() && letter(s[unit]))++unit;
+        return end>at && unit-end<=6 && (unit==s.size() || !part(s[unit]));
+    }
+    enum Name{None,Found,NextLine};
+    // "token": "…", client_secret: …, 密碼：… and --token …
+    static Name named(const W &line){
+        static constexpr wstring_view names[]={L"token",L"權杖",L"令牌",L"secret",L"password",L"passwd",L"passphrase",
+            L"pwd",L"api key",L"apikey",L"access key",L"accesskey",L"account key",L"accountkey",L"private key",
+            L"credential",L"authorization",L"cookie",L"密碼",L"密码",L"金鑰",L"密鑰",L"密钥"};
+        const W text=lower(line);
+        W spaced=text;
+        for(auto &c:spaced)if(c==L'_' || c==L'-')c=L' ';
+        auto length=[&](size_t from){
+            auto end=from;
+            while(end<text.size() && text[end]>L' ' && text[end]<0x7f)++end;
+            return end-from;
+        };
+        auto random=[&](size_t from,size_t least){
+            auto size=length(from);
+            return size>=least && any_of(text.begin()+from,text.begin()+from+size,digit);
+        };
+        for(size_t at=0;(at=text.find(L"bearer ",at))!=W::npos;at+=7)
+            if(random(skip(text,at+7,L" \"'`"),8))return Found;
+        Name found=None;
+        for(auto name:names)
+            for(size_t at=0;(at=spaced.find(name,at))!=W::npos;at+=name.size()){
+                const bool token=name==L"token" || name==L"權杖" || name==L"令牌";
+                auto next=at+name.size();
+                if(!token && next<text.size() && text[next]==L's')++next;
+                if(next<text.size() && (letter(text[next]) || digit(text[next])))continue;
+                if(at>1 && text[at-1]==L'-' && text[at-2]==L'-' && next<text.size() && text[next]==L' '){
+                    auto value=skip(text,next,L" \"'");
+                    if(length(value)>=4 && text[value]!=L'-')return Found;
+                }
+                next=skip(text,next,L" \t\"'`*])");
+                if(next>=text.size())continue;
+                if(wstring_view(L":=：＝").find(text[next])!=wstring_view::npos){
+                    auto value=skip(text,next,L":=>：＝ \t\"'`*[(<");
+                    if(value>=text.size())found=NextLine;
+                    else if(!token || !amount(text,value))return Found;
+                    continue;
+                }
+                // "the password is …", 密碼是 …: only when what follows looks random.
+                for(wstring_view is:{L"is ",L"是",L"為",L"为"})
+                    if(wstring_view(text).substr(next).starts_with(is)){
+                        auto value=skip(text,next+is.size(),L":： \t\"'`*");
+                        if(random(value,6) && !(token && amount(text,value)))return Found;
+                    }
+            }
+        return found;
+    }
+    // A bare value on the line after "Password:".
+    static bool value(const W &line){
+        auto first=line.find_first_not_of(L" \t\"'`*-"),last=line.find_last_not_of(L" \t\"'`*");
+        if(first==W::npos || last<first+5)return false;
+        auto word=wstring_view(line).substr(first,last-first+1);
+        return word.find_first_of(L" \t")==wstring_view::npos && any_of(word.begin(),word.end(),digit);
+    }
+};
+// secret: set when a credential was recognized, not for code, paths and lines
+// that are only removed because they mention one.
+W filter(const W &value,bool *secret=nullptr) {
     W out;
     wchar_t fence=0;
+    bool pem=false,expected=false;
+    auto redact=[&](bool credential){
+        out+=L"[redacted]\r\n";
+        if(credential && secret)*secret=true;
+    };
     for(size_t pos=0;pos<value.size() && out.size()<6000;) {
         auto end=value.find(L'\n',pos);
         if(end==W::npos) end=value.size();
@@ -38,12 +151,25 @@ W filter(const W &value) {
             continue;
         }
         if(fence) continue;
+        // A key file spans lines that show nothing by themselves.
+        if(!pem && line.find(L"-----BEGIN ")!=W::npos){redact(true);pem=true;}
+        if(pem){
+            if(line.find(L"-----END ")!=W::npos)pem=false;
+            continue;
+        }
+        const auto name=Secrets::named(line);
+        if(name==Secrets::Found || Secrets::shaped(line) || (expected && Secrets::value(line))){
+            redact(true);expected=false;
+            continue;
+        }
+        if(a!=W::npos)expected=name==Secrets::NextLine;
         auto folded=lower(line);
-        for(auto word:{L"sk-",L"api_key",L"api-key",L"apikey",L"bearer ",L"password",L"private key",
-                       L"authorization:",L"ghp_",L"github_pat_",L":\\",L"/users/",L"/home/",L"token=",L"secret="})
-            if(folded.find(word)!=W::npos){line=L"[redacted]";break;}
-        if(line.find(L'\0')!=W::npos) line=L"[redacted]";
-        out+=line+L"\r\n";
+        bool hide=line.find(L'\0')!=W::npos;
+        for(auto word:{L"api_key",L"api-key",L"apikey",L"bearer ",L"password",L"private key",L"authorization:",
+                       L"ghp_",L"github_pat_",L"token=",L"secret=",L":\\",L"/users/",L"/home/",L"~/"})
+            hide|=folded.find(word)!=W::npos;
+        if(hide)redact(false);
+        else out+=line+L"\r\n";
         if(out.size()>6000 || (out.size()==6000 && pos<value.size())){
             out.resize(6000);
             if(IS_HIGH_SURROGATE(out.back())) out.pop_back();

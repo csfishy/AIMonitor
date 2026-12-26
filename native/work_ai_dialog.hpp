@@ -100,7 +100,11 @@ void preview(){
         if(!text.empty())text+=separator;
         text+=b.text;
     }
-    sheetText(text);sheet.bytes=utf(text).size();paint();
+    sheetText(text);sheet.bytes=utf(text).size();
+    if(book.run->secrets)
+        sheet.message=tr(L"Possible credentials were removed. Check the text before sending.",
+                         L"已移除疑似金鑰或密碼的內容，請先核對再送出。");
+    paint();
 }
 J &decision(){
     auto [p,i]=sheet.positions.at(sheet.cursor);

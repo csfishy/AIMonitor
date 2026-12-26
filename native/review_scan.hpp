@@ -24,7 +24,9 @@ struct Scan {
             auto it=targets.find(r.pageId());
             if(!r.match || it==targets.end() || r.body.empty() || !text[it->second].empty())return;
             if(!local.contains(it->second))++run.progress;
-            local[it->second]=L"USER\r\n"+excerpt(r.prompt)+L"ASSISTANT\r\n"+excerpt(r.body)+L"\r\n";
+            bool secret=false;
+            local[it->second]=L"USER\r\n"+excerpt(r.prompt,&secret)+L"ASSISTANT\r\n"+excerpt(r.body,&secret)+L"\r\n";
+            if(secret)run.secrets=true;
         };
         ++reads;
         run.stage=Stage::Read;
