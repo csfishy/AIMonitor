@@ -149,12 +149,17 @@ bool interruption(const W &text) {
 // Local command output and injected notices never start or name a turn.
 bool injected(const W &text) {
     return text.starts_with(L"<local-command-") || text.starts_with(L"<task-notification") ||
-           text.starts_with(L"<system-reminder");
+           text.starts_with(L"<system-reminder") || text.starts_with(L"<bash-stdout>") ||
+           text.starts_with(L"<bash-stderr>");
 }
 // A slash command is logged as <command-name>/x</command-name>
 // <command-message>…</command-message><command-args>…</command-args>.
 // Show it as "/x args". Other text is returned unchanged.
 W commandPrompt(const W &text) {
+    if (text.starts_with(L"<bash-input>")) {
+        auto line = text.substr(12);
+        return L"! " + line.substr(0, line.find(L"</bash-input>"));
+    }
     if (!text.starts_with(L"<command-"))
         return text;
     auto tag = [&](wstring_view name) -> W {
@@ -188,11 +193,14 @@ W commandPrompt(const W &text) {
 // notification must name that agent ID. Order or timing alone proves nothing.
 bool agentCall(const J &block) {
     auto name = str(block, "name");
-    return str(block, "type") == "tool_use" && (name == "Agent" || name == "Task") && !str(block, "id").empty();
+    return str(block, "type") == "tool_use" && (name == "Agent" || name == "Task" || name == "Workflow") && !str(block, "id").empty();
+}
+S launchId(const J &u) {
+    return str(u, "taskType") == "local_workflow" ? str(u, "taskId") : str(u, "agentId");
 }
 bool asyncLaunch(const J &u) {
     if (!u.is_object() || !(flag(u, "isAsync") || str(u, "status") == "async_launched")) return false;
-    auto id = str(u, "agentId");
+    auto id = launchId(u);
     return id.size() >= 6 && id.size() <= 128 &&
            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == S::npos;
 }
@@ -202,7 +210,7 @@ S launchedAgent(const J &r, const J &content, const set<S> &calls) {
     if (content.is_array())
         for (const auto &b : content)
             if (str(b, "type") == "tool_result" && calls.contains(str(b, "tool_use_id")))
-                return str(u, "agentId");
+                return launchId(u);
     return {};
 }
 bool mentionsAgent(const J &content, const S &id, bool meta = false) {
@@ -276,10 +284,23 @@ void appendSummary(W &summary, const W &text) {
 }
 #include "context_claude.hpp"
 bool claudeFailure(const J &r, const S &stop) {
-    return flag(r, "isApiErrorMessage") || stop == "refusal" || stop == "max_tokens" || stop == "error";
+    return flag(r, "isApiErrorMessage") || stop == "error";
+}
+// The message was cut, but Claude Code continues the turn by itself. When it
+// gives up it always adds a separate record marked isApiErrorMessage.
+bool claudeCut(const J &r, const S &stop) {
+    return !flag(r, "isApiErrorMessage") && (stop == "max_tokens" || stop == "refusal");
+}
+// Written when a session is resumed after its last turn was cut off. It only
+// closes that turn; it is never a reply.
+bool claudePlaceholder(const J &r) {
+    return str(r, "type") == "assistant" && !flag(r, "isApiErrorMessage") &&
+           str(field(r, "message"), "model") == "<synthetic>";
 }
 using Tasks = map<S, TaskRow>;
 map<S, S> parents;
+// Live only: when a helper of each Claude conversation last wrote to its transcript.
+map<S, LL> helperSeen;
 // Complete scans only. The panel also publishes a partial preview while loading.
 vector<TaskRow> ledger[2];
 unsigned revision[2]{};
@@ -466,20 +487,29 @@ struct Reader {
     // background agents of the current turn; holding: its message ended while
     // one of them is still running.
     S resultKey, doneKey;
+    LL touched = 0;      // Last record of the running turn, for turns cut off without an event.
+    bool cut = false;    // Its last message stopped early and has not been continued yet.
+    optional<S> askedUnder; // The record its prompt follows, until a reply is logged.
+    map<S, LL> cuts, lastAt; // History: cut messages, and the last activity of each turn.
+    map<S, S> asked;         // History: the latest prompt that follows each record.
     set<S> agentCalls, waitingAgents;
     map<S,set<S>> seedCalls;
     // Seed only. Commands a turn left running, and turns whose reply had ended
     // but which such a command's notice has since continued.
-    map<S,set<S>> seedShells, seedCommands;
+    map<S,set<S>> seedShells, seedCommands, seedAgents;
     set<S> continued;
     set<S> deliveredGuides;
     bool holding = false;
     LL heldSince = 0;
     // A background agent that never reports back must not keep the pet busy
-    // forever. After this long without its notice the turn ends with what it has.
+    // forever. After this long without any sign of it the turn ends with what it has.
     static constexpr LL holdLimit = 30 * 60 * 1000;
+    LL lastHelperSign() const {
+        auto it = helperSeen.find(threadId);
+        return it == helperSeen.end() ? heldSince : max(heldSince, it->second);
+    }
     void expire(LL now, LL at) {
-        if (!holding || waitingAgents.empty() || now - heldSince < holdLimit)
+        if (!holding || waitingAgents.empty() || now - lastHelperSign() < holdLimit)
             return;
         finish(Done, at);
         doneKey = resultKey;
@@ -602,8 +632,10 @@ struct Reader {
         auto prior = it->second; // start() releases the seed
         auto spent = seed->costs;
         auto calls = move(seed->seedCalls[prior.id]);
+        auto agents = move(seed->seedAgents[prior.id]);
         start("cl:" + threadId + ":" + prior.id, root, prior.began ? prior.began : at, false, prior.prompt);
         agentCalls = move(calls);
+        waitingAgents = move(agents);
         turn.used = prior.used;
         turn.known = prior.known;
         costs = move(spent);
@@ -619,6 +651,8 @@ struct Reader {
             send(Detach);
         turn = {id, parent, move(prompt)};
         terminal = Detach;
+        cut = false;
+        askedUnder.reset();
         partial = mid;
         started = at;
         shape.clear();
@@ -925,7 +959,8 @@ struct Reader {
             return;
         // Replay only intervening records. Feeding the arriving answer into
         // the seed first would close its own turn before we can resume it.
-        if (seed && !active && !tasks && type != "assistant")
+        const bool placeholder = claudePlaceholder(r);
+        if (seed && !active && !tasks && (type != "assistant" || placeholder))
             seed->anthropic(r, type, at);
         threadId = str(r, "sessionId", threadId);
         if (live && !child) {
@@ -974,7 +1009,19 @@ struct Reader {
                 group = turn.id;
             // The live reader treats a request typed during a tool loop as
             // guidance for the running turn. History must keep the same boundary.
-            const bool inLoop = looping.contains(parent);
+            auto stopped = [&](const S &id, LL when) {
+                auto it = tasks->find(id);
+                if (it == tasks->end() || it->second.end) return;
+                it->second.failed = true;
+                it->second.end = max(it->second.began, when);
+                it->second.waiting = false;
+            };
+            // A request right after a cut message: nothing continued it.
+            auto unfinished = cuts.find(parent);
+            const bool abandoned = unfinished != cuts.end() && type == "user" && typedRecord(r, c);
+            if (abandoned) stopped(group, unfinished->second);
+            else if (unfinished != cuts.end() && type != "user" && type != "assistant") cuts[uuid] = unfinished->second;
+            const bool inLoop = looping.contains(parent) && !abandoned;
             bool prompt = false;
             if (type == "user" && typedRecord(r, c)) {
                 W text = excerpt(c);
@@ -995,6 +1042,11 @@ struct Reader {
                 } else if (!text.empty() && !injected(text)) {
                     prompt = true;
                     group = uuid;
+                    // Two prompts after the same record: Esc cancelled the first
+                    // one before any reply, or the conversation was rewound.
+                    auto &latest = asked[parent];
+                    if (latest != uuid) stopped(latest, lastAt[latest]);
+                    latest = uuid;
                     auto &t = (*tasks)[group];
                     t.id = uuid;
                     t.prompt = commandPrompt(text);
@@ -1004,6 +1056,8 @@ struct Reader {
                     if (!t.sequence)
                         t.sequence = ++serial;
                 }
+            } else if (placeholder) {
+                stopped(group, lastAt[group]);
             } else if (type == "assistant") {
                 S key = claudeMessageId(r, m, uuid);
                 if (ancestry.count("@" + key))
@@ -1035,12 +1089,17 @@ struct Reader {
                         continued.erase(group);
                     } else
                         looping.insert(uuid); // a non-terminal assistant record continues the turn
+                    if (claudeCut(r, stop)) cuts[uuid] = at;
                 }
             } else if (type == "user" && (has(c, "tool_result") || r.contains("toolUseResult"))) {
                 looping.insert(uuid);
             }
             if (!bill && type == "user" && !prompt && !group.empty()) {
                 if (auto id = launchedCommand(r, c, seedShells[group]); !id.empty()) seedCommands[group].insert(id);
+                else if (auto agent = launchedAgent(r, c, seedCalls[group]); !agent.empty()) seedAgents[group].insert(agent);
+                else if (erase_if(seedAgents[group], [&](const S &id) { return mentionsAgent(c, id, flag(r, "isMeta")); })) {
+                    if (tasks->contains(group) && tasks->at(group).end && !tasks->at(group).failed) continued.insert(group);
+                }
                 else if (tasks->contains(group) && tasks->at(group).end && !tasks->at(group).failed &&
                          erase_if(seedCommands[group], [&](const S &id) { return commandNotice(r, c, id); }))
                     continued.insert(group);
@@ -1063,16 +1122,28 @@ struct Reader {
                     bill->owners["a:" + agent] = group;
             }
             turn.id = ancestry[uuid] = group;
+            if (!group.empty() && at && !placeholder) lastAt[group] = max(lastAt[group], at);
             return;
         }
+        if (live && child)
+            helperSeen[threadId] = ms();
+        if (placeholder) {
+            if (active && live && !child)
+                finish(Abort, max(started, touched));
+            return;
+        }
+        const LL previous = touched; // When the running turn was last heard of.
+        if (at)
+            touched = at;
         // A local prompt delivered inside a CLI tool loop can be represented
         // solely by a queued_command attachment. Queue operations themselves
         // do not prove delivery. Never forward the attachment payload.
         if (type == "attachment" && live && !child && !flag(r,"isMeta")) {
             auto &a = field(r,"attachment");
-            auto delivery = str(a,"delivery_id");
-            if (str(a,"type") != "queued_command" || str(a,"commandMode") != "prompt" ||
-                str(a,"rowSource") != "local" || !nav::uuid(delivery) ||
+            auto delivery = str(a,"delivery_id"), source = str(a,"rowSource"), author = str(field(a,"origin"),"kind");
+            // Newer versions leave out rowSource and only name a human origin.
+            const bool typed = source.empty() ? author == "human" : source == "local" && (author.empty() || author == "human");
+            if (str(a,"type") != "queued_command" || str(a,"commandMode") != "prompt" || !typed || !nav::uuid(delivery) ||
                 !nav::uuid(str(a,"source_uuid")) || parent.empty() || holding || waiting) return;
             if (!active && seed && seed->looping.contains(parent)) resumeSeeded(parent, "", at);
             if (active && deliveredGuides.insert(delivery).second) send(Guide);
@@ -1121,7 +1192,9 @@ struct Reader {
                 pending.clear();
                 return;
             }
-            if (text.starts_with(L"<command-")) {
+            if (text.starts_with(L"<bash-stdout>") || text.starts_with(L"<bash-stderr>"))
+                return;
+            if (text.starts_with(L"<command-") || text.starts_with(L"<bash-input>")) {
                 pending = uuid;
                 pendingPrompt = commandPrompt(text);
                 return;
@@ -1131,6 +1204,14 @@ struct Reader {
                 return;
             if (!active && seed && seed->looping.contains(parent))
                 resumeSeeded(parent, "", at);
+            // Esc before any reply leaves no end record. Claude Code puts the
+            // prompt back into the input, and the next one follows the same
+            // record as the one it replaces.
+            if (active && live && !child && askedUnder == parent)
+                finish(Abort, max(started, previous));
+            // A new request: nothing continued the cut message.
+            if (active && live && cut)
+                finish(Fail, max(started, previous));
             if (active && live && holding) {
                 // The held turn's message had ended. A new request is a new turn.
                 finish(Done, at);
@@ -1147,6 +1228,7 @@ struct Reader {
                 return;
             pending.clear();
             start("cl:" + threadId + ":" + uuid, root, at, false, text.empty() ? L"Attachment" : text);
+            askedUnder = parent;
             msg = uuid;
             if (tasks)
                 ancestry[uuid] = turn.id;
@@ -1195,6 +1277,8 @@ struct Reader {
             finish(Fail, at);
             return;
         }
+        cut = claudeCut(r, stop);
+        askedUnder.reset();
         if(!end && !threadId.empty() && str(r,"sessionId")==threadId) report(r,at);
         const S key = claudeMessageId(r, m, uuid);
         if (claude && live && !child) {
@@ -1926,6 +2010,7 @@ void monitor() {
         }
         int gen = scanId;
         parents.clear();
+        helperSeen.clear();
         Watch a(codexRoot / L"sessions", false), b(claudeRoot / L"projects", true);
         while (running && watching && gen == scanId) {
             a.poll();

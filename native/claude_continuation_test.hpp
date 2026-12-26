@@ -171,6 +171,7 @@ void testClaudeContinuation(auto &check) {
     auto failed = log;
     failed.resize(5);
     failed.push_back(say("f1", "n1", "mf", "refusal", text("no"), 120));
+    failed.back()["isApiErrorMessage"] = true;
     check(!read(failed, turn).match, "A failed continuation does not pass off the earlier reply as the result");
     check(!read(log, "cl:" + id + ":nobody").match, "An unknown turn finds no reply");
 }

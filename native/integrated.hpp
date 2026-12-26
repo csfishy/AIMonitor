@@ -95,7 +95,14 @@ struct Reply {
     S doneKey;
     set<S> agentCalls, waitingAgents;
     bool holding{};
-    void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; }
+    // cut: the last message stopped at the output limit, and Claude Code goes on
+    // by itself. carry: its text so far, until the continuation completes it.
+    W carry;
+    bool cut{};
+    // The record the active prompt follows, until a reply is logged. After Esc
+    // the next prompt follows the same record and replaces the cancelled one.
+    optional<S> askedUnder;
+    void release() { agentCalls.clear(); waitingAgents.clear(); holding = false; carry.clear(); cut = false; }
     // Commands the current or last finished turn left running. Their notice
     // reopens that turn, unless a new request came first. alias: the turn that
     // a wanted assistant record turned out to belong to.
@@ -168,11 +175,14 @@ struct Reply {
                     active.clear(); building={}; pendingPrompt.clear(); doneKey.clear(); release(); forget();
                 }
                 else if (!logs::injected(text)) {
-                    // The held turn's message had ended; a new request is a new turn.
-                    if (holding) { active.clear(); release(); }
+                    const auto parent = str(row,"parentUuid");
+                    // The running turn is over: its message had ended or was cut
+                    // for good, or its prompt was cancelled before any reply.
+                    if (holding || cut || (!active.empty() && askedUnder == parent)) { active.clear(); release(); }
                     if (id == wanted || (active.empty() && (!text.empty() || logs::has(content,"image")))) {
                         if(active!=id) { building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); }
                         active = id;
+                        askedUnder = parent;
                         pendingPrompt = logs::commandPrompt(textOnly(content));
                     }
                 }
@@ -189,6 +199,11 @@ struct Reply {
             }
             const S &target = alias.empty() ? wanted : alias;
             auto stop = str(m,"stop_reason");
+            askedUnder.reset();
+            // Written when an interrupted session is resumed. Not a reply.
+            if (logs::claudePlaceholder(row)) {
+                active.clear(); building={}; pendingPrompt.clear(); parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); return;
+            }
             // A failed turn has no final answer. Never let its error close
             // with the reply of the next request.
             if (logs::claudeFailure(row,stop)) {
@@ -196,6 +211,12 @@ struct Reply {
                 active.clear(); building={}; parts.clear(); answerId.clear(); doneKey.clear(); release(); forget(); return;
             }
             collect(row,m);
+            cut = logs::claudeCut(row,stop);
+            if (cut && !active.empty()) {
+                if (auto text = answer(); !text.empty()) carry += text;
+                parts.clear(); answerId.clear();
+                return;
+            }
             // A later line of the message that produced the result (thinking
             // first, text after, both marked end_turn) completes the same result.
             if (active.empty() && match && !doneKey.empty() && answerId == doneKey) {
@@ -207,8 +228,12 @@ struct Reply {
                     if (logs::agentCall(b)) agentCalls.insert(str(b,"id"));
                     else if (logs::shellCall(b)) shells.insert(str(b,"id"));
             if (stop != "end_turn" && stop != "stop_sequence") {
-                if(!emit && !active.empty() && (target.empty() || active==target))
+                if(!emit && !active.empty() && (target.empty() || active==target)) {
+                    // The cut text led to more work: it is progress, not the answer.
+                    if (!carry.empty()) building.add(isoTime(str(row,"timestamp")),move(carry));
                     building.add(isoTime(str(row,"timestamp")),logs::narration(row,true),answerId);
+                }
+                carry.clear();
                 return;
             }
             if (target.empty() || active == target) {
@@ -220,6 +245,7 @@ struct Reply {
                 auto interim = body;
                 body = answer();
                 if (body.empty()) body = textOnly(field(m,"content"));
+                body.insert(0, exchange(carry, {}));
                 prompt = active.empty() ? W{} : pendingPrompt; // never pair a reply with an older prompt
                 building.excludeAnswer(answerId);
                 if (continued) {
@@ -406,7 +432,7 @@ bool claudeRelevant(const S &line, const S &session) {
     if (line.find("\"toolUseResult\"") == S::npos) return true;
     // The launch record of a background command is short; see launchedCommand.
     if (line.size() < 65536 && line.find("\"backgroundTaskId\":\"") != S::npos) return true;
-    if (line.find("\"agentId\"") == S::npos || line.find("\"tool_use_id\"") == S::npos ||
+    if ((line.find("\"agentId\"") == S::npos && line.find("\"local_workflow\"") == S::npos) || line.find("\"tool_use_id\"") == S::npos ||
         (line.find("\"async_launched\"") == S::npos && line.find("\"isAsync\"") == S::npos)) return false;
     auto row = parse(line);
     return str(row,"type") == "user" && (session.empty() || str(row,"sessionId") == session) &&
