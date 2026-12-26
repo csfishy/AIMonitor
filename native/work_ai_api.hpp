@@ -71,9 +71,10 @@ struct Secrets {
     // consist of several groups of them.
     static bool harmless(const W &s,size_t at){
         static constexpr wstring_view units[]={L"",L"k",L"m",L"b",L"tok",L"token",L"tokens",L"ktok",L"mtok",L"ms",L"s",L"min",L"h",L"d"};
+        // Only punctuation may follow up to the next space or JSON member.
         auto closed=[&](size_t i){
-            if(i<s.size() && (s[i]==L'.' || s[i]==L'|'))++i; // the end of a sentence or table cell
-            return i>=s.size() || s[i]<=L' ' || s[i]>0x7e || wstring_view(L"\"'`,;)]}>*!?").find(s[i])!=wstring_view::npos;
+            const auto next=skip(s,i,L"\"'`)]}>;,.*!?|");
+            return next>=s.size() || s[next]<=L' ' || s[next]>0x7e || wstring_view(s).substr(i,next-i).ends_with(L",\"");
         };
         for(wstring_view word:{L"true",L"false",L"null",L"none"})
             if(wstring_view(s).substr(at).starts_with(word) && closed(at+word.size()))return true;

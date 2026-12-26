@@ -20,7 +20,7 @@
                        L"**Password**: hunter2",L"deploy --token abcdef",L"config['token'] = 'fakefake'",L"The passphrase is correct-horse-9",
                        L"Set-Cookie: sid=fake",L"curl with Bearer fake12345678",L"postgres://user:fake@db.example/x",L"redis://:fake@host:6379",
                        L"token: 123456789:AAFAKEFAKEFAKEFAKEFAKEFAKEFAKE",L"\"token\": \"1234567890abcdef\"",L"token: 4/0AFAKEfakeFAKE",L"token: 7|FAKE0FAKE0FAKE0",
-                       L"token: 1234-5678-9012-3456",L"token: 1234/5678/9012",L"token: 123456789012345",L"token: 1234.FAKE",
+                       L"token: 1234-5678-9012-3456",L"token: 1234/5678/9012",L"token: 123456789012345",L"token: 1234.FAKE",L"token: 1234!FAKEfake",L"token: 1234,FAKEfake",
                        L"SECRET_KEY=fake-1234",L"secretKey: fake1234",L"SECRET_KEY_BASE=fake1234",L"DB_PASS=fake1234",L"db_pass: 123456"}){
             bool secret=false;
             hidden&=ai::filter(line,&secret)==L"[redacted]\r\n";
@@ -30,7 +30,7 @@
         for(auto line:{L"the task-list is ready",L"check disk-usage first",L"import sk-learn-compatible estimators",L"Tokens: 1234 used",
                        L"總 token：12,345",L"token = 3.2k",L"token is expired",L"The tokenizer: bert",L"權杖用量：12345",
                        L"see https://example.com:8080/path@v2",L"ASIAPACIFICREGIONREPORT",L"token: 3.2k/200k (1.6%)",L"\"token\": 1234, \"id\": 5",
-                       L"Token：約 12,345 個",L"token: 5000~6000",L"token: true",L"(token: 512).",L"{\"token\":1234,\"id\":5}",L"token: 1,234.5k, id: 5",L"PASS: 12 tests"}){
+                       L"Token：約 12,345 個",L"token: 5000~6000",L"token: true",L"(token: 512).",L"{\"token\":1234,\"id\":5}",L"{\"token\":\"1234\",\"id\":5}",L"token: 1,234.5k, id: 5",L"PASS: 12 tests"}){
             bool secret=false;
             kept&=ai::filter(line,&secret)==W(line)+L"\r\n" && !secret;
         }
