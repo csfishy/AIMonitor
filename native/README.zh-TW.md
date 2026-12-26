@@ -158,7 +158,7 @@ Start-Process .\bin\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 
 - `--self-test` 使用模擬資料，在目前目錄產生測試報告、面板與精靈預覽 PNG，並測量 1、10、30 隻精靈的離屏繪製時間。數值不代表實際常駐 CPU 使用率。
 - `--smoke-test` 會短暫開啟靜音示範視窗並自行關閉。確認 `smoke.log` 與 `selftest.txt` 最後一行均為 PASS。
-- `python test_history.py` 將 Codex 與 Claude 資料路徑指向暫存目錄，用模擬紀錄驗證分支對話、子任務、Workflow、取消、重複訊息與用量缺漏。另可分別執行 `python test_packs.py`、`python test_creator.py` 和 `python test_startup.py`。
+- `python test_history.py` 將 Codex 與 Claude 資料路徑指向暫存目錄，用模擬紀錄驗證分支對話、子任務、Workflow、取消、重複訊息與用量缺漏。`python test_statusline.py` 用虛構的對話驗證 Claude Code 狀態列腳本，需要 PowerShell，也會測試已安裝的 Git Bash。另可分別執行 `python test_packs.py`、`python test_creator.py` 和 `python test_startup.py`。
 - 直接執行 `--scan-check` 會讀取本機真實紀錄，輸出 `scan.txt` 及兩份僅含完成時間與 Token 數的清單。請只在私人測試目錄執行，避免散布這些紀錄。
 
 ### 本機測試版封裝

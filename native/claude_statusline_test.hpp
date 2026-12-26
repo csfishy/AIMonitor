@@ -60,7 +60,7 @@ void testStatusLine(auto &check) {
         check(statusLine::install() && readFile(statusLine::scriptFile()) == statusLine::script &&
                   all_of(begin(statusLine::script), end(statusLine::script) - 1, [](char c) { return c == '\n' || (c >= ' ' && c < 127); }),
               "The status line script is saved as plain ASCII");
-        saveFile(statusLine::reportFile(), R"({"at":1799999990,"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1800003600},"seven_day":{"used_percentage":41.2,"resets_at":1800086400}},"replies":[4700,1200]})");
+        saveFile(statusLine::reportFile(), R"({"at":1799999990,"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":1800003600},"seven_day":{"used_percentage":41.2,"resets_at":1800086400}},"replies":["00000001-0000-4000-8000-000000000000:4700"]})");
         const bool once = statusLine::changed();
         auto q = statusLine::read(now);
         check(once && !statusLine::changed() && !q.error && q.period[0].left == 76 && q.period[1].left == 58, "Each new report is read once");

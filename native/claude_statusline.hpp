@@ -13,34 +13,71 @@ constexpr char script[] = R"ps(# Status line command for Claude Code, written by
 # are kept, in a file next to this one. The output shows how much is left.
 $text = @($input) -join "`n"
 $file = Join-Path $PSScriptRoot 'claude-statusline.json'
-$last = try { [IO.File]::ReadAllText($file) } catch { '' }
-$kept = @()
+function Get-Limit($json, $name) {
+    if ($json -match ('"' + $name + '"\s*:\s*\{[^{}]*"used_percentage"\s*:\s*([0-9.]+)[^{}]*\}')) {
+        $limit = @{ text = $Matches[0]; used = [double]$Matches[1]; reset = 0 }
+        if ($limit.text -match '"resets_at"\s*:\s*([0-9]+)') { $limit.reset = [double]$Matches[1] }
+        $limit
+    }
+}
+$limits = @{}
 $left = @()
-$new = $false
 foreach ($name in 'five_hour', 'seven_day') {
-    if ($text -match ('"' + $name + '"\s*:\s*\{[^{}]*"used_percentage"\s*:\s*([0-9.]+)[^{}]*\}')) {
-        $used = [double]$Matches[1]
-        $kept += $Matches[0]
-        $left += ('5h ', 'Week ')[$name -eq 'seven_day'] + [math]::Max(0, [math]::Floor(100 - $used)) + '%'
-        if ($used -ge 100 -and -not $last.Contains($Matches[0])) { $new = $true }
+    if ($limit = Get-Limit $text $name) {
+        $limits[$name] = $limit
+        $left += ('5h ', 'Week ')[$name -eq 'seven_day'] + [math]::Max(0, [math]::Floor(100 - $limit.used)) + '%'
     }
 }
-# An idle session runs this too, for example when its mode changes or its prompt
-# cache expires. It repeats the limits of its last reply, and another session may
-# know newer ones. Every reply adds API time, so a known time means no new reply.
-$replies = @(if ($last -match '"replies":\[([0-9,]+)\]') { $Matches[1] -split ',' })
-if ($text -match '"total_api_duration_ms"\s*:\s*([1-9][0-9]*)' -and $Matches[1] -notin $replies) {
-    $replies = @($Matches[1]) + $replies | Select-Object -First 1000
-    $new = $true
+if (-not $left) { return }
+# A new setting makes all open sessions run this at once, so wait for the file.
+$stream = $null
+for ($i = 0; $i -lt 40 -and -not $stream; $i++) {
+    try { $stream = [IO.File]::Open($file, 'OpenOrCreate', 'ReadWrite', 'Read') } catch { Start-Sleep -Milliseconds 25 }
 }
-if ($kept) {
-    if ($new) {
-        $report = '{"at":' + [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ',"rate_limits":{' + ($kept -join ',') +
-            '},"replies":[' + ($replies -join ',') + ']}'
-        try { [IO.File]::WriteAllText($file, $report) } catch { }
+if ($stream) {
+    $last = (New-Object IO.StreamReader $stream).ReadToEnd()
+    if ($last -match '(?s)^\{"at":([0-9]+),"rate_limits":\{(.+)\},"replies":\[.*\]\}$') {
+        $at = $Matches[1]
+        $kept = $Matches[2]
+    } else { $last = '' }
+    # Within one window the use only grows, and the next window resets later.
+    $older = $newer = $full = $false
+    foreach ($name in $limits.Keys) {
+        $limit = $limits[$name]
+        $step = 1
+        if (($old = Get-Limit $last $name) -and $old.reset -and $limit.reset) {
+            $step = $limit.reset - $old.reset
+            if ([math]::Abs($step) -lt 300) { $step = $limit.used - $old.used }
+            if ($step -lt 0) { $older = $true }
+            if ($step -gt 0) { $newer = $true }
+        }
+        if ($limit.used -ge 100 -and $step -gt 0) { $full = $true }
     }
-    'Left: ' + ($left -join ' | ')
+    # Every reply adds API time. An idle session runs this too, for example when
+    # its mode changes, and repeats the limits of its last reply. A repeat counts
+    # only when it shows that a limit was reached, which adds no API time.
+    $session = if ($text -match '"session_id"\s*:\s*"([0-9A-Za-z-]+)"') { $Matches[1] } else { '' }
+    $reply = if ($text -match '"total_api_duration_ms"\s*:\s*([1-9][0-9]*)') { $session + ':' + $Matches[1] }
+    $replies = @([regex]::Matches($last, '"([0-9A-Za-z-]*:[0-9]+)"') | ForEach-Object { $_.Groups[1].Value })
+    $repeat = -not $reply -or $replies -contains $reply
+    # The first report of a session can come from an old reply as well.
+    $current = if ($repeat) { $full -and -not $older } else { $newer -or -not $older -or $last.Contains('"' + $session + ':') }
+    if ($current) {
+        $at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $kept = @($limits.Values | ForEach-Object { $_.text }) -join ','
+    }
+    if (-not $repeat) { $replies = @($reply) + $replies | Select-Object -First 200 }
+    if ($current -or -not $repeat) {
+        $bytes = [Text.Encoding]::ASCII.GetBytes('{"at":' + $at + ',"rate_limits":{' + $kept + '},"replies":["' + ($replies -join '","') + '"]}')
+        try {
+            $stream.Position = 0
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.SetLength($bytes.Length)
+        } catch { }
+    }
+    $stream.Dispose()
 }
+'Left: ' + ($left -join ' | ')
 )ps";
 fs::path scriptFile() { return storage / L"claude-statusline.ps1"; }
 fs::path reportFile() { return storage / L"claude-statusline.json"; }
