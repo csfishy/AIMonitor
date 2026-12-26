@@ -287,6 +287,13 @@ void testClaudeBoundaries(auto &check) {
         check(count(events, Begin) == 1 && count(events, Guide) == 1 && events.back().id == c.key + "u1" && reply.body == L"Done" &&
                   reply.trail.rows.front().text == L"Running in the background." && tasks.size() == 1 && tasks["u1"].used.total == 44,
               "Guidance after an agent reported back stays in its turn");
+        // A Stop hook makes Claude go on as well, but the reply before it stands.
+        vector<J> hook{c.ask("u1", "", "Fix it"), c.say("a1", "u1", "end_turn", text("Fixed")), c.ask("h1", "a1", "Stop hook feedback: run the tests", {{"isMeta", true}}),
+                       c.say("a2", "h1", "tool_use", call("Read")), c.result("r2", "a2", "Read", {{"stdout", "ok"}}), c.ask("u2", "r2", "Also check the docs"),
+                       c.say("a3", "u2", "end_turn", text("Checked"))};
+        tasks = c.history(hook);
+        check(tasks.size() == 2 && c.read(hook, c.key + "u1").body == L"Fixed" && c.read(hook, c.key + "u2").body == L"Checked",
+              "The history and the result window agree on a request typed after a Stop hook");
     }
     // Titles are verified against a digest after a restart.
     {

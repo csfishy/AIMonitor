@@ -535,10 +535,11 @@ struct Reader {
     map<S, S> asked;         // History: the latest prompt that follows each record.
     set<S> quiet;            // Notes that the command after each of them gets no reply.
     set<S> agentCalls, waitingAgents;
-    map<S,set<S>> seedCalls;
-    // Seed only. Commands and agents a turn left running.
-    map<S,set<S>> seedShells, seedCommands, seedAgents;
-    set<S> continued; // History: turns that work on after a reply had ended them.
+    // History: calls that can leave a command or an agent running, those that
+    // each turn did leave running, and the ended turns that their notices have
+    // since continued. The live reader takes over what its seed found.
+    map<S,set<S>> seedCalls, seedShells, seedCommands, seedAgents;
+    set<S> continued;
     set<S> deliveredGuides;
     bool holding = false;
     LL heldSince = 0;
@@ -1206,7 +1207,7 @@ struct Reader {
                 if (!group.empty()) {
                     auto &t = (*tasks)[group];
                     auto &u = field(m, "usage");
-                    if (!bill && c.is_array())
+                    if (c.is_array())
                         for (auto &b : c)
                             if (agentCall(b)) seedCalls[group].insert(str(b,"id"));
                             else if (shellCall(b)) seedShells[group].insert(str(b,"id"));
@@ -1226,17 +1227,15 @@ struct Reader {
                     if (t.failed || stop == "end_turn" || stop == "stop_sequence") {
                         t.end = at;
                         continued.erase(group);
-                    } else {
+                    } else
                         looping.insert(uuid); // a non-terminal assistant record continues the turn
-                        if (t.end) continued.insert(group);
-                    }
                     if (claudeCut(r, stop)) cuts[uuid] = cutTurns[group] = at;
                     else cutTurns.erase(group);
                 }
             } else if (type == "user" && (has(c, "tool_result") || r.contains("toolUseResult"))) {
                 looping.insert(uuid);
             }
-            if (!bill && type == "user" && !prompt && !group.empty()) {
+            if (type == "user" && !prompt && !group.empty()) {
                 if (auto id = launchedCommand(r, c, seedShells[group]); !id.empty()) seedCommands[group].insert(id);
                 else if (auto agent = launchedAgent(r, c, seedCalls[group]); !agent.empty()) seedAgents[group].insert(agent);
                 else if (erase_if(seedAgents[group], [&](const S &id) { return mentionsAgent(c, id, flag(r, "isMeta")); })) {
@@ -1245,9 +1244,9 @@ struct Reader {
                 else if (tasks->contains(group) && tasks->at(group).end && !tasks->at(group).failed &&
                          erase_if(seedCommands[group], [&](const S &id) { return commandNotice(r, c, id); }))
                     continued.insert(group);
-                else if (tasks->contains(group) && tasks->at(group).end &&
+                else if (!bill && tasks->contains(group) && tasks->at(group).end &&
                          str(field(r, "origin"), "kind") == "task-notification")
-                    group.clear(); // Some other turn's command: what follows has no proven owner.
+                    group.clear(); // Seed: some other turn's command, so what follows has no proven owner.
             }
             if (!prompt && inLoop && type != "assistant")
                 looping.insert(uuid); // attachments and progress records inside the loop

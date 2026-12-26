@@ -142,8 +142,8 @@ struct HistoryIndex {
     static constexpr auto name = L"history-index.bin";
     // Rebuild contributions recorded before fork ownership and gap handling (2),
     // before Claude guidance stayed inside its running turn (3), and before
-    // interrupted, cancelled, cut and shell-mode turns were told apart (6).
-    static constexpr int version = 6;
+    // interrupted, cancelled, cut and shell-mode turns were told apart (7).
+    static constexpr int version = 7;
     static constexpr size_t maxBytes = 64 * 1024 * 1024;
     fs::path path;
     J records = J::object();
