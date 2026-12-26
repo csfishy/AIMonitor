@@ -505,12 +505,9 @@ void testClaudeReplyText(auto &check) {
 // Preview 6.1: final message lines, background agents, Desktop chat completion
 // and mid-turn attach. Synthetic records only; thinking blocks are empty.
 void testClaudePreview61(auto &check) {
-    int second = 0;
+    LL clock = epoch(); // The watcher takes records older than their file for copies.
     auto rec = [&](S session, S type, S uuid, S parent, J message, J extra = J::object()) {
-        char at[40];
-        snprintf(at, sizeof at, "2026-12-20T11:%02d:%02dZ", (second / 60) % 60, second % 60);
-        ++second;
-        J r{{"type", type}, {"uuid", uuid}, {"sessionId", session}, {"timestamp", at}, {"message", move(message)}};
+        J r{{"type", type}, {"uuid", uuid}, {"sessionId", session}, {"timestamp", iso(clock++)}, {"message", move(message)}};
         r["parentUuid"] = parent.empty() ? J(nullptr) : J(parent);
         for (auto &[k, v] : extra.items())
             r[k] = v;
