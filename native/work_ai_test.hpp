@@ -18,7 +18,9 @@
                        L"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmYWtlIn0.ZmFrZQ",L"用這把金鑰sk-proj-FAKE1234FAKE1234FAKE",
                        L"aws_secret_access_key: abc/def+ghi",L"\"token\": \"fake\"",L"client_secret: fake",L"密碼：fake1234",L"密碼是 fake1234",
                        L"**Password**: hunter2",L"deploy --token abcdef",L"config['token'] = 'fakefake'",L"The passphrase is correct-horse-9",
-                       L"Set-Cookie: sid=fake",L"curl with Bearer fake12345678",L"postgres://user:fake@db.example/x",L"redis://:fake@host:6379"}){
+                       L"Set-Cookie: sid=fake",L"curl with Bearer fake12345678",L"postgres://user:fake@db.example/x",L"redis://:fake@host:6379",
+                       L"token: 123456789:AAFAKEFAKEFAKEFAKEFAKEFAKEFAKE",L"\"token\": \"1234567890abcdef\"",L"token: 4/0AFAKEfakeFAKE",L"token: 7|FAKE0FAKE0FAKE0",
+                       L"SECRET_KEY=fake-1234",L"secretKey: fake1234",L"SECRET_KEY_BASE=fake1234",L"DB_PASS=fake1234",L"db_pass: 123456"}){
             bool secret=false;
             hidden&=ai::filter(line,&secret)==L"[redacted]\r\n";
             noticed&=secret;
@@ -26,7 +28,8 @@
         check(hidden && noticed,"AI preview removes common credential formats");
         for(auto line:{L"the task-list is ready",L"check disk-usage first",L"import sk-learn-compatible estimators",L"Tokens: 1234 used",
                        L"總 token：12,345",L"token = 3.2k",L"token is expired",L"The tokenizer: bert",L"權杖用量：12345",
-                       L"see https://example.com:8080/path@v2",L"ASIAPACIFICREGIONREPORT"}){
+                       L"see https://example.com:8080/path@v2",L"ASIAPACIFICREGIONREPORT",L"token: 3.2k/200k (1.6%)",L"\"token\": 1234, \"id\": 5",
+                       L"Token：約 12,345 個",L"token: 5000~6000",L"token: true",L"(token: 512).",L"PASS: 12 tests"}){
             bool secret=false;
             kept&=ai::filter(line,&secret)==W(line)+L"\r\n" && !secret;
         }

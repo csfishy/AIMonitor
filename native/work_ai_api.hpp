@@ -66,18 +66,35 @@ struct Secrets {
         }
         return false;
     }
-    // "Token: 12,345" and "token = 3.2k" are usage, not a credential.
-    static bool amount(const W &s,size_t at){
-        auto end=skip(s,at,L"0123456789.,"),unit=end;
-        while(unit<s.size() && letter(s[unit]))++unit;
-        return end>at && unit-end<=6 && (unit==s.size() || !part(s[unit]));
+    // "token: 12,345", "token = 3.2k/200k" and "token: true" are not credentials.
+    // The whole value has to match: a key can also start with digits.
+    static bool harmless(const W &s,size_t at){
+        static constexpr wstring_view units[]={L"",L"k",L"m",L"b",L"tok",L"token",L"tokens",L"ktok",L"mtok",L"ms",L"s",L"min",L"h",L"d"};
+        auto closed=[&](size_t i){
+            i=skip(s,i,L"\"'`)]}>;,.*!?");
+            return i>=s.size() || s[i]<=L' ' || s[i]>0x7e;
+        };
+        for(wstring_view word:{L"true",L"false",L"null",L"none"})
+            if(wstring_view(s).substr(at).starts_with(word) && closed(at+word.size()))return true;
+        for(at=skip(s,at,L"~≈約约 ");;++at){
+            const auto end=skip(s,at,L"0123456789.,");
+            auto unit=end;
+            while(unit<s.size() && letter(s[unit]))++unit;
+            const auto name=wstring_view(s).substr(end,unit-end);
+            if(end==at || end-at>15 || find(begin(units),std::end(units),name)==std::end(units))return false;
+            if(unit<s.size() && s[unit]==L'%')++unit;
+            if(closed(unit))return true;
+            if(wstring_view(L"/~+-").find(s[unit])==wstring_view::npos)return false;
+            at=unit; // 3.2k/200k, 5000-6000
+        }
     }
     enum Name{None,Found,NextLine};
     // "token": "…", client_secret: …, 密碼：… and --token …
     static Name named(const W &line){
         static constexpr wstring_view names[]={L"token",L"權杖",L"令牌",L"secret",L"password",L"passwd",L"passphrase",
-            L"pwd",L"api key",L"apikey",L"access key",L"accesskey",L"account key",L"accountkey",L"private key",
-            L"credential",L"authorization",L"cookie",L"密碼",L"密码",L"金鑰",L"密鑰",L"密钥"};
+            L"pwd",L"_pass",L"api key",L"apikey",L"access key",L"accesskey",L"account key",L"accountkey",L"private key",
+            L"secret key",L"secretkey",L"secret key base",L"signing key",L"encryption key",L"credential",L"authorization",
+            L"cookie",L"密碼",L"密码",L"金鑰",L"密鑰",L"密钥"};
         const W text=lower(line);
         W spaced=text;
         for(auto &c:spaced)if(c==L'_' || c==L'-')c=L' ';
@@ -93,9 +110,10 @@ struct Secrets {
         for(size_t at=0;(at=text.find(L"bearer ",at))!=W::npos;at+=7)
             if(random(skip(text,at+7,L" \"'`"),8))return Found;
         Name found=None;
-        for(auto name:names)
-            for(size_t at=0;(at=spaced.find(name,at))!=W::npos;at+=name.size()){
-                const bool token=name==L"token" || name==L"權杖" || name==L"令牌";
+        for(auto name:names){
+            const bool token=name==L"token" || name==L"權杖" || name==L"令牌";
+            const W &where=name[0]==L'_'?text:spaced; // DB_PASS, but not "PASS: 12 tests"
+            for(size_t at=0;(at=where.find(name,at))!=W::npos;at+=name.size()){
                 auto next=at+name.size();
                 if(!token && next<text.size() && text[next]==L's')++next;
                 if(next<text.size() && (letter(text[next]) || digit(text[next])))continue;
@@ -108,16 +126,17 @@ struct Secrets {
                 if(wstring_view(L":=：＝").find(text[next])!=wstring_view::npos){
                     auto value=skip(text,next,L":=>：＝ \t\"'`*[(<");
                     if(value>=text.size())found=NextLine;
-                    else if(!token || !amount(text,value))return Found;
+                    else if(!token || !harmless(text,value))return Found;
                     continue;
                 }
                 // "the password is …", 密碼是 …: only when what follows looks random.
                 for(wstring_view is:{L"is ",L"是",L"為",L"为"})
                     if(wstring_view(text).substr(next).starts_with(is)){
                         auto value=skip(text,next+is.size(),L":： \t\"'`*");
-                        if(random(value,6) && !(token && amount(text,value)))return Found;
+                        if(random(value,6) && !(token && harmless(text,value)))return Found;
                     }
             }
+        }
         return found;
     }
     // A bare value on the line after "Password:".
