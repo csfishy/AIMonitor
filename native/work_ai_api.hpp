@@ -67,26 +67,33 @@ struct Secrets {
         return false;
     }
     // "token: 12,345", "token = 3.2k/200k" and "token: true" are not credentials.
-    // The whole value has to match: a key can also start with digits.
+    // The whole value has to match, because a key can also start with digits or
+    // consist of several groups of them.
     static bool harmless(const W &s,size_t at){
         static constexpr wstring_view units[]={L"",L"k",L"m",L"b",L"tok",L"token",L"tokens",L"ktok",L"mtok",L"ms",L"s",L"min",L"h",L"d"};
         auto closed=[&](size_t i){
-            i=skip(s,i,L"\"'`)]}>;,.*!?");
-            return i>=s.size() || s[i]<=L' ' || s[i]>0x7e;
+            if(i<s.size() && (s[i]==L'.' || s[i]==L'|'))++i; // the end of a sentence or table cell
+            return i>=s.size() || s[i]<=L' ' || s[i]>0x7e || wstring_view(L"\"'`,;)]}>*!?").find(s[i])!=wstring_view::npos;
         };
         for(wstring_view word:{L"true",L"false",L"null",L"none"})
             if(wstring_view(s).substr(at).starts_with(word) && closed(at+word.size()))return true;
-        for(at=skip(s,at,L"~≈約约 ");;++at){
-            const auto end=skip(s,at,L"0123456789.,");
+        at=skip(s,at,L"~≈約约 ");
+        for(int numbers=0;numbers<2;++numbers){
+            auto end=at;
+            int digits=0;
+            for(;end<s.size();++end)
+                if(digit(s[end]))++digits;
+                else if(!digits || (s[end]!=L',' && s[end]!=L'.') || end+1>=s.size() || !digit(s[end+1]))break;
             auto unit=end;
             while(unit<s.size() && letter(s[unit]))++unit;
             const auto name=wstring_view(s).substr(end,unit-end);
-            if(end==at || end-at>15 || find(begin(units),std::end(units),name)==std::end(units))return false;
+            if(!digits || digits>11 || find(begin(units),std::end(units),name)==std::end(units))return false;
             if(unit<s.size() && s[unit]==L'%')++unit;
             if(closed(unit))return true;
-            if(wstring_view(L"/~+-").find(s[unit])==wstring_view::npos)return false;
-            at=unit; // 3.2k/200k, 5000-6000
+            if(s[unit]!=L'/' && s[unit]!=L'~')return false;
+            at=unit+1;
         }
+        return false;
     }
     enum Name{None,Found,NextLine};
     // "token": "…", client_secret: …, 密碼：… and --token …
