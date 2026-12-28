@@ -1,6 +1,9 @@
 # AI Monitor
 
-## Unreleased
+## v0.10.1 · Browse history during live work
+
+- Use Ctrl+J or the page arrows to read earlier turns while a task or AI review runs. Return to live progress when ready. An incoming result keeps your reading position.
+- Use the glass scrollbar in long AI review previews, handoffs, decisions and companion creator text fields.
 
 - See when Claude Code waits for a permission decision. A companion also stops when its terminal closes, instead of working on forever.
 - Follow Claude Code turns more reliably after an interruption, a canceled prompt, a reply that reached the output limit, or guidance sent while it works. Shell commands started with `!` and slash commands appear the way they were typed.

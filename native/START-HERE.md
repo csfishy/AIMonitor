@@ -1,10 +1,10 @@
-# AI Monitor 0.10.0 for Windows x64
+# AI Monitor 0.10.1 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
 
 **Choose a task companion.** Right-click a pinned card and choose Task companion. Pick an installed companion or Use provider settings. Double-click the card to recall it.
 
-**Find earlier work.** Click a card and press Ctrl+J in a finished task. Press F6 for local context advice. For optional analysis, configure a personal API key in Settings → General → AI assistance. Check excerpts and estimated charges before sending. Automatic sending is off by default.
+**Find earlier work.** Click a card and press Ctrl+J to browse earlier turns, even while a task or review is running. Choose Back to live to see current progress. Press F6 for local context advice. For optional analysis, configure a personal API key in Settings → General → AI assistance. Check excerpts and estimated charges before sending. Automatic sending is off by default.
 
 **Check the tray icon.** Codex is on the left and Claude is on the right. The fill shows weekly quota remaining. A white tick shows the five-hour quota when available. Higher means more remaining. A red fill means less than 20% remains for the week. A red stop sign means the weekly quota is exhausted and overrides the tick. Gray dots mean no data.
 
@@ -14,7 +14,7 @@ Right-click the icon and choose **Tray icon** to display both providers or give 
 
 **Right-click the token bar** to try the glass menu. Use the arrow keys to move, Enter to select and Esc to dismiss. Right-click empty space to browse recent conversations.
 
-**Check task duration.** Open a completed task from a companion, then switch to an older reply and back. The result window, companion card and token bar use the same format, such as **45s**, **8m 32s** or **1h 23m 45s**. A recorded interval under one second appears as **&lt;1s**. A dash means timing is unavailable. Existing history works without rebuilding the index.
+**Check task duration.** Open a completed task from a companion, then switch to an older reply and back. The result window, companion card and token bar use the same format, such as **45s**, **8m 32s** or **1h 23m 45s**. A recorded interval under one second appears as **&lt;1s**. A dash means timing is unavailable. AI Monitor rebuilds the local history index once after this update.
 
 Double-click a desktop companion to open **Task results**. Pin the window with **Ctrl+P**, search with **Ctrl+F** and save a finished reply with **Ctrl+S**. To explore with sample data, extract the ZIP and run **Try-Task-Results.cmd**.
 

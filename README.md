@@ -4,9 +4,9 @@
 
 Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
-**[Download v0.10.0 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.0/SHA256SUMS.txt)
+**[Download v0.10.1 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/SHA256SUMS.txt)
 
-**New in v0.10.0** · [Assign a companion to a pinned task](#task-companions), [jump back to an earlier prompt](#task-results) or [review decisions and prepare a handoff](#ai-review-with-a-personal-openai-api-key).
+**New in v0.10.1** · [Browse earlier turns](#task-results) while a task or AI review runs. Return to live progress when ready. Long handoff previews now use the same glass scrollbar as the reader.
 
 Click a pinned card to read the conversation. Press **Ctrl+J** for the Work navigator or **F6** for context advice. Both work locally. Optional deeper analysis uses a personal OpenAI API key and may incur charges.
 
@@ -57,7 +57,7 @@ Give your project a familiar face. Right-click a pinned card in the right-hand t
 
 ## Task results
 
-Click a pinned Codex or Claude Code card once or choose **Open chat**. In a finished task, click the page counter or press **Ctrl+J** to browse local prompts. Select a turn with the arrow keys and Enter, then choose **Back to turn** to restore your original reading position. Esc dismisses the list. No API key or network request is required for the directory. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Select **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
+Click a pinned Codex or Claude Code card once or choose **Open chat**. Click the page counter or press **Ctrl+J** to browse local prompts, even during a task or AI review. Choose **Back to live** to see current progress. Select a turn with the arrow keys and Enter, then choose **Back to turn** to restore your original reading position. Esc dismisses the list. No API key or network request is required for the directory. With **Task results** enabled, the reader opens first. Follow the task as it runs, then read the final reply in the same window. Press **Ctrl+P** to keep it beside your editor. Select **Continue chat** to return to the source app, or **Reply in app** when the agent has a question.
 
 Completed companion notes stay centered above their owners where space permits. They overlap at the screen edge and can stack. Hover a note or its owner to bring it forward.
 
@@ -79,7 +79,7 @@ If you use companions, you can also double-click one or click its finished resul
 
 ![Task result with context status and reply actions](docs/screenshots/v0100-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
@@ -151,7 +151,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.10.0](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.0) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
+The [v0.10.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -384,7 +384,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.10.0 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.0 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.10.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.1 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 
