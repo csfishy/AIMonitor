@@ -927,6 +927,7 @@ void refresh() {
         return;
     bool changedPins = store.dirty;
     store.update();
+    if (exchange(store.revealTop, false)) view.offset = 0;
     if (changedPins)
         pets::reconcileSleepers();
     auto pt = location();

@@ -439,7 +439,7 @@ void renderSettings(float width, float height) {
                     L"任務開始或結束時，超過上限就先收起最早完成的精靈。"));
     } else {
         auto &s = pins::store;
-        // Five switches share the same height as the three rows in the pins column.
+        // Keep both columns aligned above the bottom controls.
         float row = step * 3 / 5;
         auto displaySwitch = [&](ui::Action action, int i, const W &title, const W &hint, bool on) {
             float y = start + i * row;
@@ -467,12 +467,17 @@ void renderSettings(float width, float height) {
         rangeRow(ui::BarScale, left, start + step * 3 + 20, w, tr(L"Detail scale", L"明細縮放比例"),
                  tr(L"You can also drag the lower left corner of the expanded pane.",
                     L"也可以拖曳明細左下角來縮放，直欄寬度會維持不變。"));
-        switchRow(ui::CodexSync, right, start, w, step, tr(L"Follow Codex pins", L"跟隨 Codex 釘選"),
+        float pinRow = step * 2 / 3;
+        switchRow(ui::CodexSync, right, start, w, pinRow, tr(L"Follow Codex pins", L"跟隨 Codex 釘選"),
                   pins::status(0), pref.syncCodexPins);
-        div(right, 1);
-        switchRow(ui::ClaudeSync, right, start + step, w, step,
+        line(right, start + pinRow, right+w, start + pinRow, p.muted, 1, .32f);
+        switchRow(ui::ClaudeSync, right, start + pinRow, w, pinRow,
                   tr(L"Follow Claude pins · Beta", L"跟隨 Claude 釘選（實驗性）"), pins::status(1),
                   pref.syncClaudeCodePins);
+        line(right, start + 2*pinRow, right+w, start + 2*pinRow, p.muted, 1, .32f);
+        switchRow(ui::LiveFirst, right, start + 2*pinRow, w, pinRow,
+                  tr(L"Move live cards to the top", L"執行中的卡片自動置頂"),
+                  tr(L"New tasks move up and stay in place when done.", L"任務開始時移到最上方，完成後保留位置。"), s.liveFirst);
         div(right, 2);
         float y = start + 2 * step;
         if(pref.tokenBar && pref.syncClaudeCodePins && (s.scopeOptions.size()>1 || !s.claudeScope.empty())) {

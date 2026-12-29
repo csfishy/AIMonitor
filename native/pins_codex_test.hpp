@@ -64,4 +64,24 @@ void testCodexPins() {
     invalid({sections, page(J::array({first, second}))});
     first["section"]["id"] = a;
     invalid({sections, page(J::array({first}))});
+
+    auto project = [&](J ids, S archived = {}) {
+        return codexPins::detail::project(ids,"scope",[&](const S &id,W &title,bool &ignored){
+            ignored = id == archived;
+            if (id == a) title = L"Test";
+            return id == a || id == b;
+        });
+    };
+    require(project(J::array({a})).ordered.size()==1);
+    auto added = project(J::array({a,b}));
+    require(added.valid && added.ordered.size()==2 && added.ordered.back().id==b);
+    auto moved = project(J::array({b,a,b}));
+    require(moved.valid && moved.ordered.size()==2 && moved.ordered.front().id==b &&
+            moved.ordered.front().title==L"Codex · bbbbbbbb");
+    auto removed = project(J::array({a}));
+    require(removed.valid && removed.ordered.front().id==a && removed.ordered.size()==1);
+    require(project(J::array({a,b}),a).ordered.front().id==b);
+    require(project(J::array()).valid && !project(J{}).valid);
+    require(!project(J::array({a,section})).valid && !project(J::array({"'"})).valid);
+    require(!project(J::array({a,a,a,a,a,a,a,a,a,a,a})).valid);
 }

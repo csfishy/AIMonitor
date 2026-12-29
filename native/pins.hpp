@@ -80,6 +80,10 @@ W fallback(const S &key) {
 }
 struct Store {
     vector<S> manual, cached[2];
+    // Display order only. Never write activity back to a provider's pin order.
+    bool liveFirst = false, revealTop = false;
+    vector<S> promoted;
+    S codexScope;
     set<S> hidden;
     map<S, W> titles;
     map<S, Link> links;
@@ -200,6 +204,8 @@ struct Store {
     J localJson() const {
         return J{{"version", 1},
                  {"local", manual},
+                 {"liveFirst", liveFirst},
+                 {"promoted", promoted},
                  {"companions", companions},
                  {"hidden", hidden},
                  {"pendingTurns", pendingTurns},
@@ -225,6 +231,7 @@ struct Store {
     J cacheJson() const {
         // Never persist a prompt, output, transcript, cwd or PID in a pin file.
         J json = J::object();
+        if (!codexScope.empty()) json["codexSidebarScope"] = codexScope;
         for (int w : {0, 1}) {
             J a = J::array();
             for (const auto &key : cached[w]) {
@@ -243,6 +250,7 @@ struct Store {
         return ids;
     }
     void load(const J &prefs, const J &records, const J &cache) {
+        codexScope = str(cache, "codexSidebarScope");
         if (val(prefs, "version") == 1) {
             for (auto &v : field(prefs, "local"))
                 if (v.is_string() && validKey(v.get<S>()) && !local(v.get<S>()))
@@ -261,6 +269,13 @@ struct Store {
             detailScale = int(clamp(val(prefs, "scale", 100), 85LL, 150LL));
             monitor = clean(wide(str(prefs, "monitor")), 64);
             locked = flag(prefs, "locked");
+            liveFirst = flag(prefs, "liveFirst");
+            if (liveFirst) {
+                set<S> seen;
+                for (const auto &v : field(prefs,"promoted"))
+                    if (v.is_string() && validKey(v.get<S>()) && seen.insert(v.get<S>()).second)
+                        promoted.push_back(v.get<S>());
+            }
             contrast = flag(prefs, "contrast");
             cumulative = flag(prefs, "cumulative");
             claudeScope = str(prefs, "claudeScope");
@@ -349,6 +364,7 @@ struct Store {
         dirty = true;
     }
     void remove(const S &key) {
+        erase(promoted, key);
         clearPending(key);
         companions.erase(key);
         erase(manual, key);
@@ -356,6 +372,29 @@ struct Store {
             hidden.insert(key);
         saveLocal();
         dirty = true;
+    }
+    void promote(const S &pin) {
+        if (!liveFirst || !visible(pin)) return;
+        revealTop = dirty = true;
+        if (!promoted.empty() && promoted.front() == pin) return;
+        erase(promoted, pin);
+        promoted.insert(promoted.begin(), pin);
+        saveLocal();
+    }
+    void setLiveFirst(bool on) {
+        liveFirst = on;
+        promoted.clear();
+        if (on) {
+            vector<pair<LL,S>> active;
+            for (const auto &item : items)
+                if (auto v = latest(item); v && v->active())
+                    active.emplace_back(v->started,item.key);
+            stable_sort(active.begin(),active.end(),[](auto &a, auto &b){return a.first>b.first;});
+            for (auto &[time,key] : active) promoted.push_back(key);
+        }
+        revealTop = !promoted.empty();
+        dirty = true;
+        saveLocal();
     }
     void reorder(const S &from, const S &to) {
         bool manualMove = local(from);
@@ -369,6 +408,21 @@ struct Store {
         auto dest = find(keys.begin(), keys.end(), to);
         if (src == keys.end() || dest == keys.end())
             return;
+        if (liveFirst && !promoted.empty()) {
+            auto displayed = [&](const S &key) {
+                return find_if(items.begin(),items.end(),[&](const Item &i){return i.key==key;});
+            };
+            auto a = displayed(from), b = displayed(to);
+            if (a==items.end() || b==items.end()) return;
+            promoted.clear();
+            for (auto &item : items) promoted.push_back(item.key);
+            auto i = promoted.begin() + (a-items.begin()), j = promoted.begin() + (b-items.begin());
+            if (i<j) rotate(i,next(i),next(j));
+            else rotate(j,i,next(i));
+            dirty = true;
+            saveLocal();
+            return;
+        }
         if (src < dest)
             rotate(src, next(src), next(dest));
         else
@@ -467,6 +521,7 @@ struct Store {
             }
             items.clear();
             set<S> seen;
+            vector<pair<LL,S>> joined;
             auto append = [&](const S &key, bool pinned) {
                 if ((!pinned && hidden.contains(key)) || !seen.insert(key).second)
                     return;
@@ -475,9 +530,13 @@ struct Store {
                 item.who = !key.starts_with("codex:");
                 item.manual = pinned;
                 auto ids = sessions(key);
-                if (ids != item.sessions)
+                bool newSessions = ids != item.sessions;
+                if (newSessions)
                     item.revision = UINT_MAX;
                 item.sessions = move(ids);
+                if (liveFirst && newSessions && !count(promoted.begin(),promoted.end(),key))
+                    if (auto v = latest(item); v && v->active())
+                        joined.emplace_back(v->started,key);
             };
             for (auto &key : manual)
                 append(key, true);
@@ -487,6 +546,31 @@ struct Store {
             if (pref.syncClaudeCodePins && !scopePending)
                 for (auto &key : cached[1])
                     append(key, false);
+            if (liveFirst) {
+                // A new pin or a late Claude alias can first appear mid-turn.
+                stable_sort(joined.begin(),joined.end());
+                for (auto &[time,key] : joined) promote(key);
+                map<S,size_t> rank;
+                set<S> retained(manual.begin(),manual.end());
+                for (auto &source : cached)
+                    for (const auto &k : source)
+                        if (!hidden.contains(k)) retained.insert(k);
+                vector<S> keep;
+                for (const auto &raw : promoted) {
+                    auto k = canonical(raw);
+                    if (retained.contains(k) && rank.emplace(k,keep.size()).second)
+                        keep.push_back(k);
+                }
+                if (keep != promoted) {
+                    promoted = move(keep);
+                    saveLocal();
+                }
+                auto position = [&](const Item &i) {
+                    auto it = rank.find(i.key);
+                    return it == rank.end() ? rank.size() : it->second;
+                };
+                stable_sort(items.begin(),items.end(),[&](const Item &a,const Item &b){return position(a)<position(b);});
+            }
             dirty = false;
         }
         for (auto &item : items) {
@@ -546,7 +630,8 @@ void apply(codexPins::Snapshot s) {
         changed |= store.titles[k] != item.title;
         store.titles[k] = move(item.title);
     }
-    if (next != store.cached[0] || changed) {
+    if (next != store.cached[0] || changed || store.codexScope != s.sidebarScope) {
+        store.codexScope = move(s.sidebarScope);
         store.cached[0] = move(next);
         store.saveCache();
         store.dirty = true;
@@ -650,7 +735,7 @@ void fetch(int w) {
         nextCodex = ms() + 30000;
     bool includePins = w && pref.syncClaudeCodePins;
     thread([w, gen = generation, includePins, cached = includePins ? store.claudePinIds() : set<S>{},
-            prefer = store.claudeScope] {
+            prefer = store.claudeScope, previousScope = store.codexScope] {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         codexPins::Snapshot codex;
         claudePins::Snapshot claude;
@@ -658,7 +743,7 @@ void fetch(int w) {
             if (w)
                 claude = claudePins::read(includePins, cached, prefer);
             else
-                codex = codexPins::read();
+                codex = codexPins::read(previousScope);
         } catch (...) {
         }
         post([=, codex = move(codex), claude = move(claude)]() mutable {
@@ -772,6 +857,7 @@ void event(const Event &e) {
         if (store.pendingTurn(pin) != e.id && store.clearPending(pin))
             store.saveLocal();
         v = {e.id, Begin, e.tokens, ms(), 0, e.target};
+        if (!e.id.empty()) store.promote(pin);
         v.conversation = e.conversation;
         if (!pref.pets && e.who && !demo && !testing)
             thread([t = e.target, id = e.id]() mutable {
@@ -846,7 +932,10 @@ W status(int w) {
     if (w == 1)
         return tr(L"Following Claude pins · ", L"跟隨 Claude 釘選 · ") + to_wstring(store.cached[1].size()) +
                tr(L"", L" 個");
-    return tr(L"Following · ", L"同步中 · ") + to_wstring(store.cached[w].size()) + tr(L" pins", L" 個釘選");
+    if (!store.codexScope.empty())
+        return tr(L"Sidebar · ", L"側欄 · ") + to_wstring(store.cached[0].size()) +
+               tr(L"/10 local · may include groups", L"/10 筆本機對話，可能含自訂分組");
+    return tr(L"App Server · ", L"本機服務 · ") + to_wstring(store.cached[w].size()) + tr(L" pins", L" 個釘選");
 }
 nav::Target target(const Item &item) {
     nav::Target t;

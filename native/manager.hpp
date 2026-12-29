@@ -1034,6 +1034,11 @@ void change(int code) {
             return;
         }
         auto &s = pins::store;
+        if (actionId == ui::LiveFirst && current == Section::Bar) {
+            s.setLiveFirst(!s.liveFirst);
+            tokenbar::refresh();
+            return;
+        }
         if (actionId == ui::Tint || actionId == ui::BarLock) {
             if (actionId == ui::Tint)
                 s.contrast = !s.contrast;

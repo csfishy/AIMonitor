@@ -80,6 +80,47 @@ void testTokenBar() {
     const S id = "local_" + b, key = "claude-code:" + id;
     const S one = pins::rawKey(0, a), two = pins::rawKey(0, c);
     {
+        auto prior = move(store);
+        const auto due = pins::dueScan;
+        store = {};
+        store.add(one);
+        store.cached[0] = {two};
+        store.cached[1] = {key};
+        store.link(id,b);
+        store.index();
+        auto order = [&] {
+            store.update();
+            vector<S> keys;
+            for (auto &i : store.items) keys.push_back(i.key);
+            return keys;
+        };
+        const vector<S> normal{one,two,key}, cx{two,one,key}, cl{key,two,one};
+        pins::event({0,Begin,"cx:first",{},c});
+        require(!store.liveFirst && order()==normal,"Default keeps source pin order");
+        store.setLiveFirst(true);
+        require(order()==cx && exchange(store.revealTop,false),"Already active conversation moves up");
+        pins::event({1,Begin,"cl:first",{},b});
+        require(order()==cl && exchange(store.revealTop,false),"Claude starts above local and Codex cards");
+        pins::event({0,Work,"cx:first",{},c});
+        pins::event({0,Begin,"cx:first",{},c});
+        pins::event({0,Begin,"cx:child","cx:first",a});
+        pins::event({1,Done,"cl:first",{},b});
+        store.dirty=true;
+        require(order()==cl && !store.revealTop,"Progress, duplicate starts, children, Done and sync preserve order");
+        pins::Store loaded;
+        loaded.load(store.localJson(),J::object(),store.cacheJson());
+        loaded.update();
+        require(loaded.liveFirst && loaded.items.size()==3 && loaded.items.front().key==key,
+                "Live order survives restart");
+        pins::event({0,Done,"cx:first",{},c});
+        pins::event({0,Begin,"cx:second",{},c});
+        require(order()==vector<S>{two,key,one},"Next turn promotes only its conversation");
+        store.setLiveFirst(false);
+        require(order()==normal && store.promoted.empty(),"Switch off restores source order");
+        pins::dueScan=due;
+        store=move(prior);
+    }
+    {
         const auto due = pins::dueScan;
         store.add(one);
         store.add(two);

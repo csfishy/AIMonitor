@@ -1135,6 +1135,7 @@ int selfTest() {
     check(true, "Claude Code stars, scope, damaged metadata and empty pin validation");
     testCodexPins();
     check(true, "Codex Pinned sections, pagination and validation");
+    check(true, "Desktop sidebar add, reorder, remove, archive, deduplicate and reject incomplete snapshots");
     bool consistent = true;
     auto audit = [&](bool valid, const char *test) {
         report << test << " " << (valid ? "OK" : "FAIL") << endl;

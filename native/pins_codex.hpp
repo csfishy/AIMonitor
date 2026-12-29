@@ -1,5 +1,6 @@
 #pragma once
-// Read the built-in local Pinned section through the desktop app's bundled App Server.
+#include <optional>
+// Prefer the account sidebar projection. Older desktops use the bundled App Server.
 // Never change a section or resume a thread. The caller owns the last good snapshot.
 namespace codexPins {
 struct Item {
@@ -9,6 +10,7 @@ struct Item {
 struct Snapshot {
     bool valid = false;
     vector<Item> ordered;
+    S sidebarScope;
 };
 
 namespace detail {
@@ -183,12 +185,15 @@ struct Server {
 };
 } // namespace detail
 
-Snapshot read() {
+#include "pins_sidebar.hpp"
+Snapshot read(S previousScope = {}) {
     static mutex gate;
     unique_lock guard(gate, try_to_lock);
     if (!guard || !running || demo || testing)
         return {};
     try {
+        auto sidebar = detail::sidebar(codexRoot, previousScope);
+        if (sidebar) return move(*sidebar);
         W path = packaged();
         detail::Server server;
         if (path.empty() || !server.start(path))

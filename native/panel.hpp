@@ -53,6 +53,7 @@ enum Action {
     BarQuota,
     Tint,
     BarLock,
+    LiveFirst,
     BarScale,
     CodexSync,
     ClaudeSync,

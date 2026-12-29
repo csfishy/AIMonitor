@@ -978,6 +978,10 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 test(manager::window == center && manager::current == manager::Section::Bar &&
                          !IsWindowVisible(panel),
                      "Direct token bar shortcut uses the same settings window");
+                press(manager::option(ui::LiveFirst));
+                test(pins::store.liveFirst, "Promote new live cards from pinned conversation settings");
+                press(manager::option(ui::LiveFirst));
+                test(!pins::store.liveFirst && pins::store.promoted.empty(), "Restore source pin order");
                 press(manager::option(ui::Tint));
                 test(pins::store.contrast, "Glass tint control");
                 press(manager::option(ui::Tint));
