@@ -1,4 +1,5 @@
 """Run against the Windows build on a desktop without a running demo."""
+import os
 import subprocess
 import tempfile
 import time
@@ -6,7 +7,31 @@ from pathlib import Path
 
 app = Path(__file__).resolve().parent / 'bin' / 'AIMonitor-win-x64.exe'
 
+def tray_records(app):
+    """Check only this executable. Older Windows versions may lack this key."""
+    if os.name != 'nt':
+        return set()
+    import winreg
+    try:
+        root = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Control Panel\NotifyIconSettings')
+    except FileNotFoundError:
+        return set()
+    found = set()
+    with root:
+        for index in range(winreg.QueryInfoKey(root)[0]):
+            try:
+                name = winreg.EnumKey(root, index)
+                with winreg.OpenKey(root, name) as key:
+                    path = winreg.QueryValueEx(key, 'ExecutablePath')[0]
+                if Path(path) == app:
+                    found.add(name)
+            except FileNotFoundError:
+                continue
+    return found
+
+
 def check_startup(app):
+    before = tray_records(app)
     with tempfile.TemporaryDirectory() as folder:
         cwd = Path(folder)
         for arg in ['--help', '-h', '/?']:
@@ -31,6 +56,8 @@ def check_startup(app):
             second = subprocess.run([app, '--smoke-test'], cwd=cwd, timeout=6)
             assert second.returncode == 4 and first.poll() is None
             assert first.wait(timeout=60) == 0, (cwd / 'smoke.log').read_text()
+            assert not (tray_records(app) - before), 'Smoke test registered a new Explorer tray icon'
+            print('No new tray record PASS')
             print('Duplicate blocked, original process completed PASS')
             for line in (cwd / 'smoke.log').read_text().splitlines():
                 if any(tag in line for tag in ('mini', 'thread_spawn', 'Hover ', 'recall',

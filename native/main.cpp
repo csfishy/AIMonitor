@@ -54,6 +54,7 @@ NOTIFYICONDATAW icon{sizeof(icon)};
 UINT created = RegisterWindowMessageW(L"TaskbarCreated");
 bool installed = false;
 bool trayEnabled = false;
+bool trayPreviewOnly = false; // Exercise icon rendering without creating per-path Explorer records.
 POINT anchor() {
     NOTIFYICONIDENTIFIER id{sizeof(id), host, 1};
     RECT r{};
@@ -77,7 +78,8 @@ void refreshTray() {
     icon.uCallbackMessage = TRAY;
     icon.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     wcsncpy_s(icon.szTip, tip.c_str(), _TRUNCATE);
-    installed = Shell_NotifyIconW(installed ? NIM_MODIFY : NIM_ADD, &icon) != 0;
+    if (!trayPreviewOnly)
+        installed = Shell_NotifyIconW(installed ? NIM_MODIFY : NIM_ADD, &icon) != 0;
     if (previous)
         DestroyIcon(previous);
 }
@@ -313,11 +315,11 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 SendMessageW(panel, WM_LBUTTONUP, 0, l);
             };
             if (step == 0) {
-                test(installed && IsWindowVisible(panel), "Tray and panel");
+                test(trayPreviewOnly && !installed && icon.hIcon && IsWindowVisible(panel), "Smoke renders the panel and icon without registering a tray entry");
                 for (int view : {1,2,0}) {
                     setTrayView(view);
                     W tip(icon.szTip);
-                    test(installed && icon.hIcon && (tip.find(L"Codex")!=W::npos)==(view!=2) &&
+                    test(!installed && icon.hIcon && (tip.find(L"Codex")!=W::npos)==(view!=2) &&
                          (tip.find(L"Claude")!=W::npos)==(view!=1), "Tide tray switches providers in place");
                 }
                 RECT actual{};
@@ -1669,8 +1671,8 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
     case WM_DESTROY:
         running = false;
         audio.stop();
+        if (trayEnabled && !trayPreviewOnly) Shell_NotifyIconW(NIM_DELETE, &icon);
         trayEnabled = installed = false;
-        Shell_NotifyIconW(NIM_DELETE, &icon);
         if (icon.hIcon) DestroyIcon(icon.hIcon);
         icon.hIcon = nullptr;
         PostQuitMessage(resultCode);
@@ -1881,9 +1883,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (demo)
             demoData();
         if (!galleryDemo) {
+            trayPreviewOnly = smoke;
             trayEnabled = true;
             refreshTray();
-            SetTimer(host, 6, 5000, nullptr);
+            if (!trayPreviewOnly) SetTimer(host, 6, 5000, nullptr);
         }
         if (demo) {
             if (smoke) {

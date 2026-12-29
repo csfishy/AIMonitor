@@ -397,7 +397,7 @@ Start-Process .\AIMonitor-win-x64.exe -ArgumentList '--self-test' -Wait
 Start-Process .\AIMonitor-win-x64.exe -ArgumentList '--smoke-test' -Wait
 ```
 
-The first test writes sample screenshots and checks event parsing, quota calculations and companion behavior. The second briefly opens a muted preview in an interactive Windows session. Both `selftest.txt` and `smoke.log` should end with `PASS`.
+The first test writes sample screenshots and checks event parsing, quota calculations and companion behavior. The second opens a muted preview and renders the tray icon and tooltip without registering an icon with Explorer. Use the first test for screenshots. For interactive demos and real tray checks, reuse a single executable path across builds so Windows can reuse the same icon settings. Both `selftest.txt` and `smoke.log` should end with `PASS`.
 
 Run `AIMonitor-win-x64.exe --community-check` for the offline gallery tests and sample screenshots. Check `community-check.log` for `PASS`. See the [community feed format](docs/gallery/README.md) for the separate publication path.
 
