@@ -1,5 +1,11 @@
 # AI Monitor
 
+## v0.10.2 · Codex sidebar sync and live card order
+
+- Follow new pins, removals and moves from the Codex Desktop sidebar cache. It contains up to 10 local conversations, including custom sections when space allows. Keep the previous list on incomplete reads or ambiguous snapshots.
+- Optionally move new tasks to the top of the token bar. Completed cards keep their position across restarts. Turning the setting off restores the original pin order.
+- Render tray icons during startup tests without adding Windows notification area entries.
+
 ## v0.10.1 · Browse history during live work
 
 - Use Ctrl+J or the page arrows to read earlier turns while a task or AI review runs. Return to live progress when ready. An incoming result keeps your reading position.

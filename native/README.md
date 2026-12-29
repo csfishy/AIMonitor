@@ -4,6 +4,8 @@
 
 Run `AIMonitor-win-x64.exe` from a writable folder. Click the notification area icon to open the usage panel. Codex is on the left and Claude is on the right. The fill shows weekly quota remaining and the white tick shows five-hour quota remaining when reported. Right-click and choose **Tray icon** to show a single provider at full width.
 
+**Follow the newest task.** Open Settings → Token bar → Pinned conversations and enable Move live cards to the top. Completed cards keep their position. The Codex sidebar cache holds up to 10 local conversations and can include custom sections. Use + to add missing pins locally.
+
 ## First run
 
 1. Sign in to Codex Desktop or Codex CLI using your ChatGPT account. For Claude, sign in to Claude Code on Windows.

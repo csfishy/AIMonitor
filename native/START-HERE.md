@@ -1,6 +1,8 @@
-# AI Monitor 0.10.1 for Windows x64
+# AI Monitor 0.10.2 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
+
+**Follow the newest task.** Open Settings → Token bar → Pinned conversations and enable Move live cards to the top. Completed cards keep their position. The Codex sidebar cache holds up to 10 local conversations and can include custom sections. Use + to add missing pins locally.
 
 **Choose a task companion.** Right-click a pinned card and choose Task companion. Pick an installed companion or Use provider settings. Double-click the card to recall it.
 

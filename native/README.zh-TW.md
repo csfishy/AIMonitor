@@ -1,14 +1,17 @@
-# AI Monitor 原生 C++ 版 v0.10.1
+# AI Monitor 原生 C++ 版 v0.10.2
 
 [下載 Windows x64 單檔](https://github.com/csfishy/AIMonitor/releases/latest/download/AIMonitor-win-x64.exe) · [發行說明](https://github.com/csfishy/AIMonitor/releases/latest)
 
 ## 這一版的改善
 
+- 跟隨新版 Codex 側欄的新增、取消釘選與排序。側欄快取最多有 10 筆本機對話，可能包含自訂分組。
+- 在「設定 → 用量浮窗 → 釘選對話」開啟「執行中的卡片自動置頂」。任務結束後保留位置，關閉選項即可恢復原始順序。
+
 - 在右側浮窗的任務卡按右鍵，選「指定精靈」。每個釘選對話可使用不同精靈，選「跟隨預設設定」即可恢復。詳見[浮窗操作說明](TOKENBAR.zh-TW.md)。
 - 單擊卡片開啟整合資訊，按 Ctrl+J 瀏覽歷史紀錄。任務執行中也能翻頁，按「回到進行中」可查看最新進度。按 F6 或點選健康度燈號，查看本機建議。Claude Code 的 Context 壓力可能為估計值。
 - 在「設定 → 一般」設定個人 OpenAI API 金鑰後，可選擇深入分析，整理章節、決策及交接摘要。送出的對話節錄可能包含 Claude Code 內容。預設關閉自動送出，請先核對資料與預估費用。
 
-[下載完整 ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/AIMonitor-win-x64.zip) · [核對 SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/SHA256SUMS.txt)
+[下載完整 ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/AIMonitor-win-x64.zip) · [核對 SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/SHA256SUMS.txt)
 
 ## v0.9.2 的改善
 

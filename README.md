@@ -4,9 +4,9 @@
 
 Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
-**[Download v0.10.1 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.1/SHA256SUMS.txt)
+**[Download v0.10.2 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/SHA256SUMS.txt)
 
-**New in v0.10.1** · [Browse earlier turns](#task-results) while a task or AI review runs. Return to live progress when ready. Long handoff previews now use the same glass scrollbar as the reader.
+**New in v0.10.2** · [Follow Codex sidebar changes](#pin-a-conversation) and optionally [move new tasks to the top](#keep-the-newest-task-in-view). Cards stay in place when work finishes.
 
 Click a pinned card to read the conversation. Press **Ctrl+J** for the Work navigator or **F6** for context advice. Both work locally. Optional deeper analysis uses a personal OpenAI API key and may incur charges.
 
@@ -79,7 +79,7 @@ If you use companions, you can also double-click one or click its finished resul
 
 ![Task result with context status and reply actions](docs/screenshots/v0100-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
@@ -151,7 +151,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.10.1](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.1) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
+The [v0.10.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -180,10 +180,25 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 </tr>
 </table>
 
-1. Open the tray panel and choose **Settings → Token bar → Show token bar**. The bar starts off. Once enabled, it follows local Codex pins in sidebar order by default.
+1. Open the tray panel and choose **Settings → Token bar → Show token bar**. The bar starts off. Once enabled, it checks the Codex sidebar about every 30 seconds.
 2. Click **+** on the bar to choose a recent conversation, or right-click a task or companion to pin it locally. Turn on **Follow Claude pins · Beta** to include starred, unarchived conversations from Claude Desktop's **Code** tab. Drag Claude pins to reorder them in AI Monitor. Changes stay local.
 3. Hover over a row to see one turn's input, output, included helper usage and duration. Trace the chart to inspect up to 20 completed turns. The total covers the available history. Dashed values are provisional, **≥** means only part of the usage is known, and **—** means data is missing.
 4. Enable **Show remaining quota** for one ring per connected provider. The arc and center number show the percentage left in the five-hour window when available, otherwise the weekly window. A translucent tint along the inner edge shifts from teal to amber to coral as quota runs low. The arc keeps its provider color. Hover anywhere on the ring to see reset times and highlight the displayed window. Moving from a task to a ring hides unlocked details.
+
+**Which Codex conversations appear?** Newer Codex Desktop builds cache up to 10 local conversations, with pinned items first. Custom sections can fill unused slots. Use **+** to pin any missing conversation locally. If multiple sidebar snapshots conflict or a read is incomplete, AI Monitor keeps the last good list. Older installations without the sidebar cache use the local App Server.
+
+### Keep the newest task in view
+
+Open **Settings → Token bar → Pinned conversations** and enable **Move live cards to the top**. This option is off by default.
+
+<table>
+<tr>
+<td width="84%"><img src="docs/screenshots/v0102-pinned-conversations.png" alt="Token bar settings with Move live cards to the top under Pinned conversations"></td>
+<td width="16%"><img src="docs/screenshots/v0102-live-order.png" alt="Dashboard is live above a completed review and idle tests"></td>
+</tr>
+</table>
+
+Each new task moves its card to the top, whether it comes from Codex or Claude Code. Progress updates, completion and marking a result as read leave the order alone. AI Monitor remembers the order across restarts. Turn the option off to restore the original pin order. Neither app’s sidebar changes.
 
 **Live** means the task is running. **✓ Done** pulses blue when a pinned task finishes. Hover over the card or its latest details for two seconds to mark it **Idle** and put the companion to sleep in place. Opening the conversation from the bar or manually dismissing its finished companion also clears the reminder. Unread completions persist locally across restarts. Mint and apricot trend lines identify Codex and Claude.
 
@@ -200,7 +215,7 @@ Enable **Settings → Token bar → Auto-hide token bar** to leave a slim glass 
 
 Drag the lower-left corner of the detail pane to resize it independently. Use **Deepen glass tint** over busy backgrounds.
 
-![Token bar settings showing quota, contrast and pin source controls](docs/screenshots/v051-token-bar.png)
+[See the token bar settings](#keep-the-newest-task-in-view).
 
 </details>
 
@@ -362,7 +377,7 @@ $text | & "$env:LOCALAPPDATA\AiMonitorNative\claude-statusline.ps1" | Out-Null
 | Codex tasks | Local JSONL or Zstandard-compressed JSONL in sessions and archived_sessions under CODEX_HOME or %USERPROFILE%\.codex. Each completed user turn is a row. It includes linked child turns when the records support attribution. |
 | Claude tasks | Local main-session JSONL under projects in the Claude Code config directory. Repeated records for the same assistant response are counted once. Input includes cache reads and writes. Linked subagent and workflow usage is included when the owner can be identified. Turns that a branched conversation shares with its original are counted once. |
 | Claude sessions | Process ID, session ID and status from the sessions folder in the Claude Code config directory. Read-only. Used to notice permission prompts and closed terminals while a task is running, and to find the right window or workspace. |
-| Codex pins | Read from the local desktop app server. AI Monitor follows the built-in pinned section without changing it. |
+| Codex pins | Read from the local Codex sidebar cache and thread metadata, with a local App Server fallback for older installations. No changes are written to Codex. |
 | Claude pins | Read from local Code session metadata for one account and workspace. New pins append to the local order. General chats and Cowork are excluded. |
 
 The first scan builds a local index. Later launches reuse unchanged transcripts and can show the last saved Codex trend while checking for changes. Files in `%LOCALAPPDATA%\AiMonitorNative` include conversation IDs, pin titles, display order, token counts and references to source records. Task details can show a prompt excerpt. Hide the token bar before sharing your screen if the titles or prompts are sensitive.
@@ -384,7 +399,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.10.1 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.1 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.10.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.2 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 
