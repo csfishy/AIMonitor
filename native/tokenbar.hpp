@@ -13,20 +13,38 @@ constexpr float tabWidth = 10, tabHeight = 200;
 constexpr float quotaRadius = 20.5f;
 struct Dial {
     int period = -1, left = -1;
+    bool cached = false;
+    int five = -1;
+    bool fiveCached = false;
+    bool softRim = false;
     bool operator==(const Dial &) const = default;
 };
-// Prefer the current five-hour window, including idle and exhausted readings,
-// then the weekly one. A fresh Desktop reading counts even while the API query
-// fails: the panel shows the same value with its source. Cached values do not.
-Dial quotaDial(int who) {
-    const auto &q = quotas[who];
-    const LL now = epoch();
+// Both periods refresh independently. Never substitute a short window for the weekly number.
+Dial selectDial(const Quota &q, LL now) {
+    Dial result;
     for (int i : {0, 1}) {
         const auto &v = q.period[i];
-        if (freshPeriod(v, now) && (!q.error || v.source == LimitSource::Desktop))
-            return {i, min(v.left, 100)};
+        bool cached = q.error == 4 && v.state == LimitState::Cached && withinRailCache(v, now);
+        if (!cached && (!freshPeriod(v, now) || (v.reset && v.reset <= now) ||
+                        (q.error && v.source != LimitSource::Desktop)))
+            continue;
+        result.period = i;
+        result.left = min(v.left, 100);
+        result.cached = cached;
+        if (!i) {
+            result.five = result.left;
+            result.fiveCached = cached;
+        }
     }
-    return {};
+    return result;
+}
+Dial quotaDial(int who) {
+    const auto &q = quotas[who];
+    auto dial = selectDial(q, epoch());
+    // An expired, cached or temporarily missing short window is not weekly-only.
+    dial.softRim = dial.period == 1 && !q.error && !dial.cached && q.period[0].left < 0 &&
+                   (who == 0 || q.persistentMissingFive());
+    return dial;
 }
 bool liveQuota(int who) { return quotaDial(who).period >= 0; }
 float quotaHeight() {
@@ -346,6 +364,26 @@ Color quotaTint(int left) {
     }
     return stops[0].second;
 }
+Color fiveHourTint(int left) {
+    int level = clamp(left, 0, 35);
+    return 0xff0000u | ((66 + (189 * level + 17) / 35) << 8) | (77 + (178 * level + 17) / 35);
+}
+constexpr float outerRadius = 24.2f;
+void fiveHourArc(int left, bool cached) {
+    if (left < 0) return;
+    constexpr float r = outerRadius;
+    Color tint = fiveHourTint(left);
+    float alpha = cached ? .51f : 1.f;
+    rt->DrawEllipse(Ellipse({0, 0}, r, r), brush(tint, alpha * (left ? .15f : .60f)), 1.f);
+    // Soft shoulders and a narrow core stay inside the existing 55 DIP pitch.
+    for (float width : {5.8f, 3.6f, 1.45f}) {
+        float opacity = alpha * (width > 5 ? .11f : width > 3 ? .24f : 1.f);
+        if (left)
+            ui::quotaArc(0, 0, left, tint, r, width, false, opacity);
+        else
+            dot(0, -r, width * .72f, tint, opacity);
+    }
+}
 void quotaStrip() {
     view.displayed = railQuotas();
     if (!quotaHeight()) return;
@@ -354,12 +392,25 @@ void quotaStrip() {
         if (dial.period < 0) continue;
         Transform local(Mat::Scale(view.railScale, 1.f) * Mat::Translation(rail / 2, quotaCenter(who)));
         constexpr float stroke = 4.25f;
-        quotaLens(quotaRadius - stroke / 2, quotaTint(dial.left));
+        bool weekly = dial.period == 1;
+        quotaLens(quotaRadius - stroke / 2, weekly ? quotaTint(dial.left) : night);
         const auto track = Ellipse({0, 0}, quotaRadius, quotaRadius);
         rt->DrawEllipse(track, brush(night, .25f), stroke + 1.f);
-        rt->DrawEllipse(track, brush(accent(who), .20f), stroke);
-        ui::quotaArc(0, 0, dial.left, accent(who), quotaRadius, stroke, true);
-        label(to_wstring(dial.left), -18, -10, 36, 20, white, 13.f, true, 1);
+        if (weekly) {
+            rt->DrawEllipse(track, brush(accent(who), .20f), stroke);
+            ui::quotaArc(0, 0, dial.left, accent(who), quotaRadius, stroke, true);
+        }
+        label(weekly ? to_wstring(dial.left) : L"—", -18, -10, 36, 20, white, 13.f, true, 1);
+        if (dial.cached)
+            rt->FillEllipse(Ellipse({0, 0}, quotaRadius + stroke * .5f, quotaRadius + stroke * .5f),
+                            brush(night, .42f));
+        if (dial.softRim) {
+            const auto rim = Ellipse({0, 0}, outerRadius, outerRadius);
+            rt->DrawEllipse(rim, brush(white, .055f), 2.6f);
+            rt->DrawEllipse(rim, brush(white, .40f), 1.f);
+        } else {
+            fiveHourArc(dial.five, dial.fiveCached);
+        }
     }
     line(15, view.listTop() - 4, rail - 15, view.listTop() - 4, white, .9f, .27f);
 }

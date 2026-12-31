@@ -454,8 +454,8 @@ void renderSettings(float width, float height) {
                       tr(L"Hover over the tab on the right edge to show the bar.", L"滑鼠移到螢幕右側的玻璃短條即可展開。"),
                       pref.barAutoHide);
         displaySwitch(ui::BarQuota, 2, tr(L"Show remaining quota", L"顯示剩餘額度"),
-                      tr(L"Show the 5-hour quota if available, otherwise weekly.",
-                         L"優先顯示 5 小時剩餘額度，若無資料則顯示每週額度。"),
+                      tr(L"Weekly quota inside, 5-hour quota on the outer ring.",
+                         L"內圈顯示每週額度，外圈顯示 5 小時額度。"),
                       pref.barQuota);
         displaySwitch(ui::Tint, 3, tr(L"Deepen glass tint", L"加深浮窗底色"),
                       tr(L"Keep both panes dark when the pointer moves away.", L"滑鼠移開後，直欄與明細仍保留較深底色。"),

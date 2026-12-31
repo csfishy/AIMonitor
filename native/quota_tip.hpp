@@ -16,8 +16,9 @@ Hit locate(POINT pt) {
         auto dial = quotaDial(who);
         if (dial.period < 0) continue;
         float dy = y - quotaCenter(who);
-        if (x * x + dy * dy <= 25 * 25)
-            return {who, dial.period};
+        float d2 = x * x + dy * dy;
+        if (d2 <= 25 * 25)
+            return {who, dial.five >= 0 && d2 >= 22.8f * 22.8f ? 0 : dial.period};
     }
     return {};
 }
@@ -29,9 +30,10 @@ struct Frame {
     Hit hit;
     Row rows[2];
     bool chinese = false, single = false;
+    W connection;
     float scale = 1;
     int x = 0, y = 0;
-    float height() const { return header + (single ? 1 : 2) * rowHeight + 7; }
+    float height() const { return header + (single ? 1 : 2) * rowHeight + (connection.empty() ? 7 : 33); }
     bool operator==(const Frame &) const = default;
 };
 Frame describe(Hit hit) {
@@ -39,11 +41,20 @@ Frame describe(Hit hit) {
     f.hit = hit;
     f.chinese = zh();
     const auto &q = quotas[hit.who];
-    f.single = ui::singleWeek(hit.who, q);
+    const auto dial = quotaDial(hit.who);
+    if (dial.cached || dial.fiveCached)
+        f.connection = tr(L"Offline · Last update ", L"連線暫時中斷 · 最後更新 ") +
+                       date(q.period[dial.cached ? dial.period : 0].at, L"%H:%M");
+    f.single = dial.softRim || ui::singleWeek(hit.who, q);
     for (int i = f.single ? 1 : 0; i < 2; ++i) {
         const auto &v = q.period[i];
         auto caption = ui::periodCaption(v);
         auto &row = f.rows[i];
+        if (v.left >= 0 && (i ? dial.period != 1 : dial.five < 0)) {
+            row.percent = L"—";
+            row.primary = tr(L"No data", L"暫無資料");
+            continue;
+        }
         row.percent = ui::quotaPercent(v.left);
         if (v.left >= 0 && v.reset > 0) {
             row.primary = date(v.reset);
@@ -94,6 +105,10 @@ void draw(Surface &out, const Frame &f) {
             label(row.primary, 136, y + 4, 107, 20, white, 13, true, 2);
             label(row.note, 136, y + 23, 107, 17, mist, 11, false, 2);
         }
+    }
+    if (!f.connection.empty()) {
+        line(15, f.height() - 30, width - 15, f.height() - 30, white, 1, .18f);
+        label(f.connection, 10, f.height() - 30, width - 20, 27, mist, 12, true, 1);
     }
     out.finish();
 }

@@ -421,7 +421,7 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                 };
                 auto foreground = GetForegroundWindow();
                 auto selectedBefore = v.selected;
-                moveDial(0, tokenbar::quotaRadius);
+                moveDial(0, 24.f);
                 auto tip = tokenbar::quotaTip::handle;
                 auto &frame = tokenbar::quotaTip::displayed;
                 constexpr DWORD tipFlags = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT;
@@ -432,16 +432,20 @@ LRESULT CALLBACK handler(HWND w, UINT m, WPARAM a, LPARAM b) {
                          frame.hit.who == 0 && frame.hit.period == 0 && frame.rows[0].percent == L"73%" && frame.rows[1].percent == L"54%" &&
                          frame.rows[1].primary == date(quotas[0].period[1].reset),
                      "Five-hour hover shows an owned, transparent Codex tip beside the rail");
+                moveDial(0, tokenbar::quotaRadius);
+                test(frame.hit.who == 0 && frame.hit.period == 1, "Moving inward selects the weekly ring");
                 auto savedReset = quotas[0].period[1].reset;
                 quotas[0].period[1].reset += 3600;
                 tokenbar::historyChanged();
                 test(frame.rows[1].primary == date(savedReset + 3600), "Reset updates even with the same percentage");
                 quotas[0].period[1].reset = savedReset;
                 moveDial(1, 0.f);
-                test(IsWindowVisible(tip) && frame.hit.who == 1 && frame.hit.period == 0 &&
+                test(IsWindowVisible(tip) && frame.hit.who == 1 && frame.hit.period == 1 &&
                          frame.rows[0].percent == L"61%" && frame.rows[0].primary == date(quotas[1].period[0].reset) &&
                          !v.expanded && v.selected == selectedBefore && GetForegroundWindow() == foreground,
                      "Claude dial center switches provider without taking focus or changing conversation");
+                moveDial(1, 24.f);
+                test(frame.hit.who == 1 && frame.hit.period == 0, "Moving outward selects the five-hour ring");
                 moveDial(1, 31);
                 test(!IsWindowVisible(tip), "Leaving the circle inside the rail immediately hides its tip");
                 moveDial(0, 0);

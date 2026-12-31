@@ -1,4 +1,8 @@
-# AI Monitor 0.10.3 for Windows x64
+# AI Monitor 0.10.4 for Windows x64
+
+Turn on **Settings → Token bar → Show remaining quota**. The number and colored ring show weekly quota. The outer glow shows five-hour quota when available. It fades from white to red below 35%. Hover over each ring to see the reset time. A thin, soft white rim indicates a weekly-only reading. Hovering over it shows the weekly reset.
+
+If a Codex or Claude connection drops, the token bar dims the last reading. Hover to see its original time. Each cached reading disappears after 30 minutes or at its reset time, whichever comes first.
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
 

@@ -1,5 +1,11 @@
 # AI Monitor
 
+## v0.10.4 · Weekly and five-hour quota rings
+
+- Show weekly quota in the center of the token bar ring and five-hour quota on the glowing outer arc. The arc shifts toward red below 35%. Hover over either ring for its reset time.
+- Give weekly-only readings a thin, soft white rim distinct from a full five-hour glow.
+- Keep recent Codex and Claude readings dimmed during temporary outages. Show the original update time and retry after 15, 45 and 120 seconds. Expire cached readings at reset or after 30 minutes.
+
 ## v0.10.3 · Reliable Codex pin sync
 
 - Keep syncing available conversations when one sidebar entry lacks local metadata. Retry missing entries and preserve their live order across restarts.

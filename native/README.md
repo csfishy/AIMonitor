@@ -18,6 +18,10 @@ Run `AIMonitor-win-x64.exe` from a writable folder. Click the notification area 
 
 ## Customize your desktop
 
+Enable **Show remaining quota** in the token bar settings. The colored arc and center number show the percentage left this week. When a five-hour quota is available, an outer arc glows white and shifts toward red below 35%. Hover over either arc to highlight its reset time. Weekly-only readings have a dim white rim and a weekly-only tooltip. A full five-hour balance has a much brighter glow. A dash in the center means the weekly figure is unavailable.
+
+During a temporary outage, Codex and Claude keep the last known values dimmed. Hover to check when they were read. Each reading expires at its reset time or after 30 minutes. Retry delays are 15, 45 and 120 seconds. Sign-in and rate-limit errors skip these retries.
+
 Drag either horizontal edge of the token bar to resize it. Double-click that edge to reset the height. Enable **Settings → Token bar → Auto-hide token bar** to tuck it away. Hover over the glass tab to restore it.
 
 [Install Luna](../README.md#install-luna) to add the moon fox and her sounds to either coding assistant.

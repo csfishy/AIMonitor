@@ -106,7 +106,8 @@ W status(int i) {
     if (!q.at)
         return tr(L"Waiting for first refresh…", L"正在讀取額度…");
     if (q.error == 2)
-        return tr(L"Claude sign-in expired. Select Setup help.", L"Claude 授權已到期，請查看設定說明。");
+        return i ? tr(L"Claude sign-in expired. Select Setup help.", L"Claude 授權已到期，請查看設定說明。")
+                 : tr(L"Check your Codex sign-in. Select Setup help.", L"請確認 Codex 登入狀態，或查看設定說明。");
     if (q.error == 3)
         return tr(L"Rate limited. Try again later.", L"查詢次數過多，請稍後重試。");
     if (q.error == 4)
@@ -139,11 +140,11 @@ W resetCountdown(LL reset) {
     return zh() ? delta + L"後" : L"in " + delta;
 }
 // The monitor and the always-dark rail share the arc, but draw their own tracks.
-void quotaArc(float x, float y, int left, Color color, float r, float stroke, bool gleam) {
+void quotaArc(float x, float y, int left, Color color, float r, float stroke, bool gleam, float opacity = 1.f) {
     if (left <= 0)
         return;
     if (left >= 100) {
-        rt->DrawEllipse(Ellipse({x, y}, r, r), brush(color), stroke);
+        rt->DrawEllipse(Ellipse({x, y}, r, r), brush(color, opacity), stroke);
         return;
     }
     double angle = 2 * pi * left / 100;
@@ -157,11 +158,11 @@ void quotaArc(float x, float y, int left, Color color, float r, float stroke, bo
                            left > 50 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
     pen->EndFigure(D2D1_FIGURE_END_OPEN);
     verify(pen->Close());
-    rt->DrawGeometry(path.Get(), brush(color), stroke);
+    rt->DrawGeometry(path.Get(), brush(color, opacity), stroke);
     // Rounded caps must not close the last gap on a small, almost full ring.
     if (left < 97 && 2 * pi * r * (100 - left) / 100 > stroke + 1) {
-        dot(x, y - r, stroke / 2, color);
-        dot(end.x, end.y, stroke / 2, color);
+        dot(x, y - r, stroke / 2, color, opacity);
+        dot(end.x, end.y, stroke / 2, color, opacity);
         if (gleam)
             dot(end.x, end.y, min(1.15f, stroke * .23f), 0xffffff, .75f);
     }

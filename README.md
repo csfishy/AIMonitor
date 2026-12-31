@@ -4,9 +4,9 @@
 
 Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
-**[Download v0.10.3 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/SHA256SUMS.txt)
+**[Download v0.10.4 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.4/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.4/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.4) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.4/SHA256SUMS.txt)
 
-**New in v0.10.3** · [Codex pin sync](#check-codex-pin-sync) keeps working when one conversation is missing from the local database. See synced and pending counts in the token bar settings.
+**New in v0.10.4** · [Read weekly and five-hour quotas together](#read-the-token-bar-rings) on the floating token bar. During a temporary outage, dimmed rings keep the last known readings visible.
 
 Click a pinned card to read the conversation. Press **Ctrl+J** for the Work navigator or **F6** for context advice. Both work locally. Optional deeper analysis uses a personal OpenAI API key and may incur charges.
 
@@ -79,7 +79,7 @@ If you use companions, you can also double-click one or click its finished resul
 
 ![Task result with context status and reply actions](docs/screenshots/v0100-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.4) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
@@ -151,7 +151,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.10.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
+The [v0.10.4](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.4) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -161,7 +161,7 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 **Try it offline** with `AIMonitor-win-x64.exe --demo`. Watch the companions start a task, welcome a helper and show their results. Demo mode leaves your settings unchanged.
 
-[Pin a conversation](#pin-a-conversation) · [Read the quota rings](#popup-panel) · [Meet the companions](#desktop-companions) · [Windows guide](native/README.md)
+[Pin a conversation](#pin-a-conversation) · [Read the quota rings](#read-the-token-bar-rings) · [Meet the companions](#desktop-companions) · [Windows guide](native/README.md)
 
 ## Pin a conversation
 
@@ -175,15 +175,28 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 
 <table>
 <tr>
-<td width="53%"><img src="docs/screenshots/v050-bar-quota.png" alt="A pinned Codex task with 114,174 tokens, eight turns, a trend line and fixed quota rings"></td>
-<td width="47%"><img src="docs/screenshots/v050-bar-quota-hover-en.png" alt="Claude quota rings showing remaining percentages, reset time and a cached reading"><br><img src="docs/screenshots/v050-bar-sleep.png" alt="Moku and Poka sleeping beside idle conversations"></td>
+<td width="53%"><img src="docs/screenshots/v0104-hover.png" alt="Hovering over the Claude outer arc highlights the five-hour balance"></td>
+<td width="47%"><img src="docs/screenshots/v050-bar-sleep.png" alt="Moku and Poka sleeping beside idle conversations"></td>
 </tr>
 </table>
 
 1. Open the tray panel and choose **Settings → Token bar → Show token bar**. The bar starts off. Once enabled, it checks the Codex sidebar about every 30 seconds.
 2. Click **+** on the bar to choose a recent conversation, or right-click a task or companion to pin it locally. Turn on **Follow Claude pins · Beta** to include starred, unarchived conversations from Claude Desktop's **Code** tab. Drag Claude pins to reorder them in AI Monitor. Changes stay local.
 3. Hover over a row to see one turn's input, output, included helper usage and duration. Trace the chart to inspect up to 20 completed turns. The total covers the available history. Dashed values are provisional, **≥** means only part of the usage is known, and **—** means data is missing.
-4. Enable **Show remaining quota** for one ring per connected provider. The arc and center number show the percentage left in the five-hour window when available, otherwise the weekly window. A translucent tint along the inner edge shifts from teal to amber to coral as quota runs low. The arc keeps its provider color. Hover anywhere on the ring to see reset times and highlight the displayed window. Moving from a task to a ring hides unlocked details.
+4. Enable **Show remaining quota** to keep the rings above the scrolling list. Moving from a task to a ring hides unlocked details.
+
+### Read the token bar rings
+
+The **center number and colored ring** show the percentage left this week. A dash means no weekly reading is available. The **outer arc** shows the five-hour balance. It starts white and turns progressively red below 35%. Hover over the center or outer edge to highlight that period's reset time.
+
+| Weekly only | Low five-hour balance | Temporary outage |
+| --- | --- | --- |
+| ![Codex with a soft weekly rim above Claude with a full five-hour glow](docs/screenshots/v0104-weekly.png) | ![Codex showing a short red arc and 15 percent left in the five-hour window](docs/screenshots/v0104-low.png) | ![Dimmed Claude readings with their original update time](docs/screenshots/v0104-offline.png) |
+| A thin, soft white rim indicates weekly data only. The brighter full circle below it means 100% left for five hours. | The outer arc shrinks as the five-hour balance falls. At zero, a red outline and dot remain. | A dimmed ring shows a cached reading. Hover to see when it was last updated. |
+
+For Claude, the weekly-only rim appears after at least three consecutive successful weekly-only readings spanning 15 minutes. A missing period alone does not establish a plan restriction.
+
+After a temporary connection failure, AI Monitor retries at intervals of 15, 45 and 120 seconds. Cached readings expire after 30 minutes or at their reset time, whichever comes first. Sign-in and rate-limit errors skip these fast retries.
 
 ### Check Codex pin sync
 
@@ -407,7 +420,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.10.3 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.3 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.10.4 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. The final soft-rim preview uses this same executable. If you used an earlier v0.10.4 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 

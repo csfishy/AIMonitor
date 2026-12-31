@@ -106,9 +106,14 @@ void testClaudeQuota(auto &check) {
     auto idle = merge(observed(b, now), failed, now + 300);
     auto last = merge(idle, failed, now + 5 * 3600);
     auto stale = merge(last, failed, now + 5 * 3600 + 1);
+    auto untimed = merge(observed(shortOnly, now), failed, now + 10);
     check(idle.period[0].state == LimitState::Cached && idle.period[0].cachedIdle && idle.period[0].left == 100 &&
               last.period[0].at == now && last.period[0].left == 100 && stale.period[0].left == -1 &&
-              merge(observed(shortOnly, now), failed, now + 10).period[0].left == -1,
+              untimed.period[0].left == 70 && untimed.period[0].state == LimitState::Cached &&
+              tokenbar::selectDial(untimed, now + 1799).fiveCached &&
+              tokenbar::selectDial(untimed, now + 1800).period == -1 &&
+              merge(untimed, failed, now + 1800).period[0].left == -1 &&
+              merge(untimed, failed, now + 5 * 3600).period[0].left == -1,
           "Claude 12 only idle readings survive up to five hours without a reset");
     Quota desktop{};
     desktop.period[0] = {30, now + 600};
@@ -158,7 +163,7 @@ void testClaudeQuota(auto &check) {
               "Claude 20 a fresh Desktop reading survives a failed API query unchanged");
     }
     {
-        // #11: the rail shows a fresh Desktop reading while the API fails; never a cache.
+        // #11: Desktop can remain live on sign-in failure. The API cache cannot.
         auto keep0 = quotas[0], keep1 = quotas[1];
         const LL t = epoch();
         Quota live{};
@@ -167,7 +172,7 @@ void testClaudeQuota(auto &check) {
         live.period[0] = {41, t + 3600, LimitState::Value, t - 5, LimitSource::Desktop};
         live.period[1] = {70, t + 86400, LimitState::Cached, t - 900, LimitSource::Api};
         quotas[1] = live;
-        check(tokenbar::quotaDial(1) == tokenbar::Dial{0, 41}, "Claude 21 rail shows a fresh Desktop fallback");
+        check(tokenbar::quotaDial(1) == tokenbar::Dial{0, 41, false, 41}, "Claude 21 rail shows a fresh Desktop fallback");
         auto previousDials=tokenbar::view.displayed;
         auto enabled=pref.barQuota,hidden=pref.barAutoHide;
         pref.barQuota=true;pref.barAutoHide=false;
@@ -186,7 +191,7 @@ void testClaudeQuota(auto &check) {
         codex.at = t;
         codex.period[0] = {64, t + 3600, LimitState::Value, t, LimitSource::Api};
         quotas[0] = codex;
-        check(tokenbar::quotaDial(0) == tokenbar::Dial{0, 64}, "Codex rail unchanged by the Desktop rule");
+        check(tokenbar::quotaDial(0) == tokenbar::Dial{0, 64, false, 64}, "Codex rail unchanged by the Desktop rule");
         quotas[0] = keep0;
         quotas[1] = keep1;
     }
@@ -1044,6 +1049,59 @@ int selfTest() {
     }
     {
         QuotaRetry retry;
+        check(claudeUsageResponse("").error == 4 && claudeUsageResponse("{").error == 4 &&
+              claudeUsageResponse("unavailable").error == 4 && claudeUsageResponse("{}").error == 4 &&
+              !claudeUsageResponse(R"({"five_hour":null,"seven_day":null})").error,
+              "Claude broken responses are transient while explicit null windows are authoritative");
+        check(codexQuota(parse("")).error == 4 && codexQuota(parse("{")).error == 4 &&
+              codexQuota(parse("{}")).error == 4, "Malformed Codex quota results do not replace a valid reading");
+        check(codexRpcFailure(parse(R"({"code":-32603,"message":"Request timed out"})")) == 4 &&
+              codexRpcFailure(parse(R"({"code":-32603,"message":"HTTP 503"})")) == 4,
+              "Codex transport failures use the bounded retry schedule");
+        check(codexRpcFailure(parse(R"({"data":{"statusCode":429}})")) == 3 &&
+              codexRpcFailure(parse(R"({"message":"Too Many Requests"})")) == 3 &&
+              codexRpcFailure(parse(R"({"message":"Unauthorized"})")) == 2 &&
+              codexRpcFailure(parse(R"({"data":{"status":403}})")) == 2 &&
+              codexRpcFailure(parse(R"({"code":-32601})")) == 1,
+              "Codex sign-in, unsupported RPC and throttling failures skip retries");
+        for (int who : {0, 1}) {
+            using tokenbar::selectDial;
+            using tokenbar::Dial;
+            constexpr LL t = 1900000000;
+            Quota prior{};
+            prior.period[0] = {0, t + 600, LimitState::Value, t, LimitSource::Api};
+            prior.period[1] = {69, t + 90000, LimitState::Value, t, LimitSource::Api};
+            auto fail = [&](const Quota &old, LL now, int error = 4) {
+                Quota out{};
+                out.error = error;
+                mergeQuota(who, old, out, false, now);
+                return out;
+            };
+            auto first = fail(prior, t + 300);
+            auto again = fail(first, t + 315);
+            check(selectDial(first, t + 300) == Dial{1, 69, true, 0, true} && again.period[0].at == t &&
+                  selectDial(again, t + 599) == Dial{1, 69, true, 0, true}, "Transient failure preserves zero and original time");
+            check(selectDial(again, t + 600) == Dial{1, 69, true} && selectDial(again, t + 1799).cached &&
+                  selectDial(again, t + 1800) == Dial{} && selectDial(again, t - 1) == Dial{},
+                  "Rail drops the expired window and hides old or future-dated caches");
+            check(selectDial(fail({}, t), t) == Dial{} && selectDial(fail(again, t + 320, 2), t + 320) == Dial{} &&
+                  selectDial(fail(again, t + 320, 3), t + 320) == Dial{}, "No offline dial for setup, auth or rate limiting");
+            auto recovered = prior;
+            mergeQuota(who, again, recovered, false, t + 340);
+            check(selectDial(recovered, t + 340) == Dial{1, 69, false, 0}, "Same live reading immediately clears dimming");
+            auto shortOnly = first;
+            shortOnly.period[1] = {};
+            check(selectDial(shortOnly, t + 300) == Dial{0, 0, true, 0, true}, "Five-hour cache never fills the weekly slot");
+            prior.period[0] = {};
+            prior.period[1].reset = 0;
+            auto untimed = fail(prior, t + 300);
+            check(selectDial(untimed, t + 300) == Dial{1, 69, true} && selectDial(untimed, t + 1800) == Dial{},
+                  "Untimed weekly API reading can bridge a short outage");
+            prior.period[0] = {76, t + 9000, LimitState::Value, t, LimitSource::Api};
+            auto mixed = fail(prior, t + 345);
+            mixed.period[1] = {42, t + 9000, LimitState::Value, t + 350, LimitSource::Desktop};
+            check(selectDial(mixed, t + 355) == Dial{1, 42, false, 76, true}, "Live weekly value and dimmed outer ring are independent");
+        }
         retry.result(4,100);
         check(!retry.ready(15099) && retry.ready(15100),"Transport retry waits for initial backoff");
         retry.result(4,15100);bool second=retry.due==60100;

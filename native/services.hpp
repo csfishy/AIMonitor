@@ -14,7 +14,7 @@ struct Reply {
 };
 Reply get(W server, W url, W extra = L"", size_t maxBytes = 2000000) {
     Reply result;
-    Web session{WinHttpOpen(L"AI-Monitor-Native/0.10.3", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
+    Web session{WinHttpOpen(L"AI-Monitor-Native/0.10.4", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
     if (!session)
         return {};
     WinHttpSetTimeouts(session, 8000, 8000, 12000, 20000);
@@ -94,7 +94,25 @@ W claudeCli() {
     W c = locate(L"claude.exe");
     return c.empty() ? locate(L"claude.cmd") : c;
 }
-J launchCli(W path, bool codex) {
+// Keep explicit sign-in and throttling errors out of the transport retry loop.
+// Some app-server builds return only a human-readable JSON-RPC message.
+int codexRpcFailure(const J &error) {
+    const auto &data = field(error, "data");
+    auto status = val(data, "statusCode", val(data, "status", val(error, "code")));
+    auto msg = str(error, "message");
+    for (auto &c : msg)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    auto has = [&](const char *part) { return msg.find(part) != S::npos; };
+    if (status == 429 || has("429") || has("too many requests") || has("rate limited") || has("rate limit exceeded"))
+        return 3;
+    if (status == 401 || status == 403 || has("401") || has("403") || has("auth") || has("forbidden") ||
+        has("sign in") || has("login") || has("log in") || has("logged in") || has("api key") || has("api_key"))
+        return 2;
+    if (status == -32601 || status == -32602 || (status >= 400 && status < 500 && status != 408))
+        return 1;
+    return 4;
+}
+J launchCli(W path, bool codex, int *failure = nullptr) {
     if (path.empty())
         return {};
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
@@ -128,6 +146,7 @@ J launchCli(W path, bool codex) {
     if (!CreateProcessW(path.c_str(), args.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
                         nullptr, storage.c_str(), &si, &info))
         return {};
+    if (failure) *failure = 4; // Started but no complete reply, including a timeout.
     Handle proc(info.hProcess), mainthread(info.hThread);
     bool assigned = AssignProcessToJobObject(job.h, proc.h);
     ResumeThread(mainthread.h);
@@ -146,7 +165,8 @@ J launchCli(W path, bool codex) {
     S lines;
     J answer;
     LL deadline = ms() + (codex ? 14000 : 45000);
-    while (running && ms() < deadline && answer.is_null()) {
+    bool rejected = false;
+    while (running && ms() < deadline && answer.is_null() && !rejected) {
         DWORD ready = 0, n = 0;
         char buf[8192];
         if (!PeekNamedPipe(readEnd.h, nullptr, 0, nullptr, &ready, nullptr))
@@ -167,6 +187,11 @@ J launchCli(W path, bool codex) {
         while ((pos = lines.find('\n')) != S::npos) {
             auto row = parse(lines.substr(0, pos));
             lines.erase(0, pos + 1);
+            if ((val(row, "id") == 1 || val(row, "id") == 2) && field(row, "error").is_object()) {
+                if (failure) *failure = codexRpcFailure(field(row, "error"));
+                rejected = true;
+                break;
+            }
             if (val(row, "id") == 1) {
                 send(R"({"method":"initialized"})");
                 send(R"({"id":2,"method":"account/rateLimits/read","params":null})");
@@ -186,7 +211,7 @@ Quota codexQuota(const J &j) {
     auto &b = by.is_object() ? by : field(j, "rateLimits");
     Quota q;
     q.at = epoch();
-    q.error = 1;
+    q.error = b.is_object() && (b.contains("primary") || b.contains("secondary")) ? 1 : 4;
     for (auto name : {"primary", "secondary"}) {
         auto &u = field(b, name);
         LL d = val(u, "windowDurationMins");
@@ -228,6 +253,15 @@ Quota claudeQuota(const J &j) {
     }
     return q;
 }
+Quota claudeUsageResponse(const S &body) {
+    auto payload = parse(body);
+    auto q = claudeQuota(payload);
+    // A syntactically valid response with explicitly absent windows succeeds.
+    // A broken 200 body does not supersede the last good observation.
+    if (q.error && !payload.contains("error"))
+        q.error = 4;
+    return q;
+}
 #include "claude_statusline.hpp"
 Quota query(int who) {
     Quota q;
@@ -237,7 +271,9 @@ Quota query(int who) {
         for (auto path : {packaged(), locate(L"codex.exe"), locate(L"codex.cmd")}) {
             if (path.empty())
                 continue;
-            auto result = launchCli(path, true);
+            auto result = launchCli(path, true, &q.error);
+            if (q.error == 2 || q.error == 3)
+                return q;
             if (result.is_object())
                 return codexQuota(result);
         }
@@ -261,7 +297,7 @@ Quota query(int who) {
                          L"Authorization: Bearer " + wide(token) +
                              L"\r\nanthropic-beta: oauth-2025-04-20\r\nAccept: application/json\r\n");
             if (r.status == 200)
-                return claudeQuota(parse(r.body));
+                return claudeUsageResponse(r.body);
             if (r.status == 429) {
                 throttle = epoch() + max(300, r.retry);
                 q.error = 3;
@@ -324,6 +360,11 @@ void refresh(int who) {
 }
 // Desktop is read about every 20 seconds while its usage text is visible.
 constexpr LL desktopFresh = 300;
+constexpr LL railCacheSeconds = 30 * 60;
+bool withinRailCache(const Limit &v, LL now) {
+    return v.left >= 0 && v.at > 0 && now >= v.at && now - v.at < railCacheSeconds &&
+           (!v.reset || v.reset > now);
+}
 // A period the rail may draw: a current reading from the API or from Desktop.
 // Cached, unreported and expired periods are not shown as a live dial.
 bool freshPeriod(const Limit &v, LL now) {
@@ -378,7 +419,11 @@ bool mergeQuota(int who, const Quota &old, Quota &q, bool fallback, LL now) {
         bool idle = previous.state == LimitState::Idle ||
                     (previous.state == LimitState::Cached && previous.cachedIdle);
         bool recentIdle = idle && !previous.reset && acquired > 0 && now >= acquired && now - acquired <= 5 * 3600;
-        if (previous.left < 0 || (previous.reset <= now && !recentIdle))
+        // A transport failure can interrupt an otherwise valid API reading
+        // whose provider did not supply a reset. Never extend a known reset.
+        bool recentUntimed = q.error == 4 && previous.source == LimitSource::Api && !previous.reset &&
+                             withinRailCache(previous, now);
+        if (previous.left < 0 || (previous.reset <= now && !recentIdle && !recentUntimed))
             continue;
         v = previous;
         v.at = acquired;

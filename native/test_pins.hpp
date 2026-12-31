@@ -895,8 +895,8 @@ void testTokenBar() {
         select(one);
         view.expanded = true;
         compose({0, 0, 3840, 980}, 2);
-        require(view.capacity == 2 && view.displayed == railQuotas() && view.displayed[0] == Dial{1, 78} && view.displayed[1] == Dial{0, 52},
-                "Fixed quotas reduce pin capacity and prefer live five-hour readings");
+        require(view.capacity == 2 && view.displayed == railQuotas() && view.displayed[0] == Dial{1, 78, false, -1, false, true} && view.displayed[1] == Dial{0, 52, false, 52},
+                "Fixed quotas reserve room for weekly and five-hour-only readings");
         glassTest::example(barFrame(), L"bar-quota.png");
         {
             // Without a leave timer every pixel on the route to the sheet
@@ -964,16 +964,20 @@ void testTokenBar() {
         quotas[0].period[0] = {86, epoch() + 3600};
         quotas[0].period[1].reset = epoch() + 3 * 86400 + 7200;
         quotas[1].period[1].reset = epoch() + 2 * 86400;
-        quotas[1].period[0] = {100, 0, LimitState::Idle};
+        quotas[1].period[0] = {100, 0, LimitState::Idle, epoch(), LimitSource::Desktop};
+        quotas[1].error = 4;
         compose({0, 0, 3840, 980}, 2);
-        require(barFrame().w == 154 && view.displayed[0] == Dial{0, 86} && view.displayed[1] == Dial{0, 100},
-                "Both dials prefer the five-hour window, including idle accounts");
+        require(barFrame().w == 154 && view.displayed[0] == Dial{1, 78, false, 86} && view.displayed[1] == Dial{1, 60, true, 100},
+                "Weekly center and idle outer ring retain independent availability");
+        require(quotaTip::locate(dial(0, 24)).period == 0 && quotaTip::locate(dial(0, quotaRadius)).period == 1 &&
+                quotaTip::locate(dial(1, 24)).period == 0 && quotaTip::locate(dial(1, 0)).period == 1,
+                "Hovering across each provider's rings changes the selected period");
         glassTest::example(barFrame(), L"bar-quota-rail.png");
         // Combine the two offscreen surfaces over a synthetic background, with the same pixel gap as on screen.
         auto tipPreview = [&](int who, float radius, const wchar_t *name) {
             auto hit = quotaTip::locate(dial(who, radius));
-            require(hit.who == who && hit.period == 0,
-                    "Center and rim select the displayed five-hour row");
+            require(hit.who == who && hit.period == (radius >= 22.8f ? 0 : 1),
+                    "The center selects weekly and the rim selects five-hour readings");
             auto frame = quotaTip::describe(hit);
             Surface tip, combined;
             quotaTip::draw(tip, frame);
@@ -996,13 +1000,15 @@ void testTokenBar() {
                     codexTip.rows[1].primary == date(quotas[0].period[1].reset),
                 "Both percentages and local reset times are available without opening the monitor");
         pref.lang = 1;
-        auto claudeTip = tipPreview(1, quotaRadius, L"bar-quota-hover-en.png");
+        auto claudeTip = tipPreview(1, 24.f, L"bar-quota-hover-en.png");
         require(claudeTip.rows[0].primary == L"Timer not started" &&
                     claudeTip.rows[1].primary == date(quotas[1].period[1].reset) &&
                     claudeTip.rows[1].note.starts_with(L"Cached"), "Tip keeps idle and cached periods distinct");
         pref.lang = 2;
+        quotas[1].error = 0;
+        quotas[1].period[0] = {100, 0, LimitState::Idle};
         quotas[1].period[1].state = LimitState::Value;
-        require(view.displayed == railQuotas(), "Weekly cache changes do not invalidate five-hour dials");
+        require(view.displayed != railQuotas(), "Weekly recovery invalidates the dimmed center");
         // Read only the fixed dial region of our offscreen surface, excluding the pin count.
         auto pixels = [&] {
             auto first = barFrame().row(lround(railCap * view.dpi));
@@ -1012,7 +1018,37 @@ void testTokenBar() {
         auto beforeRefresh = pixels();
         compose({0, 0, 3840, 980}, 2);
         auto fresh = pixels();
-        require(beforeRefresh == fresh, "No extra markings for the secondary quota");
+        require(beforeRefresh != fresh, "Weekly recovery brightens the center even without a percentage change");
+        {
+            auto saved = array{quotas[0], quotas[1]};
+            auto t = epoch();
+            for (int i : {0, 1}) {
+                Quota failed{};
+                failed.error = 4;
+                saved[i].at = t - 310;
+                for (auto &period : saved[i].period) period.at = saved[i].at;
+                mergeQuota(i, saved[i], failed, false, t);
+                quotas[i] = failed;
+            }
+            require(needsQuotaRefresh(), "An outage redraws unchanged dial numbers");
+            compose({0, 0, 3840, 980}, 2);
+            require(view.displayed[0].cached && view.displayed[1].cached && pixels() != fresh,
+                    "Both providers keep their dial position with visible dimming");
+            auto cachedTip = tipPreview(0, 0.f, L"bar-quota-offline.png");
+            require(cachedTip.connection == W(L"連線暫時中斷 · 最後更新 ") + date(t - 310, L"%H:%M"),
+                    "Cached tooltip gives original local time");
+            pref.lang = 1;
+            auto idleTip = tipPreview(1, 0.f, L"bar-quota-offline-en.png");
+            require(idleTip.connection.starts_with(L"Offline") && idleTip.rows[0].primary == L"Timer not started",
+                    "English tooltip preserves an idle window during an outage");
+            for (auto &period : quotas[0].period) period.at = t - railCacheSeconds;
+            require(needsQuotaRefresh() && quotaDial(0).period < 0,
+                    "The idle host tick detects elapsed cache lifetime without another API response");
+            pref.lang = 2;
+            copy_n(saved.begin(), 2, quotas);
+            compose({0, 0, 3840, 980}, 2);
+            require(pixels() == fresh, "Recovery restores original rail pixels");
+        }
         pref.lang = 1;
         compose({0, 0, 3840, 980}, 2);
         require(pixels() == fresh, "Dial pixels are language-independent");
@@ -1029,26 +1065,63 @@ void testTokenBar() {
         auto emptyTrack = pixels();
         glassTest::example(barFrame(), L"bar-quota-extremes.png");
         saveFile(L"bar-quota-extremes-raw.png", barFrame().png());
-        const auto fullGlass = dialPixel(1, 15);
-        require((dialPixel(0, quotaRadius) & 0xffffff) != accent(0) &&
-                    (dialPixel(1, quotaRadius) & 0xffffff) == accent(1) &&
-                    view.displayed[0] == Dial{0, 0} && view.displayed[1] == Dial{0, 100},
-                "Zero and full five-hour quotas stay visible on the large dials");
+        const auto fullGlass = dialPixel(0, 15);
+        require((dialPixel(0, quotaRadius) & 0xffffff) == accent(0) &&
+                    (dialPixel(1, quotaRadius) & 0xffffff) != accent(1) &&
+                    view.displayed[0] == Dial{1, 100, false, 0} && view.displayed[1] == Dial{1, 0, false, 100},
+                "The weekly ring remains independent of an exhausted or full five-hour window");
+        require(fiveHourTint(100) == 0xffffff && fiveHourTint(35) == 0xffffff &&
+                fiveHourTint(34) < fiveHourTint(35) && fiveHourTint(5) < fiveHourTint(25) &&
+                fiveHourTint(0) == 0xff424d, "Outer glow shifts from white to red as five-hour quota decreases");
         quotas[1].period[1] = {-1, 0, LimitState::NotReported};
         compose({0, 0, 3840, 980}, 2);
-        require(emptyTrack == pixels(), "A missing week leaves the five-hour dial unchanged");
+        require(emptyTrack != pixels() && view.displayed[1] == Dial{0, 100, false, 100},
+                "A missing weekly value is distinct from zero and keeps the outer ring");
         quotas[0].period[0] = {15};
-        quotas[1].period[0] = {35};
+        quotas[0].period[1] = {15};
+        quotas[1].period[0] = {3};
+        quotas[1].period[1] = {35};
         compose({0, 0, 3840, 980}, 2);
         // Sample the same provider away from text and the progress stroke.
         const auto lowGlass = dialPixel(0, 15), amberGlass = dialPixel(1, 15);
         require((fullGlass >> 24) < 220 && (amberGlass >> 24) < 220 && (lowGlass >> 24) < 220,
                 "Quota glass stays translucent at high, medium and low readings");
-        require((amberGlass & 0xff0000) > (fullGlass & 0xff0000) && (amberGlass & 0xff) < (fullGlass & 0xff) &&
+        require((lowGlass & 0xff0000) > (fullGlass & 0xff0000) && (lowGlass & 0xff) < (fullGlass & 0xff) &&
                     quotaTint(15) != quotaTint(16), "Inner glass changes from teal to amber as quota drops");
         glassTest::example(barFrame(), L"bar-quota-low.png");
         saveFile(L"bar-quota-low-raw.png", barFrame().png());
+        {
+            auto saved = array{quotas[0], quotas[1]};
+            const auto now = epoch();
+            quotas[0] = {{{-1}, {78}}, now};
+            quotas[1] = {{{100}, {78}}, now};
+            compose({0, 0, 3840, 980}, 2);
+            glassTest::example(barFrame(), L"bar-quota-weekly.png");
+            auto soft = dialPixel(0, outerRadius);
+            auto edge = quotaTip::locate(dial(0, 24.f));
+            require(edge.who == 0 && edge.period == 1 && quotaTip::describe(edge).single &&
+                        view.displayed[0].softRim && !view.displayed[1].softRim,
+                    "Decorative rim targets weekly only, not a five-hour balance");
+            quotas[0].period[0] = {100};
+            compose({0, 0, 3840, 980}, 2);
+            auto bright = dialPixel(0, outerRadius);
+            quotas[0].period[0] = {30, now - 1};
+            compose({0, 0, 3840, 980}, 2);
+            auto bare = dialPixel(0, outerRadius);
+            require(!view.displayed[0].softRim && (bare & 255) < (soft & 255) && (soft & 255) < (bright & 255),
+                    "Weekly rim is brighter than bare glass and softer than a full active arc");
+            quotas[1] = {{{-1, 0, LimitState::NotReported}, {78}}, now, 0, 3, now - 899};
+            require(!quotaDial(1).softRim, "One short gap does not imply weekly-only Claude");
+            quotas[1].missingFiveSince--;
+            require(quotaDial(1).softRim && quotaTip::describe({1, 1}).single,
+                    "Persistent weekly-only Claude gets a soft rim and one tip row");
+            quotas[1].error = 4;
+            quotas[1].period[1] = {78, now + 300, LimitState::Cached, now};
+            require(quotaDial(1).cached && !quotaDial(1).softRim, "Offline cache never invents a weekly-only rim");
+            copy_n(saved.begin(), 2, quotas);
+        }
         quotas[0].period[0] = {100, 0, LimitState::Cached};
+        quotas[0].period[1] = {100};
         quotas[1].period[1] = {60};
         quotas[1].period[0] = {-1, 0, LimitState::NotReported};
         RECT work{-1920, -100, 0, 930};
