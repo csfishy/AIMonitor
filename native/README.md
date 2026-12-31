@@ -6,6 +6,8 @@ Run `AIMonitor-win-x64.exe` from a writable folder. Click the notification area 
 
 **Follow the newest task.** Open Settings → Token bar → Pinned conversations and enable Move live cards to the top. Completed cards keep their position. The Codex sidebar cache holds up to 10 local conversations and can include custom sections. Use + to add missing pins locally.
 
+**Check sync.** See [synced and pending Codex conversations](../README.md#check-codex-pin-sync) in the token bar settings. Missing local records are retried automatically.
+
 ## First run
 
 1. Sign in to Codex Desktop or Codex CLI using your ChatGPT account. For Claude, sign in to Claude Code on Windows.

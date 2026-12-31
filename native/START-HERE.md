@@ -1,6 +1,8 @@
-# AI Monitor 0.10.2 for Windows x64
+# AI Monitor 0.10.3 for Windows x64
 
 Exit the previous tray instance, then start **AIMonitor-win-x64.exe**.
+
+**Check Codex pin sync.** Open Settings → Token bar → Pinned conversations. Pending means a sidebar entry has no matching local thread record yet. Other conversations keep syncing. AI Monitor retries about every 30 seconds and retains the previous list if no entries can be resolved. This build does not track cloud agent activity.
 
 **Follow the newest task.** Open Settings → Token bar → Pinned conversations and enable Move live cards to the top. Completed cards keep their position. The Codex sidebar cache holds up to 10 local conversations and can include custom sections. Use + to add missing pins locally.
 

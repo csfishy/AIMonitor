@@ -65,11 +65,12 @@ void testCodexPins() {
     first["section"]["id"] = a;
     invalid({sections, page(J::array({first}))});
 
+    using codexPins::detail::RowState;
     auto project = [&](J ids, S archived = {}) {
-        return codexPins::detail::project(ids,"scope",[&](const S &id,W &title,bool &ignored){
-            ignored = id == archived;
+        return codexPins::detail::project(ids,"scope",[&](const S &id,W &title){
+            if (id == archived) return RowState::Archived;
             if (id == a) title = L"Test";
-            return id == a || id == b;
+            return id == a || id == b ? RowState::Available : RowState::Missing;
         });
     };
     require(project(J::array({a})).ordered.size()==1);
@@ -82,6 +83,76 @@ void testCodexPins() {
     require(removed.valid && removed.ordered.front().id==a && removed.ordered.size()==1);
     require(project(J::array({a,b}),a).ordered.front().id==b);
     require(project(J::array()).valid && !project(J{}).valid);
-    require(!project(J::array({a,section})).valid && !project(J::array({"'"})).valid);
+    auto partial = project(J::array({a,section,section,b}));
+    require(partial.valid && partial.ordered.size()==2 && partial.ordered.back().id==b &&
+            partial.missing==set<S>{section});
+    auto failure = codexPins::detail::project(J::array({a,b}),"scope",[&](const S &id,W&){
+        return id==a ? RowState::Available : RowState::Error;
+    });
+    require(!failure.valid && failure.ordered.empty() && !project(J::array({"'"})).valid);
     require(!project(J::array({a,a,a,a,a,a,a,a,a,a,a})).valid);
+}
+
+void testPartialCodexSync(auto &check) {
+    using namespace pins;
+    auto prior = move(store);
+    const auto prefs = pref;
+    const auto oldState = state[0];
+    const LL oldEmpty = emptyCodex, oldNext = nextCodex;
+    store = {};
+    pref.tokenBar = pref.syncCodexPins = true;
+    pref.lang = 1;
+    const S a = "aaaaaaaa-1234-1234-1234-123456789abc", b = "bbbbbbbb-1234-1234-1234-123456789abc";
+    const S c = "cccccccc-1234-1234-1234-123456789abc", d = "dddddddd-1234-1234-1234-123456789abc";
+    const auto ka = rawKey(0,a), kb = rawKey(0,b), kc = rawKey(0,c), kd = rawKey(0,d);
+    auto order = [] {
+        store.update();
+        vector<S> keys;
+        for (auto &item : store.items) keys.push_back(item.key);
+        return keys;
+    };
+    using Scan = codexPins::Snapshot;
+    pins::apply(Scan{true,{{a,L"A"},{b,L"B"},{d,L"Old"}},"scope"});
+    store.setLiveFirst(true);
+    store.promote(kb);
+    check(order()==vector<S>{kb,ka,kd}, "Codex sync starts with a promoted card");
+    pins::apply(Scan{true,{{c,L"C"},{a,L"A"}},"scope",{b}});
+    check(order()==vector<S>{kc,ka} && store.promoted==vector<S>{kb} && !store.visible(kd),
+          "Missing metadata does not block additions, removals or source order");
+    check(state[0]==State::Ready && status(0).find(L"2 synced")!=W::npos &&
+          status(0).find(L"1 pending")!=W::npos, "Partial Codex sync reports accurate counts");
+    pref.lang=2;
+    pins::apply(Scan{true,{{c,L"C"},{a,L"A"}},"scope",{b,d}});
+    check(status(0).find(L"2 筆待確認")!=W::npos && store.waitingCodex==2,
+          "Pending count changes even without visible membership changes");
+    auto cache=store.cacheJson(), local=store.localJson();
+    store={};
+    store.load(local,J::object(),cache);
+    check(order()==vector<S>{kc,ka} && store.promoted==vector<S>{kb},
+          "A missing pin preserves its rank through restart without making a card");
+    pins::apply(Scan{true,{{c,L"C"},{b,L"B"},{a,L"A"}},"scope"});
+    check(order()==vector<S>{kb,kc,ka} && !store.waitingCodex && store.missingCodexKeys.empty(),
+          "Restored metadata restores rank and clears pending diagnostics");
+    pins::apply(Scan{true,{{c,L"C"},{a,L"A"}},"scope",{d}});
+    check(order()==vector<S>{kc,ka} && store.promoted.empty(), "True unpin retires the Live rank");
+    cache=store.cacheJson();
+    pins::apply(Scan{true,{},"scope"},1000);
+    pins::apply(Scan{true,{},"scope",{a,b}},12000);
+    pins::apply(Scan{true,{},"scope",{a,b}},24000);
+    check(!emptyCodex && state[0]==State::Paused && store.cacheJson()==cache &&
+          status(0).find(L"保留上次清單")!=W::npos, "All missing rows keep cache and cancel empty confirmation");
+    pins::apply(Scan{},25000);
+    check(!store.waitingCodex && store.cacheJson()==cache && state[0]==State::Paused,
+          "Whole-source failures preserve cache without stale pending counts");
+    pins::apply(Scan{true,{},"scope"},30000);
+    pins::apply(Scan{true,{},"scope"},39999);
+    check(store.cacheJson()==cache,"A true empty source still waits 10 seconds");
+    pins::apply(Scan{true,{},"scope"},40000);
+    check(order().empty() && store.missingCodexKeys.empty() && state[0]==State::Ready,
+          "Confirmed empty source clears both visible and unresolved pins");
+    store=move(prior);
+    pref=prefs;
+    state[0]=oldState;
+    emptyCodex=oldEmpty;
+    nextCodex=oldNext;
 }

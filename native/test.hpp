@@ -1134,6 +1134,7 @@ int selfTest() {
     testClaudePins();
     check(true, "Claude Code stars, scope, damaged metadata and empty pin validation");
     testCodexPins();
+    testPartialCodexSync(check);
     check(true, "Codex Pinned sections, pagination and validation");
     check(true, "Desktop sidebar add, reorder, remove, archive, deduplicate and reject incomplete snapshots");
     bool consistent = true;
@@ -2037,6 +2038,19 @@ int selfTest() {
                             ? (english ? L"bar-settings-en.png" : L"bar-settings.png")
                             : (english ? L"packs.png" : L"packs-zh.png");
             saveFile(file, manager::screen.png());
+            if (section == manager::Section::Bar) {
+                auto previous = move(pins::store);
+                auto state = pins::state[0];
+                pins::store = {};
+                pins::store.cached[0].resize(5);
+                pins::store.waitingCodex = 1;
+                pins::state[0] = pins::State::Ready;
+                manager::render(1000,700,1);
+                saveFile(english ? L"bar-sync-en.png" : L"bar-sync.png",manager::screen.png());
+                pins::store = move(previous);
+                pins::state[0] = state;
+                manager::render(1000,700,1);
+            }
             if (section == manager::Section::General) {
                 if (!ui::contrast) {
                     int alpha = glassTest::median(manager::screen);

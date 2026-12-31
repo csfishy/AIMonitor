@@ -49,6 +49,7 @@ struct SidebarDb {
 
 // Never merge old pins into a newer snapshot. Unpinned threads can stay in
 // the legacy Pinned section and in unified-sidebar-pinned-order-v1 indefinitely.
+enum class RowState { Available, Archived, Missing, Error };
 template<class Lookup> Snapshot project(const J &ids, S scope, Lookup lookup) {
     Snapshot out;
     if (!ids.is_array() || ids.size()>10 || scope.empty()) return {};
@@ -60,9 +61,14 @@ template<class Lookup> Snapshot project(const J &ids, S scope, Lookup lookup) {
         for (char &c : id) if (c >= 'A' && c <= 'F') c += 'a'-'A';
         if (!seen.insert(id).second) continue;
         W title;
-        bool archived = false;
-        if (!lookup(id,title,archived)) return {};
-        if (archived) continue;
+        switch (lookup(id,title)) {
+        case RowState::Error: return {};
+        case RowState::Archived: continue;
+        case RowState::Missing:
+            out.missing.insert(id);
+            continue;
+        case RowState::Available: break;
+        }
         title = clean(title);
         if (title.empty()) title = L"Codex · " + wide(id.substr(0,8));
         out.ordered.push_back({move(id),move(title)});
@@ -100,18 +106,23 @@ optional<Snapshot> sidebar(const fs::path &root, const S &previous) {
     auto scope = updates::hash(owner);
     if (!previous.empty() && previous != scope) return Snapshot{};
     SidebarDb threads;
-    if (!threads.connect(root / L"state_5.sqlite")) return Snapshot{};
-    return project(parse(value),scope,[&](const S &id,W &title,bool &archived) {
+    // All lookups see one read-only snapshot, released on close.
+    if (!threads.connect(root / L"state_5.sqlite") ||
+        !threads.rows("BEGIN", [](auto) { return false; })) return Snapshot{};
+    return project(parse(value),scope,[&](const S &id,W &title) {
         // id is strictly UUID-validated by project(). Never use title/preview
         // (which can contain a prompt) in place of an explicit display name.
         S sql = "SELECT substr(name,1,256),archived FROM threads WHERE id='" + id + "'";
-        bool found = false;
-        return threads.rows(sql.c_str(),[&](auto col) {
-            found = true;
+        RowState result = RowState::Missing;
+        bool ok = threads.rows(sql.c_str(),[&](auto col) {
+            if (result != RowState::Missing) return false;
+            auto archived = col(1);
+            if (archived != "0" && archived != "1") return false;
+            result = archived == "1" ? RowState::Archived : RowState::Available;
             title = wide(col(0));
-            archived = col(1)=="1";
             return true;
-        }) && found;
+        });
+        return ok ? result : RowState::Error;
     });
 }
 } // namespace detail

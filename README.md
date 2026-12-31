@@ -4,9 +4,9 @@
 
 Keep coding while Codex and Claude Code work. Pin a conversation to see how many tokens each turn used, check when your quota resets, and double-click a desktop companion to return to a finished task.
 
-**[Download v0.10.2 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.2/SHA256SUMS.txt)
+**[Download v0.10.3 for Windows x64](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/AIMonitor-win-x64.exe)** · [Portable ZIP](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/AIMonitor-win-x64.zip) · [Release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) · [SHA-256](https://github.com/csfishy/AIMonitor/releases/download/v0.10.3/SHA256SUMS.txt)
 
-**New in v0.10.2** · [Follow Codex sidebar changes](#pin-a-conversation) and optionally [move new tasks to the top](#keep-the-newest-task-in-view). Cards stay in place when work finishes.
+**New in v0.10.3** · [Codex pin sync](#check-codex-pin-sync) keeps working when one conversation is missing from the local database. See synced and pending counts in the token bar settings.
 
 Click a pinned card to read the conversation. Press **Ctrl+J** for the Work navigator or **F6** for context advice. Both work locally. Optional deeper analysis uses a personal OpenAI API key and may incur charges.
 
@@ -79,7 +79,7 @@ If you use companions, you can also double-click one or click its finished resul
 
 ![Task result with context status and reply actions](docs/screenshots/v0100-result.png)
 
-*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) for validation results.*
+*The build comparison and usage numbers in these examples are fictional. See the [release notes](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) for validation results.*
 
 | Follow progress | Find an answer |
 | --- | --- |
@@ -151,7 +151,7 @@ Reviewers inspect the cover, sprite sheets, individual frames and audio before a
 
 ## Get started
 
-The [v0.10.2](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.2) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
+The [v0.10.3](https://github.com/csfishy/AIMonitor/releases/tag/v0.10.3) executable is a single Windows x64 file. It runs without an installer or .NET. The screenshots use sample data. Some screenshots show the Traditional Chinese interface.
 
 1. Download and run **AIMonitor-win-x64.exe**. If the icon is hidden, expand the notification area's **^** menu.
 2. For Codex quota, sign in to **Codex Desktop** or a standalone **Codex CLI** with your ChatGPT account. For Claude quota, sign in to **Claude Code** on Windows with your Claude subscription.
@@ -185,7 +185,15 @@ If a provider card shows **Quota unavailable**, select **Setup help** to see its
 3. Hover over a row to see one turn's input, output, included helper usage and duration. Trace the chart to inspect up to 20 completed turns. The total covers the available history. Dashed values are provisional, **≥** means only part of the usage is known, and **—** means data is missing.
 4. Enable **Show remaining quota** for one ring per connected provider. The arc and center number show the percentage left in the five-hour window when available, otherwise the weekly window. A translucent tint along the inner edge shifts from teal to amber to coral as quota runs low. The arc keeps its provider color. Hover anywhere on the ring to see reset times and highlight the displayed window. Moving from a task to a ring hides unlocked details.
 
-**Which Codex conversations appear?** Newer Codex Desktop builds cache up to 10 local conversations, with pinned items first. Custom sections can fill unused slots. Use **+** to pin any missing conversation locally. If multiple sidebar snapshots conflict or a read is incomplete, AI Monitor keeps the last good list. Older installations without the sidebar cache use the local App Server.
+### Check Codex pin sync
+
+Open **Settings → Token bar → Pinned conversations**. Under **Follow Codex pins**, “5 synced · 1 pending” means five conversations are available and one still needs a local record. You can add, remove and reorder other pins while AI Monitor retries. When the missing record arrives, the card returns with its previous live rank.
+
+![Token bar settings showing five synced Codex conversations and one pending](docs/screenshots/v0103-pin-sync.png)
+
+A pending entry does not identify a cloud task. AI Monitor cannot report cloud agent status or token usage from this cache. If all entries are unresolved, the database is unavailable or multiple accounts conflict, the last good list stays visible. Clearing the entire list requires two empty reads at least 10 seconds apart.
+
+**Which Codex conversations appear?** Newer Codex Desktop builds cache up to 10 local conversations, with pinned items first. Custom sections can fill unused slots. Use **+** to pin any missing conversation locally. Older installations without the sidebar cache use the local App Server.
 
 ### Keep the newest task in view
 
@@ -193,8 +201,8 @@ Open **Settings → Token bar → Pinned conversations** and enable **Move live 
 
 <table>
 <tr>
-<td width="84%"><img src="docs/screenshots/v0102-pinned-conversations.png" alt="Token bar settings with Move live cards to the top under Pinned conversations"></td>
-<td width="16%"><img src="docs/screenshots/v0102-live-order.png" alt="Dashboard is live above a completed review and idle tests"></td>
+<td width="84%">In this example, Dashboard just started. Review stays in second place after finishing. When Tests starts a new task, its card moves above both of them.</td>
+<td width="16%"><img src="docs/screenshots/v0103-live-order.png" alt="Dashboard is live above a completed review and idle tests"></td>
 </tr>
 </table>
 
@@ -399,7 +407,7 @@ Exit all older tray instances before manually replacing the EXE. Run `AIMonitor-
 
 AI Monitor checks GitHub shortly after launch and once a day. Right-click the tray icon to check manually or disable automatic checks. Choose **Update and restart** to download the next version, or **Later** to keep working. The app verifies the file size and SHA-256 against GitHub release metadata before replacing the executable. Restarting closes active companions. Settings and quota history stay in place. After restarting, the new app removes the previous executable if it can verify its identity and the file is unlocked.
 
-The v0.10.2 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.2 preview, exit it and replace it manually. The updater compares only the three-part version number.
+The v0.10.3 release includes **AIMonitor-native.exe** for early preview users. Both EXE downloads contain the same binary. Run only one. If you tested a v0.10.3 preview, exit it and replace it manually. The updater compares only the three-part version number.
 
 ## Build and test
 

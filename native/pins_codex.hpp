@@ -11,6 +11,8 @@ struct Snapshot {
     bool valid = false;
     vector<Item> ordered;
     S sidebarScope;
+    // Local thread metadata may lag behind a valid desktop sidebar projection.
+    set<S> missing;
 };
 
 namespace detail {

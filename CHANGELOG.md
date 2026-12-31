@@ -1,5 +1,11 @@
 # AI Monitor
 
+## v0.10.3 · Reliable Codex pin sync
+
+- Keep syncing available conversations when one sidebar entry lacks local metadata. Retry missing entries and preserve their live order across restarts.
+- Show synced and pending counts in Settings → Token bar → Pinned conversations.
+- Keep the last good list if every entry is unresolved or a read fails. Confirm a genuinely empty list twice before clearing cards.
+
 ## v0.10.2 · Codex sidebar sync and live card order
 
 - Follow new pins, removals and moves from the Codex Desktop sidebar cache. It contains up to 10 local conversations, including custom sections when space allows. Keep the previous list on incomplete reads or ambiguous snapshots.

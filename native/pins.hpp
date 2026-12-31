@@ -84,6 +84,10 @@ struct Store {
     bool liveFirst = false, revealTop = false;
     vector<S> promoted;
     S codexScope;
+    // Confirmed sidebar membership without local thread metadata. Keep Live
+    // ranks through temporary gaps, but never synthesize a card or an event.
+    set<S> missingCodexKeys;
+    size_t waitingCodex = 0; // Diagnostic from the current read, even if all rows are missing.
     set<S> hidden;
     map<S, W> titles;
     map<S, Link> links;
@@ -232,6 +236,7 @@ struct Store {
         // Never persist a prompt, output, transcript, cwd or PID in a pin file.
         J json = J::object();
         if (!codexScope.empty()) json["codexSidebarScope"] = codexScope;
+        if (!missingCodexKeys.empty()) json["missingCodexKeys"] = missingCodexKeys;
         for (int w : {0, 1}) {
             J a = J::array();
             for (const auto &key : cached[w]) {
@@ -251,6 +256,14 @@ struct Store {
     }
     void load(const J &prefs, const J &records, const J &cache) {
         codexScope = str(cache, "codexSidebarScope");
+        const auto &missing = field(cache, "missingCodexKeys");
+        if (!codexScope.empty() && missing.is_array() && missing.size() <= 10) {
+            for (const auto &v : missing) {
+                if (!v.is_string()) continue;
+                const auto &key = v.get_ref<const S&>();
+                if (key.starts_with("codex:") && validKey(key)) missingCodexKeys.insert(key);
+            }
+        }
         if (val(prefs, "version") == 1) {
             for (auto &v : field(prefs, "local"))
                 if (v.is_string() && validKey(v.get<S>()) && !local(v.get<S>()))
@@ -552,6 +565,7 @@ struct Store {
                 for (auto &[time,key] : joined) promote(key);
                 map<S,size_t> rank;
                 set<S> retained(manual.begin(),manual.end());
+                retained.insert(missingCodexKeys.begin(),missingCodexKeys.end());
                 for (auto &source : cached)
                     for (const auto &k : source)
                         if (!hidden.contains(k)) retained.insert(k);
@@ -599,16 +613,18 @@ atomic<bool> watchStarted = false, watchEnabled = false;
 bool enabled(int w) {
     return pref.tokenBar && (w == 0 ? pref.syncCodexPins : pref.syncClaudeCodePins);
 }
-void apply(codexPins::Snapshot s) {
-    if (!s.valid) {
+void apply(codexPins::Snapshot s, LL now = ms()) {
+    store.waitingCodex = s.valid ? s.missing.size() : 0;
+    // Never count an unresolved snapshot as evidence of an empty sidebar.
+    if (!s.valid || (s.ordered.empty() && !s.missing.empty())) {
         emptyCodex = 0;
         state[0] = State::Paused;
         return;
     }
     if (s.ordered.empty() && !store.cached[0].empty()) {
         if (!emptyCodex)
-            emptyCodex = ms();
-        if (ms() - emptyCodex < 10000) {
+            emptyCodex = now;
+        if (now - emptyCodex < 10000) {
             state[0] = State::Paused;
             nextCodex = emptyCodex + 10100;
             return;
@@ -616,6 +632,8 @@ void apply(codexPins::Snapshot s) {
     }
     emptyCodex = 0;
     vector<S> next;
+    set<S> missing;
+    for (const auto &id : s.missing) missing.insert(rawKey(0,id));
     set<S> seen;
     bool changed = false;
     for (auto &item : s.ordered) {
@@ -630,7 +648,9 @@ void apply(codexPins::Snapshot s) {
         changed |= store.titles[k] != item.title;
         store.titles[k] = move(item.title);
     }
-    if (next != store.cached[0] || changed || store.codexScope != s.sidebarScope) {
+    if (next != store.cached[0] || changed || store.codexScope != s.sidebarScope ||
+        missing != store.missingCodexKeys) {
+        store.missingCodexKeys = move(missing);
         store.codexScope = move(s.sidebarScope);
         store.cached[0] = move(next);
         store.saveCache();
@@ -750,13 +770,14 @@ void fetch(int w) {
             busy[w] = false;
             if (gen == generation && pref.tokenBar) {
                 auto before = state[w];
+                auto waiting = store.waitingCodex;
                 if (w)
                     apply(move(claude));
                 else
                     apply(move(codex));
                 // Claude frequently touches its session metadata during a turn.
                 // Repaint only after a change visible on the rail or in settings.
-                if (store.dirty || state[w] != before) {
+                if (store.dirty || state[w] != before || waiting != store.waitingCodex) {
                     tokenbar::refresh();
                     refreshPanel();
                 }
@@ -783,6 +804,7 @@ void chooseClaudeScope(S tag) {
 void configure() {
     generation++;
     emptyCodex = 0;
+    store.waitingCodex = 0;
     watching = pref.pets || pref.tokenBar;
     store.dirty = true;
     for (int w : {0, 1})
@@ -924,6 +946,13 @@ W status(int w) {
         return tr(L"Checking…", L"正在讀取…");
     if (state[w] == State::Offline)
         return tr(L"Claude offline · cached", L"Claude 未執行，顯示快取");
+    if (!w && store.waitingCodex) {
+        auto count = to_wstring(store.waitingCodex);
+        if (state[w] == State::Paused)
+            return count + tr(L" pending · keeping last list", L" 筆待確認，保留上次清單");
+        return tr(L"Sidebar · ", L"側欄 · 已同步 ") + to_wstring(store.cached[0].size()) +
+               tr(L" synced · ", L" 筆，") + count + tr(L" pending", L" 筆待確認");
+    }
     if (w == 1 && state[w] == State::Paused && claudeAmbiguous)
         return tr(L"Multiple accounts · select a fallback below",
                   L"偵測到多個帳戶，請在下方選擇備援範圍");
